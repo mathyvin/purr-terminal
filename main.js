@@ -75,6 +75,7 @@ function createWindow() {
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false, devTools: !app.isPackaged }
   });
   if (m.max) win.maximize();
+  if (process.env.TERMINAL_TEST_QUIET === '1') { win.setIgnoreMouseEvents(true); win.setSkipTaskbar(true); } /* the real mouse of whoever sits at the computer must not operate a test window. Input of the test driver does not come through the window system */
   win.once('ready-to-show', () => process.env.TERMINAL_TEST_QUIET === '1' ? win.showInactive() : win.show()); /* switch for test runs only: the window does not take the focus from the user */
   const wc = win.webContents;
   wc.on('will-navigate', e => e.preventDefault());

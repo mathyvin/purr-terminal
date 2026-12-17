@@ -83,7 +83,7 @@ function sortToggle(kind) {
   if (kind === 'icons') return `<div class="side-top"><button class="icon-btn small" data-sidebar-sort="${by === 'project' ? 'importance' : 'project'}" data-tip="${esc(name)}" aria-label="${esc(tx('side.sort.label'))}: ${esc(name)}">${ic(by === 'project' ? 'folder' : 'signal-high')}</button></div>`;
   return `<div class="side-top"><div class="seg" role="group" aria-label="${esc(tx('side.sort.label'))}">${['project', 'importance'].map(k => `<button data-sidebar-sort="${k}" aria-pressed="${by === k}">${esc(tx('side.sort.' + k))}</button>`).join('')}</div></div>`;
 }
-function renderSidebar() {
+function renderSidebar() { if (holdRender(renderSidebar)) return;
   const s = $('#sidebar'), kind = sidebarMode(), a = document.activeElement, hadId = a?.closest?.('.session')?.dataset.id, hadGroup = a?.closest?.('.proj-head')?.dataset.group;
   const scroll = s.querySelector('.sessions')?.scrollTop || 0; s.dataset.mode = kind;
   let body = ''; if (order.length) body = settings.sidebarSort === 'importance' ? importanceIds().map(id => sessionButton(id, 'single')).join('') : projectGroups().map(g => groupHtml(g, kind === 'icons')).join('');

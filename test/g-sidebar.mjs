@@ -302,5 +302,12 @@ await test('Eight windows in two projects fit into 1080 px with the limits and w
   await E.js(`document.querySelector('#sidebar .sessions').scrollTop = 80`); const pos = await E.js(`document.querySelector('#sidebar .sessions').scrollTop`); check(pos > 10, 'control: the list is scrolled: ' + pos); await E.js('renderSidebar()'); equal(await E.js(`document.querySelector('#sidebar .sessions').scrollTop`), pos, 'a new rendering keeps the scroll position');
   await E.send('Emulation.clearDeviceMetricsOverride');
 });
+await test('A click counts even if the bars are drawn anew while the mouse button is held down (sidebar, top bar, observer), and the drawing follows afterwards', async () => {
+  const slow = async sel => { const [x, y] = await E.center(sel); await E.mouse('mouseMoved', x, y, { button: 'none' }); await E.mouse('mousePressed', x, y, { buttons: 1 }); await E.js('renderSidebar(); renderTopbar(); if (observerOpen) renderObserver(); 0'); await E.wait(120); await E.js('renderSidebar(); renderTopbar(); if (observerOpen) renderObserver(); 0'); await E.mouse('mouseReleased', x, y, {}); await E.wait(250); };
+  await E.js('focusPane("w1"); 0'); await E.wait(200); await slow('#sidebar .session[data-id="w6"]'); equal(await E.js('active'), 'w6', 'sidebar'); const was = await E.js('observerOpen'); await slow('#topbar [data-cmd="observer"]'); equal(await E.js('observerOpen'), !was, 'top bar'); if (was) await slow('#topbar [data-cmd="observer"]');
+  await slow('#observer [data-view="diagnosis"]'); equal(await E.js('observerView'), 'diagnosis', 'observer');
+  const [x, y] = await E.center('#sidebar .session[data-id="w7"]'); await E.mouse('mouseMoved', x, y, { button: 'none' }); await E.mouse('mousePressed', x, y, { buttons: 1 }); await E.js('panes.w7.label = "Nachgezogen"; renderSidebar(); 0'); const during = (await E.js('document.querySelector("#sidebar").innerText')).includes('Nachgezogen'); await E.mouse('mouseReleased', 700, 12, {}); await E.wait(200);
+  equal([during, (await E.js('document.querySelector("#sidebar").innerText')).includes('Nachgezogen'), await E.js('active')], [false, true, 'w6'], 'released somewhere else: no click, but the new text is there');
+});
 await quitApp(E);
 finish();

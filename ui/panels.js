@@ -24,7 +24,7 @@ setInterval(() => { const j = performance.now(); avatarClock.elapsed += Math.min
 addEventListener('pointerover', e => { avatarHover = !!e.target.closest?.('[data-cmd="observer"], .avatar-row'); });
 
 /* ---------- Top bar ---------- */
-function renderTopbar() {
+function renderTopbar() { if (holdRender(renderTopbar)) return;
   const r = waitingPanes().length, important = order.filter(id => ['waiting', 'error', 'done'].includes(panes[id].state)).length, countBadge = n => n ? `<span class="num">${n}</span>` : '';
   const unreadTips = tipsUnread().length, k = (b, image, text, on, n = 0, extra = '', note = '') => `<button class="icon-btn${n || extra ? ' with-count' : ''}" data-cmd="${b}" data-tip="${text}" aria-label="${text}${n ? `, ${n} offen` : ''}${note}" ${on !== undefined ? `aria-pressed="${on}"` : ''}>${image}${countBadge(n)}${extra}</button>`;
   $('#topbar').innerHTML = `${k('sidebar', ic('panel-left'), 'Seitenleiste', settings.sidebar !== 'off' && !focusMode)}<canvas class="pixel logo" width="12" height="12" data-icon="logo" aria-hidden="true"></canvas>
@@ -56,7 +56,7 @@ function observerSays() {
   if (doneCount) return doneCount === 1 ? 'Eines ist fertig.' : `${doneCount} sind fertig.`;
   return order.some(id => panes[id].state === 'working') ? 'Es läuft, nichts braucht dich.' : 'Alles ruhig.';
 }
-function renderObserver() {
+function renderObserver() { if (holdRender(renderObserver)) return;
   const groupHtml = (title, z) => { const l = order.filter(id => panes[id].state === z); return l.length ? `<section><h3>${title}</h3><ol>${l.map(id => `<li><button class="row" data-goto="${id}">${pixelIcon(id)}<span class="name">${esc(panes[id].name)}${topicOf(panes[id]) ? `<span class="topic">${esc(topicOf(panes[id]))}</span>` : ''}</span>${glyph(z)}<span class="num">${esc(durationOf(panes[id]))}</span></button></li>`).join('')}</ol></section>` : ''; };
   const keep = tipsFocusKey(), r = $('#observer'), scroll = r.querySelector('.tips')?.scrollTop || 0, content = groupHtml('Braucht dich', 'waiting') + groupHtml('Fehler', 'error') + groupHtml('Limit', 'limit') + groupHtml('Fertig', 'done');
   r.innerHTML = `<div class="resizer"></div><header><h2>Beobachter</h2><span>${esc(avatarName())}</span>${iconButton('closeObserver', 'x', 'Schließen', 'small')}</header>
