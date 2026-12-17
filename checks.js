@@ -50,7 +50,7 @@ function checkUsageResult(u) {
   const missing = (u?.skippedLines || 0) + (u?.longLines || 0) + (u?.missed || 0), partial = missing ? [fact('skipped', { n: missing })] : [];
   if (!u || !u.messages) return { status: 'ok', facts: [fact('none', { days: u?.days ?? 7 }), ...partial], notes: [] };
   const top = (l, n) => { const head = l.slice(0, n), rest = l.slice(n).reduce((s, x) => s + x.share, 0); return { items: head.map(x => ({ name: x.name, pct: pc(x.share) })), other: pc(rest) }; };
-  facts.push(fact('total', { days: u.days, n: u.messages }));
+  facts.push(fact('total', { days: u.days, n: u.messages }), fact('share')); if (u.unpriced?.length) facts.push(fact('unpriced', { names: u.unpriced.slice(0, 3) }));
   facts.push(fact('projects', top(u.byProject, 5))); facts.push(fact('models', top(u.byModel, 4)));
   facts.push(fact('subagents', { pct: pc(u.subagentShare) })); if (u.cacheShare !== null) facts.push(fact('cache', { pct: pc(u.cacheShare) }));
   facts.push(...partial);

@@ -47,13 +47,15 @@ await test('Usage: the numbers match the truth built into the files (answer in s
   equal([u.messages, u.tokens, u.input, u.output, u.cacheRead, u.cacheWrite], [TRUTH.length, all, input, sum(TRUTH, r => r.o), reads, sum(TRUTH, r => r.cw)], 'totals');
   equal(u.byProject.map(p => [p.name, p.tokens]), [['alpha', sum(TRUTH.filter(r => r.dir === '-proj-alpha'), tot)], ['beta', sum(TRUTH.filter(r => r.dir === '-proj-beta'), tot)]], 'per project');
   const models = [...new Set(TRUTH.map(r => r.model))].map(m => [m, sum(TRUTH.filter(r => r.model === m), tot)]).sort((a, b) => b[1] - a[1]); equal(u.byModel.map(m => [m.name, m.tokens]), models, 'per model');
-  equal([u.subagentTokens, +(u.subagentShare * 100).toFixed(4), +(u.cacheShare * 100).toFixed(4)], [sum(TRUTH.filter(r => r.sub), tot), +(sum(TRUTH.filter(r => r.sub), tot) / all * 100).toFixed(4), +(reads / input * 100).toFixed(4)], 'subagents and share from the cache');
+  equal([u.subagentTokens, +(u.subagentShare * 100).toFixed(4), +(u.cacheShare * 100).toFixed(4)], [sum(TRUTH.filter(r => r.sub), tot), +(181 / 17529 * 100).toFixed(4), +(reads / input * 100).toFixed(4)], 'subagents and share from the cache');
+  /* worked out by hand from the list prices: m1 12500, m2 480, m3 155, m4 18, m5 26, m6 4350, together 17529 */
+  const near = (l, want) => equal(l.map(x => +x.share.toFixed(6)), want.map(x => +(x / 17529).toFixed(6)), 'shares by list price'); near(u.byProject, [13179, 4350]); near(u.byModel, [16850, 498, 181]); equal(u.unpriced, [], 'all models have a price');
   check(Math.abs(u.byProject.reduce((s, p) => s + p.share, 0) - 1) < 1e-9, 'the shares add up to the whole'); equal([u.skippedLines, u.longLines], [1, 1], 'one broken line and one very long line counted, neither disturbs the rest');
 });
 await test('Usage: nothing from the files except numbers, names of projects and models leaves the count (no text, no paths of the conversation), and no file was changed', async () => {
   const u = await US.countUsage(HOME + '/.claude/projects', { now: NOW, days: 7 }), j = JSON.stringify(u); for (const bad of [SENTINEL, PATHMARK, 'ein Auftrag', 'C:\\\\', HOME.replace(/\\/g, '/'), 'uuid']) check(!j.includes(bad), 'the result holds: ' + bad);
   check(j.includes('alpha') && j.includes('beta'), 'control: the project names are there'); equal(treeHash([HOME + '/.claude/projects']), FILES_BEFORE, 'files untouched');
-  const r = await US.scanFile(HOME + '/.claude/projects/-proj-alpha/s1.jsonl', 0); check(r.records.every(x => Object.keys(x).sort().join() === 'cr,cw,i,id,model,o,sub,t'), 'a record holds only: ' + Object.keys(r.records[0]).join());
+  const r = await US.scanFile(HOME + '/.claude/projects/-proj-alpha/s1.jsonl', 0); check(r.records.every(x => Object.keys(x).sort().join() === 'cr,cw,cw1,fast,i,id,model,o,sub,t'), 'a record holds only: ' + Object.keys(r.records[0]).join());
 });
 await test('Usage: a line is only an answer with numbers; ids, time, model and the numbers are checked', async () => {
   const L = o => US.parseLine(JSON.stringify(o)), base = { type: 'assistant', timestamp: new Date(NOW).toISOString(), message: { id: 'a', model: 'claude-x', usage: { input_tokens: 5, output_tokens: 1 } } };
@@ -74,6 +76,14 @@ await test('Usage: the result per file is remembered (same size and time, no new
   equal(US.aggregate(c.files, { now: NOW }).messages, TRUTH.length + 1, 'the new answer is counted'); writeFileSync(f, before); const t = new Date(NOW); utimesSync(f, t, t);
 });
 
+await test('Prices: an hour in the cache, long input of Haiku 5.5, fast mode, names with a date or a prefix, and a model that is not in the table yet', async () => {
+  const PR = rq('../prices.js'), w = (model, i, o, cw, cr, extra = {}) => Math.round(PR.weigh({ model, i, o, cw, cr, ...extra }) * 1e6) / 1e6;
+  equal([w('claude-fable-5-2', 1, 0, 0, 0), w('claude-fable-5-2', 0, 1, 0, 0), w('claude-fable-5-2', 0, 0, 1, 0), w('claude-fable-5-2', 0, 0, 1, 0, { cw1: 1 }), w('claude-fable-5-2', 0, 0, 0, 1)], [8, 40, 10, 16, .2], 'the five prices of Fable 5.2 as in the list');
+  equal([w('claude-haiku-5-5', 100000, 0, 0, 0), w('claude-haiku-5-5', 100001, 0, 0, 0), w('claude-haiku-5-5', 1, 1000, 0, 100000)], [10000, 50000.5, 5000.5 + 2500], 'Haiku 5.5: the whole request costs more over 100,000'); equal(w('claude-opus-5-5', 1, 1, 0, 0, { fast: true }), 48, 'fast mode counts twice');
+  equal(['claude-opus-4-20250514', 'claude-opus-4-5-20251101', 'us.anthropic.claude-sonnet-4-5-20250929-v1:0', 'claude-fable-5'].map(m => [PR.priceOf(m).key, PR.priceOf(m).known]), [['opus 4', true], ['opus 4.5', true], ['sonnet 4.5', true], ['fable 5', true]], 'names');
+  equal(['claude-sonnet-6', 'claude-haiku-9-9', 'etwas-neues'].map(m => [PR.priceOf(m).key, PR.priceOf(m).known]), [['sonnet 5.5', false], ['haiku 5.5', false], ['opus 5.5', false]], 'unknown: the newest of the family, and it is said');
+  const dir = ROOT + '/neu/.claude/projects'; put(dir + '/-proj-neu/a.jsonl', answer('n1', 1, 'claude-sonnet-6-20270101', 10, 10, 0, 0) + '\n'); const u = await US.countUsage(dir, { now: NOW, days: 7 }); equal([u.unpriced, CK.checkUsageResult(u).facts.find(f => f.code === 'unpriced')?.params.names], [['claude-sonnet-6'], ['claude-sonnet-6']], 'named in the result');
+});
 await test('Usage: odd folders, a clock that runs ahead, a clock set back, and a last line that is still being written', async () => {
   const dir = ROOT + '/odd/.claude/projects', L = (id, ms, cwd) => JSON.stringify({ type: 'assistant', timestamp: new Date(ms).toISOString(), cwd, message: { id, model: 'claude-opus-5-5', usage: { input_tokens: 10, output_tokens: 1 } } }), H = 3600000;
   put(dir + '/-proj-root/a.jsonl', [L('r1', NOW - H, '/'), L('r2', NOW + 2 * H, '/'), L('r3', NOW - 7 * 24 * H - H, '/')].join('\n') + '\n' + '{"type":"assistant","message":{"usage":{"inp');

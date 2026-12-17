@@ -41,6 +41,7 @@ Install once (only needed if `node_modules` is missing): `npm install`, then `no
 | `advice-prompt.js` | The instruction text for the model (how it judges a task, how it drafts a skill), on its own |
 | `advisor.js` | The calls to Claude (haiku) or Codex for the tips, strict schema and checks of the answer |
 | `usage.js` | Token usage of the last 7 days from the session files of Claude Code: reads line by line with pauses, keeps only time, model, token numbers, subagent flag and project, counts every message id once, remembers the result per file. Read only |
+| `prices.js` | List prices per model as weights for the usage shares, with source and date. New model: add a line |
 | `checks.js` | The diagnosis checks with no token cost: context and cache of a window, usage result, instruction files (CLAUDE.md, AGENTS.md), skills. Pure functions, only read, return codes and numbers, never visible text |
 | `diagnosis-prompts.js` | The instruction texts for the diagnosis checks with a call (instruction file, one skill, split or not) and the builders of the request |
 | `diagnosis-answers.js` | Schemas and strict checks of those answers (a quote that is not literally in the file is thrown away, the prompts must fit the recommendation) |
@@ -120,7 +121,7 @@ A second view of the observer (switch "Tipps | Diagnose" above the list, and the
 
 ## Known gaps
 
-- Diagnosis: the usage count reads only `~/.claude/projects`; Codex sessions are not counted. The names of projects come from the working folder of the first answer of each file. Percentages are shares of all processed tokens (including cache reads), not of the limit. The rule values (200 lines, 600 characters, thresholds of the cache) are ours and may produce a note that does not matter to you.
+- Diagnosis: the usage count reads only `~/.claude/projects`; Codex sessions are not counted. The names of projects come from the working folder of the first answer of each file. Percentages are shares of the usage weighted by list price (`prices.js`), not of the limit: how the limit of a subscription is counted is not published. A model without a price is weighed like the newest of its family, and the result says so. The rule values (200 lines, 600 characters, thresholds of the cache) are ours and may produce a note that does not matter to you.
 - Diagnosis: instructions and skills are looked up only in the places named above (project, `~/.claude`, `~/.codex`, enabled plugins). The check of named files looks at paths with a slash in backticks and at `@imports` and ignores lines with "for example". The last task is only available while the tips are on.
 - Diagnosis: the text sent for a call is named in the list, but not shown in full before the start. A model answer in German or English depends on the model.
 

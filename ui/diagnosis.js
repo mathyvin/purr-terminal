@@ -65,6 +65,7 @@ function diagFactHtml(f) {
     case 'none': return line(tx('diag.fact.none', p));
     case 'subagents': return line(tx('diag.fact.subagents', { pct: Math.round(p.pct) }));
     case 'cache': return line(tx('diag.fact.cache', { pct: Math.round(p.pct) }));
+    case 'unpriced': return line(tx('diag.fact.unpriced', { names: p.names.map(diagModel).join(', ') }));
     case 'skipped': return line(diagTx('diag.fact.skipped', p));
     case 'file': return line(tx('diag.fact.file', p));
     case 'skills': return line(tx('diag.fact.skills', p));
