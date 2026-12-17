@@ -11,6 +11,8 @@ button { background: none; border: 0; padding: 0; cursor: default; }
 h2, h3, p, dl, dd { margin: 0; font: inherit; }
 :focus { outline: none; }
 :focus-visible { outline: 1px solid var(--text-2); outline-offset: -1px; }
+::placeholder { color: var(--text-2); opacity: 1; } /* the browser's own gray is too weak on the dark fields */
+.sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; } /* spoken, not shown */
 [hidden] { display: none !important; }
 ::-webkit-scrollbar { width: .5rem; height: .5rem; }
 ::-webkit-scrollbar-thumb { background: transparent; border: 2px solid transparent; background-clip: content-box; border-radius: .25rem; }
@@ -54,6 +56,10 @@ canvas[data-avatar] { image-rendering: pixelated; flex: none; display: block; }
 .topbar .call { height: 1.75rem; padding: 0 var(--sp2); margin-left: var(--sp2); border-radius: var(--radius-small); display: flex; align-items: center; gap: var(--sp2); font-size: var(--fs-small); white-space: nowrap; transition: background var(--fast); }
 .topbar .call:hover { background: var(--hover); }
 .topbar .spacer { flex: 1; }
+.topbar .call-n { display: none; }
+/* When the bar gets too narrow (a narrow window or a large interface), the count of terminals and the words of the call give way, the call keeps its sign, its number and its name for screen readers */
+.topbar { container: topbar / inline-size; }
+@container topbar (max-width: 30rem) { .topbar .count, .topbar .call-word { display: none; } .topbar .call-n { display: inline; } }
 /* ---------- Sidebar ---------- */
 .main { display: flex; min-height: 0; min-width: 0; }
 .sidebar { container: sidebar / inline-size; width: var(--sidebar-wide); flex: none; background: var(--sidebar); border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; position: relative; }
@@ -165,14 +171,14 @@ canvas[data-avatar] { image-rendering: pixelated; flex: none; display: block; }
 .menu { width: 19rem; max-height: calc(100vh - 3.5rem); overflow: auto; }
 .item { width: 100%; min-height: 1.75rem; padding: 0 var(--sp2); display: flex; align-items: center; gap: var(--sp2); border-radius: var(--radius-small); text-align: left; color: var(--text-1); }
 .item > .ic { color: var(--text-2); } .item > span { flex: 1; }
-button.item:hover, button.item:focus-visible { background: var(--hover); outline: none; }
+button.item:hover, button.item:focus-visible { background: var(--hover); }
 .menu hr { border: 0; border-top: 1px solid var(--line); margin: var(--sp1) calc(-1 * var(--sp1)); }
 .menu h3 { padding: .375rem var(--sp2) 2px; color: var(--text-2); font-size: var(--fs-small); display: flex; justify-content: space-between; } .menu h3 span { color: var(--text-1); } .menu h3 em { font-style: normal; margin-right: 1.5rem; }
 .item .slot { width: 1rem; flex: none; } .note { padding: .375rem var(--sp2); color: var(--text-2); font-size: var(--fs-small); line-height: 1.45; }
 .avatars { display: grid; grid-template-columns: repeat(8, 1fr); gap: 2px; padding: .25rem; }
 .avatars button { height: 2rem; display: grid; place-items: center; border-radius: var(--radius-small); } .avatars button:hover { background: var(--hover); } .avatars button[aria-checked="true"] { background: var(--selected); box-shadow: inset 0 0 0 1px var(--line-focus); }
 .profile { padding: 0 2px 0 0; } .profile button:first-child { flex: 1; min-height: 1.75rem; text-align: left; padding: 0 var(--sp2); border-radius: var(--radius-small); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .profile button:first-child:hover { background: var(--hover); }
-.profile-form input { width: 100%; height: 1.625rem; background: var(--terminal); border: 1px solid var(--line-focus); border-radius: var(--radius-small); padding: 0 var(--sp2); outline: none; } .profile-form input::placeholder { color: var(--text-2); }
+.profile-form input { width: 100%; height: 1.625rem; background: var(--terminal); border: 1px solid var(--line-focus); border-radius: var(--radius-small); padding: 0 var(--sp2); outline: none; } .profile-form input:focus-visible { border-color: var(--text-2); outline: 1px solid var(--text-2); outline-offset: 1px; } .profile-form input::placeholder { color: var(--text-2); }
 .seg { display: flex; border: 1px solid var(--line); border-radius: var(--radius-small); overflow: hidden; flex: none; }
 .seg button { height: 1.5rem; padding: 0 var(--sp2); color: var(--text-2); font-size: var(--fs-small); }
 .seg button:hover { color: var(--text-1); } .seg button[aria-pressed="true"] { background: var(--selected); color: var(--text-1); }
@@ -188,7 +194,8 @@ dialog::backdrop { background: rgb(0 0 0 / .5); }
 #palette input::placeholder { color: var(--text-3); }
 #hits { max-height: min(25rem, 56vh); overflow: auto; padding: var(--sp1); }
 #hits h3 { padding: var(--sp2) var(--sp2) var(--sp1); color: var(--text-2); font-size: var(--fs-small); }
-#hits .item { min-height: 2rem; } #hits .item[aria-selected="true"] { background: var(--selected); }
+#hits .item { min-height: 2rem; } #hits .item[aria-selected="true"] { background: var(--selected); outline: 1px solid var(--line-focus); outline-offset: -1px; } /* the entry that Enter takes: the focus stays in the field, so the entry needs its own mark */
+#palette label:focus-within { border-bottom-color: var(--line-focus); }
 #hits .item .pixel { margin: 0 -2px; }
 
 /* ---------- Additions made by the app ---------- */
@@ -304,7 +311,7 @@ dialog::backdrop { background: rgb(0 0 0 / .5); }
 #tipsDialog header h2 { flex: 1; font-size: var(--fs-title); font-weight: 600; }
 .choices { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp2); margin-bottom: var(--sp3); }
 .choice { display: grid; gap: 2px; padding: var(--sp3); text-align: left; border: 1px solid var(--line); border-radius: var(--radius-small); }
-.choice:hover:not(:disabled), .choice:focus-visible { background: var(--hover); border-color: var(--line-focus); outline: none; }
+.choice:hover:not(:disabled), .choice:focus-visible { background: var(--hover); border-color: var(--line-focus); }
 .choice:disabled { opacity: .55; }
 .choice-name { font-weight: 500; } .choice-note { color: var(--text-2); font-size: var(--fs-small); }
 .fine { color: var(--text-2); font-size: var(--fs-small); line-height: 1.5; margin-bottom: var(--sp4); }
@@ -316,11 +323,11 @@ dialog::backdrop { background: rgb(0 0 0 / .5); }
 .tips .diag-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0; }
 .diag-item { display: grid; gap: var(--sp1); min-width: 0; padding: var(--sp1) 0 var(--sp2); } .diag-item + .diag-item { border-top: 1px solid var(--line); padding-top: var(--sp2); }
 .diag-check { align-items: flex-start; height: auto; padding-block: var(--sp1); } .diag-check .check-box { margin-top: .1875rem; }
-.diag-check[aria-disabled="true"] { opacity: .55; cursor: default; } .diag-check[aria-disabled="true"]:hover { background: none; }
+.diag-check[aria-disabled="true"] { opacity: .7; cursor: default; } .diag-check[aria-disabled="true"]:hover { background: none; }
 .diag-text { display: grid; gap: 1px; flex: 1; min-width: 0; text-align: left; } .diag-name { font-weight: 500; } .diag-sentence { color: var(--text-2); font-size: var(--fs-small); line-height: 1.4; overflow-wrap: anywhere; }
 .diag-price { flex: none; margin-top: .125rem; font-size: var(--fs-small); color: var(--text-2); white-space: nowrap; }
 .diag-sends, .diag-state, .diag-result, .diag-field { margin-left: calc(1rem + var(--sp2)); }
-.diag-state.running { animation: diag-calm 1.8s ease-in-out infinite; } @keyframes diag-calm { 50% { opacity: .55; } } @media (prefers-reduced-motion: reduce) { .diag-state.running { animation: none; } }
+.diag-state.running { animation: diag-calm 1.8s ease-in-out infinite; } @keyframes diag-calm { 50% { opacity: .8; } } @media (prefers-reduced-motion: reduce) { .diag-state.running { animation: none; } }
 .diag-result { display: grid; gap: var(--sp2); min-width: 0; }
 .diag-status { font-size: var(--fs-small); color: var(--text-2); } .diag-verdict { color: var(--text-1); font-weight: 500; }
 .tips .diag-facts { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; overflow-wrap: anywhere; }
@@ -336,9 +343,21 @@ dialog::backdrop { background: rgb(0 0 0 / .5); }
 .diag-split { display: grid; gap: var(--sp2); } .diag-split .advice-text { max-height: 12rem; }
 .diag-field { display: grid; gap: var(--sp1); }
 .diag-select, .diag-textarea { width: 100%; background: var(--terminal); border: 1px solid var(--line-focus); border-radius: var(--radius-small); padding: 0 var(--sp2); color: var(--text-1); outline: none; }
-.diag-select { height: 1.75rem; } .diag-textarea { padding: var(--sp2); min-height: 5rem; resize: vertical; line-height: 1.45; user-select: text; } .diag-select:focus-visible, .diag-textarea:focus-visible { border-color: var(--text-2); }
+.diag-select { height: 1.75rem; } .diag-textarea { padding: var(--sp2); min-height: 5rem; resize: vertical; line-height: 1.45; user-select: text; } .diag-select:focus-visible, .diag-textarea:focus-visible { border-color: var(--text-2); outline: 1px solid var(--text-2); outline-offset: 1px; }
 .diag-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--sp2); margin: var(--sp3) calc(-1 * var(--sp4)) 0; padding: var(--sp3) var(--sp4); border-top: 1px solid var(--line); position: sticky; bottom: calc(-1 * var(--sp6)); margin-bottom: calc(-1 * var(--sp6)); background: var(--sidebar); } /* the start is always in sight */ .diag-foot .advice-meta { flex: 1; min-width: 0; }
 .seg button[aria-disabled="true"] { opacity: .5; }
+
+/* ---------- Windows high contrast (forced-colors) ----------
+   Windows replaces every color. What only a color or a brightness said must then be said by a shape: a frame, an underline, a dashed border, a bar in a system color. System colors written here are kept. */
+@media (forced-colors: active) {
+  .seg button[aria-pressed="true"] { text-decoration: underline 2px; text-underline-offset: 4px; }
+  .choice[aria-checked="true"], .session.selected, .proj-head.has-active, #hits .item[aria-selected="true"], .avatars button[aria-checked="true"], .icon-btn[aria-pressed="true"], .icon-btn[aria-expanded="true"] { outline: 3px double Highlight; outline-offset: -3px; }
+  .pane.active { border-color: Highlight; } .pane.s-waiting { border-style: dashed; border-color: Highlight; }
+  .glyph, .glyph.working, .glyph.waiting, .glyph.done, .glyph.error, .ring { forced-color-adjust: none; color: CanvasText; } .glyph path { stroke: Canvas; } .glyph.clock path, .glyph.clock circle { stroke: currentColor; }
+  .ring circle { stroke: GrayText; } .ring circle + circle { stroke: CanvasText; }
+  .usage i, .diag-share i { forced-color-adjust: none; background: GrayText; } .usage i::after, .diag-share i::after { background: CanvasText; }
+  .check-row[aria-checked="true"] .check-box { forced-color-adjust: none; background: Highlight; border-color: Highlight; color: HighlightText; }
+}
 
 /* ---------- Project pictures, topics, naming ---------- */
 .head-icon { flex: none; display: grid; place-items: center; padding: 3px; margin: -3px; border-radius: var(--radius-small); transition: background var(--fast); cursor: pointer; }
@@ -355,19 +374,19 @@ dialog::backdrop { background: rgb(0 0 0 / .5); }
 .avatars .own-x { position: absolute; top: 0; right: 0; width: 14px; height: 14px; display: grid; place-items: center; border-radius: var(--radius-small); color: var(--text-2); background: var(--app); opacity: 0; }
 .own-cell:hover .own-x, .avatars .own-x:focus-visible { opacity: 1; } .avatars .own-x:hover { color: var(--text-1); }
 .draw { padding: var(--sp1) var(--sp2) var(--sp2); display: flex; flex-direction: column; gap: var(--sp1); }
-.draw input { width: 100%; height: 2rem; padding: 0 var(--sp2); background: var(--input-active); border: 1px solid var(--line); border-radius: var(--radius-small); user-select: text; }
-.draw input:focus-visible { border-color: var(--line-focus); outline: none; }
+.draw input { width: 100%; height: 2rem; padding: 0 var(--sp2); background: var(--input-active); border: 1px solid var(--line-focus); border-radius: var(--radius-small); user-select: text; }
+.draw input:focus-visible { border-color: var(--text-2); outline: 1px solid var(--text-2); outline-offset: 1px; }
 .draw-note { color: var(--text-2); font-size: var(--fs-small); line-height: 1.45; }
 .draw-actions { display: flex; align-items: center; gap: var(--sp2); margin-top: var(--sp1); }
 .cands { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--sp1); margin: var(--sp1) 0; }
 .cand { display: flex; flex-direction: column; align-items: center; gap: var(--sp1); padding: var(--sp2) var(--sp1); border-radius: var(--radius-small); border: 1px solid var(--line); color: var(--text-1); min-width: 0; }
-.cand:hover, .cand:focus-visible { background: var(--hover); outline: none; border-color: var(--line-focus); }
+.cand:hover, .cand:focus-visible { background: var(--hover); border-color: var(--line-focus); }
 .cand span { font-size: var(--fs-small); color: var(--text-2); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pixel.big { width: 72px; height: 72px; }
 #renameDialog { width: min(24rem, calc(100vw - 2rem)); margin: 14vh auto 0; padding: var(--sp4); border-radius: 8px; box-shadow: 0 8px 24px rgb(0 0 0 / .45); }
 #renameDialog h2 { font-size: var(--fs-title); font-weight: 600; margin-bottom: var(--sp1); }
-#renameDialog input { width: 100%; height: 2rem; padding: 0 var(--sp2); background: var(--input-active); border: 1px solid var(--line); border-radius: var(--radius-small); user-select: text; }
-#renameDialog input:focus-visible { border-color: var(--line-focus); outline: none; }
+#renameDialog input { width: 100%; height: 2rem; padding: 0 var(--sp2); background: var(--input-active); border: 1px solid var(--line-focus); border-radius: var(--radius-small); user-select: text; }
+#renameDialog input:focus-visible { border-color: var(--text-2); outline: 1px solid var(--text-2); outline-offset: 1px; }
 .hint-text { color: var(--text-2); font-size: var(--fs-small); line-height: 1.45; margin: var(--sp2) 0 var(--sp3); }
 #renameDialog h2 + .hint-text { margin: 0 0 var(--sp3); }
 .proj.solo .session.single { min-height: 2.5rem; }
@@ -375,7 +394,7 @@ dialog::backdrop { background: rgb(0 0 0 / .5); }
 .suggested:empty { display: none; }
 
 /* ---------- Continuing the last session, approval mode ---------- */
-.offer { margin: auto; max-width: 28rem; padding: var(--sp4); display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp3); }
+.offer { margin: auto; max-width: 28rem; max-height: 100%; overflow-y: auto; padding: var(--sp4); display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp3); }
 .offer h3 { font-size: var(--fs-text); font-weight: 500; color: var(--text-1); }
 .offer-text { color: var(--text-1); font-size: var(--fs-text); line-height: 1.45; }
 .offer-note { color: var(--text-2); font-size: var(--fs-small); line-height: 1.45; }

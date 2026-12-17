@@ -34,7 +34,7 @@ function updatePane(id) {
   e.querySelector('.state').innerHTML = `${glyph(f.state)}<span class="word num">${f.offer ? esc(tx('resume.state')) : STATES[f.state].word}${quiet(f.state) || f.offer ? '' : `<span class="duration"> · ${esc(durationOf(f))}</span>`}</span>`;
   const ch = e.querySelector('.chip'); ch.hidden = !f.agents; ch.innerHTML = `${ic('bot', 'sm')}<span>${f.agents}</span>`; ch.dataset.tip = tx('pane.agents'); ch.dataset.tip2 = plural(f.agents, 'pane.agents'); ch.setAttribute('aria-label', ch.dataset.tip2);
   const g = e.querySelector('[data-cmd="maximize"]'); g.innerHTML = ic(maximized === id ? 'minimize-2' : 'maximize-2'); g.dataset.tip = tx(maximized === id ? 'pane.restore' : 'pane.maximize'); g.setAttribute('aria-label', g.dataset.tip);
-  renderFooter(e, f);
+  renderFooter(e, f); nameTerminalField(id);
   drawIcons(id);
 }
 

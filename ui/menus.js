@@ -53,10 +53,13 @@ function shortcutOf(e) {
   for (const [k, b] of Object.entries(COMMANDS)) for (const s of keysFor(b)) { const p = s.split(' '); if (p.at(-1) === t && p.slice(0, -1).sort().join('') === mods) return { command: k }; }
   return null;
 }
+/* A shortcut that opens a panel brings the keyboard into it (the way out of a terminal: Tab and Shift+Tab belong to the shell). Esc closes it again and returns to the terminal. */
+const FOCUS_INTO = { settings: '#settingsMenu', observer: '#observer', diagnosis: '#observer' };
+function focusInto(sel) { const p = $(sel); if (p && !p.hidden && (!p.matches('[popover]') || p.matches(':popover-open'))) p.querySelector('button, input, select, [tabindex="0"]')?.focus({ focusVisible: true }); }
 addEventListener('keydown', e => {
   const k = shortcutOf(e); if (!k) return; e.preventDefault(); e.stopPropagation();
   if (k.neighbor) return !$('dialog[open]') && focusNeighbor(...k.neighbor);
-  if ($('#ask').open || ($('dialog[open]') && k.command !== 'palette')) return; const b = COMMANDS[k.command]; if (!b.available || b.available()) b.run();
+  if ($('#ask').open || ($('dialog[open]') && k.command !== 'palette')) return; const b = COMMANDS[k.command]; if (!b.available || b.available()) { b.run(); if (FOCUS_INTO[k.command]) focusInto(FOCUS_INTO[k.command]); }
 }, true);
 
 /* ---------- Dialogs ---------- */
@@ -131,7 +134,7 @@ $('#newDialog').addEventListener('close', () => setTimeout(() => { if (!$('dialo
 let hits = [], selected = 0;
 function openPalette() {
   if ($('#ask').open || setupIsOpen()) return; const p = $('#palette'); if (p.open) return p.close(); $$('.menu:popover-open').forEach(x => x.hidePopover());
-  p.innerHTML = `<label>${ic('search')}<input id="search" placeholder="${esc(tx('palette.placeholder'))}" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="true" aria-controls="hits"></label><div id="hits" role="listbox"></div>`;
+  p.innerHTML = `<label>${ic('search')}<input id="search" placeholder="${esc(tx('palette.placeholder'))}" aria-label="${esc(tx('palette.placeholder'))}" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="true" aria-controls="hits"></label><div id="hits" role="listbox"></div>`;
   selected = 0; search(''); p.showModal(); const i = $('#search'); i.oninput = () => { selected = 0; search(i.value); };
   i.onkeydown = e => { const d = { ArrowDown: 1, ArrowUp: -1 }[e.key]; if (d && hits.length) { e.preventDefault(); selected = (selected + d + hits.length) % hits.length; search(i.value); } if (e.key === 'Enter') { e.preventDefault(); pick(selected); } };
 }
@@ -172,7 +175,7 @@ const MENUS = {
     <h3>${esc(tx('tips.heading'))}</h3><button class="item" data-tips-menu="toggle" role="menuitemcheckbox" aria-checked="${tipsOn()}"><span>${esc(tx('tips.name'))}</span>${tipsOn() ? ic('check') : ''}</button>${tipsOn() ? `<div class="item"><span>${esc(tx('tips.writer'))}</span><div class="seg" role="group">${Object.entries(TIPS_NAMES).map(([k, t]) => `<button data-tips-provider="${k}" aria-pressed="${tipsPrefs.provider === k}">${t}</button>`).join('')}</div></div>` : ''}<hr>
     <h3>${esc(tx('rules.heading'))}</h3>${checkItem('rulesAuto', esc(tx('rules.auto')))}<hr>
     <h3>${esc(tx('set.pixel'))}</h3><div class="item">${seg('pixelIcons', [['mono', esc(tx('set.gray'))], ['muted', esc(tx('set.muted'))], ['color', esc(tx('set.color'))], ['off', esc(tx('set.off'))]])}</div><hr>
-    ${avatarPicker()}<hr>${checkItem('dimIdle', esc(tx('set.dim')))}${commandItem('focusMode', null, focusMode)}${commandItem('palette')}${commandItem('setup')}`,
+    ${avatarPicker()}<hr>${checkItem('dimIdle', esc(tx('set.dim')))}${checkItem('screenReader', esc(tx('set.reader')))}${commandItem('focusMode', null, focusMode)}${commandItem('palette')}${commandItem('setup')}`,
   layoutMenu: layoutMenu
 };
 function renderMenu(m) { const o = m.scrollTop; m.innerHTML = MENUS[m.id](); m.scrollTop = o; drawAvatars(); }

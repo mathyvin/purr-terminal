@@ -12,7 +12,7 @@ function theme() {
     brightBlack: css('--t-number'), brightRed: css('--t-red'), brightGreen: css('--t-green'), brightYellow: css('--t-yellow'), brightBlue: css('--t-blue'), brightMagenta: css('--t-violet'), brightCyan: css('--t-cyan'), brightWhite: css('--text-1')
   };
 }
-const terminalOptions = () => ({ fontFamily: css('--mono'), fontSize: settings.fontSize, lineHeight: parseFloat(css('--lh-terminal')) || 1.25 });
+const terminalOptions = () => ({ fontFamily: css('--mono'), fontSize: settings.fontSize, lineHeight: parseFloat(css('--lh-terminal')) || 1.25, screenReaderMode: settings.screenReader === true }); /* the setting "For screen readers" */
 
 /* Links from the terminal (OSC 8): a normal click does nothing, Ctrl+click (macOS: Cmd+click) opens via the main process, which checks. */
 function openLink(text) { bridge.openLink(text); }
@@ -46,6 +46,15 @@ addEventListener('keydown', e => {
 }, true);
 addEventListener('keyup', e => { const k = keyOf(e); pressedKeys.delete(k); handledKeys.delete(k); }, true);
 
+/* The spoken call: once when a pane starts to need the user, in its own quiet live region (no duration, no progress). Cleared first, so that the same words can be said again later. */
+let announceTimer;
+function announceCall(id) {
+  const f = panes[id], r = $('#announce'); if (!f || !r) return; const topic = topicOf(f); r.textContent = ''; clearTimeout(announceTimer);
+  announceTimer = setTimeout(() => { r.textContent = tx(topic ? 'aria.call.topic' : 'aria.call', { name: f.name, topic }); }, 60);
+}
+/* The text field of a terminal has a name of its own per window, in the language of the interface (xterm names it in English) */
+const nameTerminalField = id => { const f = panes[id], t = el[id]?.querySelector('.xterm-helper-textarea'); if (f && t) t.setAttribute('aria-label', tx('aria.terminal', { name: f.name })); };
+
 /* The only place where input goes to the PTY */
 /* Replies of the terminal itself (device queries, cursor position, focus) are not user input */
 const TERMINAL_REPLY = /^(\x1b\[(\?[\d;]*c|>[\d;]*c|\d+;\d+R|\?\d+;\d+\$y|[IO])|\x1bP[^\r\n\x1b]{0,200}\x1b\\|\x1b\][^\r\n\x07\x1b]{0,200}(\x07|\x1b\\))$/;
@@ -60,7 +69,7 @@ async function startTerm(id, opts = {}) {
     windowsPty: platform === 'win32' ? { backend: 'conpty', buildNumber: 22621 } : undefined });
   const fit = new FitAddon.FitAddon(); term.loadAddon(fit);
   const u = new Unicode11Addon.Unicode11Addon(); term.loadAddon(u); term.unicode.activeVersion = '11';
-  term.open(host);
+  term.open(host); nameTerminalField(id);
   term.parser.registerOscHandler(7777, d => { onFolderReport(id, d); return true; }); /* folder of the shell, checked in the main process */
   term.onTitleChange(title => onTitle(id, title)); /* the window title of Claude Code: the main process turns it into the topic of the window */
   try { const w = new WebglAddon.WebglAddon(); w.onContextLoss(() => w.dispose()); term.loadAddon(w); } catch {} /* falls back to the DOM renderer */
@@ -122,6 +131,7 @@ bridge.onState((id, st) => {
   const f = panes[id]; if (!f) return; const before = f.state, isNew = st.state !== before;
   Object.assign(f, { state: st.state, since: st.since, agents: st.agents.length, mode: st.mode || null });
   if (isNew && st.state === 'done') successUntil = Date.now() + 4000;
+  if (isNew && st.state === 'waiting') announceCall(id);
   updatePane(id); renderSidebar(); renderTopbar(); if (isNew) animate(id); if (observerOpen) renderObserver();
   if (isNew && st.state === 'done') loadBranch(id);
 });

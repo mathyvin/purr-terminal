@@ -12,14 +12,15 @@
 <body>
 <header class="topbar" id="topbar"></header>
 <div class="main">
-  <nav class="sidebar" id="sidebar" data-aria="aria.terminals" aria-label="Terminals"></nav>
+  <nav class="sidebar" id="sidebar" data-aria="aria.sidebar" aria-label="Open windows"></nav>
   <main class="stage" id="stage" data-aria="aria.terminals" aria-label="Terminals"></main>
-  <aside class="observer" id="observer" hidden></aside>
+  <aside class="observer" id="observer" data-aria="aria.observer" aria-label="Observer" hidden></aside>
 </div>
 <div id="settingsMenu" class="menu" popover></div>
 <div id="layoutMenu" class="menu" popover></div>
 <div id="iconPicker" class="picker" popover role="dialog" data-aria="icon.change" aria-label="Change picture"></div>
 <div id="toast" popover="manual" role="status"></div>
+<div id="announce" class="sr-only" role="status" aria-live="polite" aria-atomic="true" data-aria="aria.announce" aria-label="Announcements"></div>
 <dialog id="palette" data-aria="cmd.palette" aria-label="Commands and terminals"></dialog>
 <dialog id="newDialog" data-aria="new.title" aria-label="New terminal"></dialog>
 <dialog id="sheet" data-aria="aria.sheet" aria-label="Uncommitted changes"></dialog>

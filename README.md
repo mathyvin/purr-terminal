@@ -23,7 +23,7 @@ Install once (only needed if `node_modules` is missing): `npm install`, then `no
 - `npm test` runs all groups (the full run is made once when all work is done), `npm test -- cwd status` only the named ones.
 - `TEST_ONLY=<regex>` picks single tests, `TEST_PARALLEL` sets how many groups run at the same time (default 4), `TEST_TIMEOUT_MIN` the limit per group (default 12).
 - `APP_TEST_DIR` sets the folder for test data (default: `purr-test` in the temp folder).
-- Screenshots for visual inspection: `node test/screenshots-sidebar.mjs [folder]`, `node test/screenshots-tips.mjs [folder]`, `node test/screenshots-language.mjs [folder]` (main view, new window, settings and observer in both languages, also at the narrowest width), `node test/screenshots-diagnosis.mjs [folder]`, `node test/screenshots-pictures.mjs [folder]`, `node test/screenshots-setup.mjs [folder]` (the four steps of the setup, English and German, narrowest width), `node test/screenshots.mjs`, `node test/screenshots-status.mjs`. With a real, short Claude session: `node test/claude-live.mjs`, `node test/claude-status.mjs`.
+- Screenshots for visual inspection: `node test/screenshots-sidebar.mjs [folder]`, `node test/screenshots-tips.mjs [folder]`, `node test/screenshots-language.mjs [folder]` (main view, new window, settings and observer in both languages, also at the narrowest width), `node test/screenshots-diagnosis.mjs [folder]`, `node test/screenshots-pictures.mjs [folder]`, `node test/screenshots-setup.mjs [folder]` (the four steps of the setup, English and German, narrowest width), `node test/screenshots-access.mjs [folder]` (eight pictures: main view, settings, setup step 2, diagnosis, the main view and the settings in Windows high contrast, and both at 150 % in the narrowest window), `node test/screenshots.mjs`, `node test/screenshots-status.mjs`. With a real, short Claude session: `node test/claude-live.mjs`, `node test/claude-status.mjs`.
 
 ## Files
 
@@ -63,7 +63,7 @@ Install once (only needed if `node_modules` is missing): `npm install`, then `no
 | `migrate.js` | One-time takeover of data from versions with German file and field names. Only reads the old folder |
 | `ui/texts.js` | Every visible text, each key in English and German, `tx(key, values)` for the current language, `textIn(lang, key, values)`, the language and its formats (`textLocale()`). The main process reads it too for the texts the operating system needs (folder dialog, "not found" in the shell) |
 | `ui/` | Interface without a bundler, global scripts in the order of `index.html` |
-| `test/` | Test runner `run.mjs`, shared helpers `shared.mjs`, app driver `driver.mjs`, one file per group `g-<name>.mjs` |
+| `test/` | Test runner `run.mjs`, shared helpers `shared.mjs`, app driver `driver.mjs`, one file per group `g-<name>.mjs`; `access-measure.mjs` holds the page code of the contrast and cut-off measurements of the group `access` |
 
 In `ui/`: `state.js` (shared state and saving), `helpers.js`, `layout.js` (arrangement as a tree), `panes.js` (panes on the stage, splitting, footer), `terminal.js` (xterm, protective rules), `panels.js` (top bar, observer), `sidebar.js` (list of windows by project or importance, limits of Claude and Codex), `pictures.js` (project pictures and their choice), `topics.js` (topic, own name, window title to the main process), `menus.js` (commands, shortcuts, dialogs, palette), `changes-sheet.js`, `tips.js` (switch, question, list of tips), `setup.js` (the setup of the first start), `diagnosis.js` (list of checks, progress, results), `avatars.js`, `pixel-icons.js`, `icons.js` (Lucide), `app.js` (start). Colors and sizes are only in `tokens.css`.
 
@@ -206,6 +206,7 @@ A second view of the observer (switch "Tipps | Diagnose" above the list, and the
 - macOS: quitting via the app menu (Cmd+Q) does not ask, even if something is still running in terminals.
 - On purpose: a digit or Enter still counts as the answer to the oldest pending approval (the user is sitting in front of the pane), and when a subfolder is opened, the name of the starting folder is shown until the first prompt.
 - Setup: after a click on "Anmelden" the setup closes (a modal dialog would hold the terminal back) and is not done until it is finished or skipped, so quitting in between shows it again once. The real output of a signed-out `claude auth status` was not seen (only the signed-in one): the reading accepts `loggedIn: false` and the plain text "Not logged in".
+- Accessibility: see the section "Accessibility" for what was checked and what was not. A real screen reader (NVDA, Narrator, VoiceOver) has not been used.
 - No installer, no signing.
 
 ## Third-party parts
@@ -234,3 +235,20 @@ In short: you may use, change and pass it on, but whoever passes it on, also in 
 - Main process: the interface sends its language at the start and on every switch. It decides the language of titles and reasons of the tips and the diagnosis (`Tips.setLanguage`, `Diagnosis.setLanguage`); the suggested requests stay English. The start of a window passes the language for the one text of the shell (`claude was not found.`). Errors of the start are codes (`folderGone`, `invalid`, `running`, `sessionGone`, `shell`), the interface says them in its language. The text of the Codex hooks does not depend on the language.
 - The rules of the tips (`tips.js`: short corrections, filler words, greetings) know German and English words at the same time, whatever language the app shows.
 - Not translated: names of own pictures (the model writes them in English), the headings "Nur für Codex" and "Nur für Claude" that `rules.js` writes into the user's `AGENTS.md` (file content, existing files use them), text of the user (window names, topics, file names).
+
+## Accessibility
+
+Measured by the group `access` (`npm test -- access`), not claimed. No legal duty is known for a private open-source project (not checked by a lawyer), the aim is to be usable for as many people as possible.
+
+What is measured and holds:
+- Contrast: every text 4.5:1, every icon and field border 3:1, in every view of the list in `g-access.mjs`, English and German. Semi-transparent surfaces and the opacity of parents are counted in (calm terminals .88, ended ones .7, locked rows .7), and dimmed text and the standard text of the terminal are read back from real pixels as a second way. Locked controls are exempt by the rules but kept at 3:1. The ANSI colors a program sets inside the terminal are not measured, the standard text is.
+- Keyboard: every function is reachable, the focus has a visible mark on every stop (checked on the picture, with and without the mark), Esc closes a menu or dialog and gives the focus back to the terminal. **Inside a terminal Tab and Shift+Tab belong to the shell and to Claude Code**, so they never leave it. The ways out are the shortcuts that already exist: Ctrl+Shift+P (commands and a list of all terminals), Ctrl+, (settings), Ctrl+Shift+L (observer), Ctrl+Shift+S (new terminal), Ctrl+Shift+arrow (neighbor terminal), Ctrl+Shift+A (next call). The first three put the keyboard into the panel they open. No plain Ctrl+letter is used (the shell and Claude Code need them).
+- Screen readers: the setting "Für Vorleseprogramme" ("For screen readers") switches the `screenReaderMode` of xterm in every terminal. A call is said once, in its own polite live region (`#announce`), with the name of the window and its topic, never with a duration or progress. Every control and area has a name (the text field of each terminal too, in the language of the interface).
+- Windows high contrast (`forced-colors`): the pressed segment, selected window, chosen option, palette entry, state signs (five shapes), check boxes and bars are redrawn with shapes and system colors (frame, underline, dashed border).
+- Sizes: no control is cut off at 150 % in the narrowest window (640 px), in every view and both languages. In a narrow top bar the count of terminals and the words of the call give way, the call keeps its sign and number.
+
+Not checked or known to be weak:
+- No real screen reader was used. Only the markup, the names and the live region are checked, not how NVDA, Narrator or VoiceOver read them, and not the screen reader mode of xterm with long output.
+- The terminal itself (the picture of the text) is drawn on a canvas by xterm. High contrast does not recolor it, and the pane stays dark in a light high-contrast theme.
+- A chosen option in a group of buttons (for example the sidebar width) is shown by brightness and a lighter background. Between the chosen and the other option there is no 3:1 difference, only a visible one. In high contrast it is an underline.
+- macOS: VoiceOver, the keyboard shortcuts and high contrast of macOS are not tested.
