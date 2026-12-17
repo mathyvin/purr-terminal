@@ -6,11 +6,12 @@ import { fileURLToPath } from 'node:url';
 const here = dirname(fileURLToPath(import.meta.url)), appDir = join(here, '..');
 export const electronExe = join(appDir, 'node_modules', 'electron', 'dist', 'electron.exe');
 
+/* The setup of the first start never shows in a test unless the test asks for it: env: { TERMINAL_TEST_SETUP_DONE: '0' } (the main process then reads state.json as it is). */
 export async function launch({ dataDir, port = (+process.env.TEST_PORT_BASE || 9400) + Math.floor(Math.random() * 90), env = {}, clean = true, state = null, prepare = null }) {
   if (clean) rmSync(dataDir, { recursive: true, force: true }); mkdirSync(dataDir, { recursive: true });
   prepare?.(dataDir);
   if (state) writeFileSync(join(dataDir, 'state.json'), JSON.stringify(state));
-  const proc = spawn(electronExe, [join(appDir, 'main.js'), `--user-data-dir=${dataDir}`, `--remote-debugging-port=${port}`], { env: { ...process.env, TERMINAL_TEST_CLIPBOARD: '1', TERMINAL_TEST_QUIET: '1', ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const proc = spawn(electronExe, [join(appDir, 'main.js'), `--user-data-dir=${dataDir}`, `--remote-debugging-port=${port}`], { env: { ...process.env, TERMINAL_TEST_CLIPBOARD: '1', TERMINAL_TEST_QUIET: '1', TERMINAL_TEST_SETUP_DONE: '1', ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
   const mainErrors = [], dialogs = []; let log = '';
   const collect = d => { const t = d.toString(); log += t; /* known noise from node-pty: the helper process queries the process list of a shell that has already ended */
     if (/Error|Exception|Uncaught/.test(t) && !/gpu|GPU|network_service|conpty_console_list_agent|AttachConsole failed/.test(t)) mainErrors.push(t.trim().slice(0, 300)); };

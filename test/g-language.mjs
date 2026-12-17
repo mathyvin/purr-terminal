@@ -9,6 +9,9 @@ const rq = createRequire(import.meta.url);
 const keys = Object.keys(TEXTS), placeholders = s => [...String(s).matchAll(/\{(\w+)\}/g)].map(m => m[1]).sort().join(',');
 /* Keys that miss a language, are empty in one, or use other {values} in the two */
 const brokenKeys = list => Object.entries(list).filter(([, v]) => !v || typeof v.en !== 'string' || typeof v.de !== 'string' || !v.en.trim() || !v.de.trim() || placeholders(v.en) !== placeholders(v.de)).map(([k]) => k);
+await test('The sentence about what the tips read names both programs, in both languages (Codex windows are read too)', () => {
+  for (const l of ['en', 'de']) check(/Claude (or|oder) Codex/.test(say('tips.fine', {}, l)), l + ': ' + say('tips.fine', {}, l));
+});
 await test('Every key has an English and a German text, not empty, with the same {values} in both', async () => {
   equal(brokenKeys(TEXTS), [], 'broken keys'); check(keys.length > 500, 'control: the keys of all parts are found (texts.js and rules-texts.js): ' + keys.length);
   equal(brokenKeys({ a: { de: 'nur deutsch' } }).length + brokenKeys({ a: { en: 'x', de: ' ' } }).length + brokenKeys({ a: { en: '{n} x', de: 'x' } }).length, 3, 'control: the check finds a missing language, an empty one and different values');

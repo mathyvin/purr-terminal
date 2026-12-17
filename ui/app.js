@@ -15,7 +15,8 @@ function applyLanguage() {
   $$('[data-aria]').forEach(e => e.setAttribute('aria-label', tx(e.dataset.aria))); bridge.setLanguage(lang);
   if (first) return;
   for (const p of ['#tip', '#toast', '#iconPicker']) if ($(p).matches(':popover-open')) $(p).hidePopover();
-  for (const d of $$('dialog[open]')) { if (d.id === 'ask') answerDialog(false); else d.close(); }
+  for (const d of $$('dialog[open]')) { if (d.id === 'setupDialog') continue; if (d.id === 'ask') answerDialog(false); else d.close(); }
+  if (setupIsOpen()) setupRender(); /* the setup stays open and is drawn again in the new language */
 }
 function applySettings() {
   applyLanguage(); const r = document.documentElement.style; r.setProperty('--s', settings.ui); r.setProperty('--fs-terminal', settings.fontSize + 'px');
@@ -47,6 +48,7 @@ async function start() {
   if (z && z.v === 1) {
     settings = { ...DEFAULTS, ...z.settings }; recent = Array.isArray(z.recent) ? z.recent.filter(x => typeof x === 'string').slice(0, 8) : []; profiles = Array.isArray(z.profiles) ? z.profiles : []; projectIcons = checkIcons(z.icons); syncOwn(); if (settings.avatar === 'russ') settings.avatar = 'sumi'; /* the cat's earlier name */
     counter = Number.isInteger(z.counter) ? z.counter : 0;
+    setupDone = setupFromState(z.setup); /* anything else (missing, damaged) means: show it */
     if (z.tips && typeof z.tips === 'object' && ['claude', 'codex'].includes(z.tips.provider)) tipsPrefs = { on: z.tips.on === true, provider: z.tips.provider };
     if (z.diagnosis && Array.isArray(z.diagnosis.checked)) diagPrefs = { checked: DIAG_IDS.filter(id => z.diagnosis.checked.includes(id)) };
     const ok = (z.order || []).filter(id => /^w\d+$/.test(id) && z.panes?.[id] && typeof z.panes[id].folder === 'string' && ['claude', 'codex', 'terminal'].includes(z.panes[id].kind));
@@ -55,7 +57,7 @@ async function start() {
     order = ok; tree = z.tree && isValidTree(z.tree, ok) && ids(z.tree).length === ok.length ? z.tree : ok.length ? buildLayout('grid', ok, ok[0], 1200, 800) : null; layout = z.layout || null;
     active = ok.includes(z.active) ? z.active : ok[0] || null;
   }
-  order.forEach(buildPane); order.forEach(id => ensureIcon(panes[id].project)); applySettings(); loading = false; arrange(true); tipsStart();
+  order.forEach(buildPane); order.forEach(id => ensureIcon(panes[id].project)); applySettings(); loading = false; arrange(true); tipsStart(); if (!setupDone) openSetup();
   await nextFrame(); arrange(true);
   /* Each start is guarded on its own: a closed or faulty pane does not hold up the others */
   /* A Claude or Codex window with a remembered session does not start by itself: it waits for a click (resume.js, the main process keeps the id) */

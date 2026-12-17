@@ -75,7 +75,7 @@ async function startTerm(id, opts = {}) {
   term.attachCustomKeyEventHandler(e => keyFilter(id, e));
   host.addEventListener('paste', e => { e.preventDefault(); e.stopPropagation(); pasteText(id, e.clipboardData?.getData('text/plain') || ''); }, true);
   fitPane(id, true);
-  const r = await bridge.start({ id, folder: f.folder, kind: f.kind, cols: term.cols, rows: term.rows, resume: opts.resume === true, fresh: opts.fresh === true, mode: typeof opts.mode === 'string' ? opts.mode : 'normal', language: textLanguage() });
+  const r = await bridge.start({ id, folder: f.folder, kind: f.kind, cols: term.cols, rows: term.rows, resume: opts.resume === true, fresh: opts.fresh === true, mode: typeof opts.mode === 'string' ? opts.mode : 'normal', ...(typeof opts.signIn === 'string' && opts.signIn ? { signIn: opts.signIn } : {}), language: textLanguage() });
   if (!panes[id] || TERM[id] !== t) { if (r.ok) bridge.end(id); return false; } /* closed in the meantime: end the late PTY at once */
   if (r.gone) { term.dispose(); delete TERM[id]; f.offer = { ...(f.offer || { at: Date.now() }), gone: true }; updatePane(id); renderSidebar(); return false; } /* the session is gone: say so and offer a new start */
   if (r.ok && r.folder) f.folder = r.folder; /* continuing starts in the folder of the session */

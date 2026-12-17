@@ -23,7 +23,7 @@ Install once (only needed if `node_modules` is missing): `npm install`, then `no
 - `npm test` runs all groups (the full run is made once when all work is done), `npm test -- cwd status` only the named ones.
 - `TEST_ONLY=<regex>` picks single tests, `TEST_PARALLEL` sets how many groups run at the same time (default 4), `TEST_TIMEOUT_MIN` the limit per group (default 12).
 - `APP_TEST_DIR` sets the folder for test data (default: `purr-test` in the temp folder).
-- Screenshots for visual inspection: `node test/screenshots-sidebar.mjs [folder]`, `node test/screenshots-tips.mjs [folder]`, `node test/screenshots-language.mjs [folder]` (main view, new window, settings and observer in both languages, also at the narrowest width), `node test/screenshots-diagnosis.mjs [folder]`, `node test/screenshots-pictures.mjs [folder]`, `node test/screenshots.mjs`, `node test/screenshots-status.mjs`. With a real, short Claude session: `node test/claude-live.mjs`, `node test/claude-status.mjs`.
+- Screenshots for visual inspection: `node test/screenshots-sidebar.mjs [folder]`, `node test/screenshots-tips.mjs [folder]`, `node test/screenshots-language.mjs [folder]` (main view, new window, settings and observer in both languages, also at the narrowest width), `node test/screenshots-diagnosis.mjs [folder]`, `node test/screenshots-pictures.mjs [folder]`, `node test/screenshots-setup.mjs [folder]` (the four steps of the setup, English and German, narrowest width), `node test/screenshots.mjs`, `node test/screenshots-status.mjs`. With a real, short Claude session: `node test/claude-live.mjs`, `node test/claude-status.mjs`.
 
 ## Files
 
@@ -45,6 +45,7 @@ Install once (only needed if `node_modules` is missing): `npm install`, then `no
 | `resume.js` | Continuing the last session and the approval mode: strict checks (session id only as UUID, modes from a fixed list), the arguments of the start, the check that a session file still exists, the per-window memory (`resume.json`). Main process only |
 | `codex-limits.js` | Codex limits: the newest `rate_limits` from the end of the newest session files of Codex, only numbers, the period from `window_minutes`. Read only |
 | `links.js` | Decides which links from the terminal may be opened |
+| `setup.js` | Setup of the first start, main part: the fixed questions (`claude auth status`, `codex login status`), the fixed sign-in commands (`auth login`, `login`), the guide addresses, the strict reading of an answer into yes, no or unknown. Nothing of the output is kept |
 | `tips.js` | The tips of the observer: fixed rules, limits and pauses, the list of tips, the daily counter. Main process only, everything in memory |
 | `redact.js` | Cleaning before anything leaves the app: keys, tokens, passwords, e-mail addresses, random strings, credentials in URLs, user name in paths, shortening |
 | `skills.js` | Finds skills (name and description from the first 8 KB of each `SKILL.md`, read only) and does the free preselection by comparing words |
@@ -64,7 +65,7 @@ Install once (only needed if `node_modules` is missing): `npm install`, then `no
 | `ui/` | Interface without a bundler, global scripts in the order of `index.html` |
 | `test/` | Test runner `run.mjs`, shared helpers `shared.mjs`, app driver `driver.mjs`, one file per group `g-<name>.mjs` |
 
-In `ui/`: `state.js` (shared state and saving), `helpers.js`, `layout.js` (arrangement as a tree), `panes.js` (panes on the stage, splitting, footer), `terminal.js` (xterm, protective rules), `panels.js` (top bar, observer), `sidebar.js` (list of windows by project or importance, limits of Claude and Codex), `pictures.js` (project pictures and their choice), `topics.js` (topic, own name, window title to the main process), `menus.js` (commands, shortcuts, dialogs, palette), `changes-sheet.js`, `tips.js` (switch, question, list of tips), `diagnosis.js` (list of checks, progress, results), `avatars.js`, `pixel-icons.js`, `icons.js` (Lucide), `app.js` (start). Colors and sizes are only in `tokens.css`.
+In `ui/`: `state.js` (shared state and saving), `helpers.js`, `layout.js` (arrangement as a tree), `panes.js` (panes on the stage, splitting, footer), `terminal.js` (xterm, protective rules), `panels.js` (top bar, observer), `sidebar.js` (list of windows by project or importance, limits of Claude and Codex), `pictures.js` (project pictures and their choice), `topics.js` (topic, own name, window title to the main process), `menus.js` (commands, shortcuts, dialogs, palette), `changes-sheet.js`, `tips.js` (switch, question, list of tips), `setup.js` (the setup of the first start), `diagnosis.js` (list of checks, progress, results), `avatars.js`, `pixel-icons.js`, `icons.js` (Lucide), `app.js` (start). Colors and sizes are only in `tokens.css`.
 
 ## Words used in the code
 
@@ -133,6 +134,15 @@ A third kind of window next to Claude and Terminal (choice in "Neues Terminal", 
 - **Limits** (setting "Limits": Claude, Codex, Beide, Aus, also a click on the area): per provider a heading with "5 h" and "Woche" (for Codex the label comes from `window_minutes`). Codex only with values. Expired period: "neu begonnen" without percent, the hover names the start and the age. Codex is read every 60 s, only while the window is visible, from the newest `rate_limits` in `~/.codex/sessions` (or `CODEX_HOME`); compared with `agent-delegate.sh --check-quota` the numbers were identical.
 - **Projects found by name**: "Neues Terminal" lists direct neighbor folders of the known projects that have `.git` or an instruction file (200 folders and 300 ms at most, newest first), searched only when the question opens.
 
+## Setup of the first start
+
+Four short steps in one dialog (`ui/setup.js`): language, connections, tips, done. It comes once for everyone whose `state.json` has no `setup: { done: true }` (also for existing users after the update, a damaged value counts as missing), then only on request (settings and palette, "Einrichtung nochmal zeigen"). "Überspringen" in every step and Esc count as done and change nothing more; a hard end in the middle brings it back. It blocks nothing behind it (windows start, waiting windows keep waiting).
+
+- Language: takes effect at once, also on the setup itself (`applyLanguage()` leaves `#setupDialog` open and redraws it).
+- Connections: installed through `advisor.available()`, signed in only by asking the programs (`Advisor.loginStatus`: `claude auth status` or `codex login status`, no shell, cleaned environment, our empty folder, 8 s, tree ended on timeout). Only `ready`, `out`, `missing` or `unknown` reaches the interface; e-mail, account, plan and output are never shown, saved or logged and no credential file is opened. "Anmelden" opens a plain terminal window in the home folder that starts exactly `claude auth login` or `codex login` (`start` with `signIn`, only for the kind terminal, fixed list in `setup.js`); the setup steps aside and "Einrichtung nochmal zeigen" returns to this step. The shell function `claude` passes `auth ...` through without our settings file. A missing program gets a button that opens the official guide in the browser (fixed addresses in `setup.js`); the app installs nothing. If Codex is there, one sentence names `/hooks` and the number of entries.
+- Tips: Off, Claude, Codex (only installed ones), same honest text as the question (`tips.fine`, `tips.uses`), same setting (`tipsPrefs`). The choice is a draft and only applied on the way forward from this step. What is already on stays chosen. Enter goes on and never takes a choice (arrow keys, space and clicks choose).
+- Tests: `npm test -- setup` (stand-in `test/fake-login.cjs` answers the questions, `fake-claude.cjs` and `fake-codex.cjs` are what a sign-in window starts). The shared start of the tests sets the setup to done (`TERMINAL_TEST_SETUP_DONE=1`, also for no `state.json`); a test that wants it passes `env: { TERMINAL_TEST_SETUP_DONE: '0' }`. Other switches for test runs: `TERMINAL_TEST_SETUP_MS` (time limit of a question), `TERMINAL_TEST_OPEN_LOG` (guide addresses are written to this file instead of the browser).
+
 ## Tips for prompts and skills
 
 Off by default (checkbox in the observer and in the settings, the switch and the writer are saved in `state.json` as `tips`). Off means: nothing is collected for tips, nothing is called. (The topic of a window, shown in the sidebar, may come from the first 60 characters of your last prompt. That is independent of the tips, stays in memory and is never sent.) Switching on the first time asks who writes the tips (Claude or Codex, only installed ones), cancelling leaves it off. Switching off throws away everything collected.
@@ -195,6 +205,7 @@ A second view of the observer (switch "Tipps | Diagnose" above the list, and the
 - macOS: child processes do not run in their own process group (ending via `kill(-pid)` unchecked), and the generated `.zshrc` is shared by all panes.
 - macOS: quitting via the app menu (Cmd+Q) does not ask, even if something is still running in terminals.
 - On purpose: a digit or Enter still counts as the answer to the oldest pending approval (the user is sitting in front of the pane), and when a subfolder is opened, the name of the starting folder is shown until the first prompt.
+- Setup: after a click on "Anmelden" the setup closes (a modal dialog would hold the terminal back) and is not done until it is finished or skipped, so quitting in between shows it again once. The real output of a signed-out `claude auth status` was not seen (only the signed-in one): the reading accepts `loggedIn: false` and the plain text "Not logged in".
 - No installer, no signing.
 
 ## Third-party parts

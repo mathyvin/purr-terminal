@@ -22,6 +22,8 @@ const { Diagnosis, IDS: DIAGNOSIS_IDS } = require('./diagnosis');
 const { PictureMaker, checkStored: checkOwnPictures } = require('./pictures');
 const { Rules } = require('./rules');
 const { SessionMemory, launchArgs, sessionExists } = require('./resume');
+const Setup = require('./setup');
+const { configArgs } = require('./codex-hook');
 const { textIn } = require('./ui/texts.js');
 
 const MAC = process.platform === 'darwin';
@@ -35,10 +37,11 @@ const TEST_HOME = process.env.TERMINAL_TEST_SKILLS_HOME || '', HOME = TEST_HOME 
 protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
 
 /* In test runs (the switch is only set there) the clipboard lives in memory, the user's real one stays untouched */
+const SETUP_MS = Number.isFinite(+process.env.TERMINAL_TEST_SETUP_MS) && +process.env.TERMINAL_TEST_SETUP_MS > 0 ? +process.env.TERMINAL_TEST_SETUP_MS : 8000; /* time limit of one login question, a test run may shorten it */
 const TEST_CLIPBOARD = process.env.TERMINAL_TEST_CLIPBOARD === '1'; let fakeClipboard = '';
 const copyText = t => TEST_CLIPBOARD ? (fakeClipboard = t) : clipboard.writeText(t), readClipboard = () => TEST_CLIPBOARD ? fakeClipboard : clipboard.readText();
 const changes = new Changes(), folderOf = new Map(), kindOf = new Map(), changeTimers = new Map(); /* pane id -> folder, only the main process decides which folder is queried */
-let codexRead = null, win = null, hooks = null, sessions = null, quitting = false, tips = null, advisor = null, diagnosis = null, diagAdvisor = null, picAdvisor = null, pictureMaker = null;
+let setupAsk = null, codexRead = null, win = null, hooks = null, sessions = null, quitting = false, tips = null, advisor = null, diagnosis = null, diagAdvisor = null, picAdvisor = null, pictureMaker = null;
 /* The language of the interface ('en' or 'de'), told by the interface. It decides the language of the answers of the observer and of the texts the operating system needs. */
 let uiLanguage = 'en';
 const checkLanguage = l => l === 'de' ? 'de' : 'en';
@@ -122,14 +125,16 @@ function registerBridge() {
     if (!o || typeof o !== 'object' || !isId(o.id) || typeof o.folder !== 'string' || o.folder.length > 1000 || !['claude', 'codex', 'terminal'].includes(o.kind) || !isInt(o.cols, 1, 1000) || !isInt(o.rows, 1, 500)) return { ok: false, error: 'invalid' };
     if (sessions.has(o.id)) return { ok: false, error: 'running' };
     /* What the program is started with is decided here: continuing (id from the memory, never from the interface, no mode) or a new session (mode from the fixed list, anything else is normal) */
-    let folder = o.folder, launch = [];
-    if (o.kind !== 'terminal') {
+    let folder = o.folder, launch = [], shellKind = o.kind;
+    if (o.signIn !== undefined) { /* the sign-in window of the setup: a plain terminal that starts exactly one fixed command (setup.js), nothing from the interface but the name of the program */
+      if (o.kind !== 'terminal' || !Setup.isProvider(o.signIn)) return { ok: false, error: 'invalid' }; launch = Setup.signInArgs(o.signIn); shellKind = o.signIn;
+    } else if (o.kind !== 'terminal') {
       if (o.resume === true) {
         const e = memory.get(o.id); if (!e || e.kind !== o.kind || !resumable(e)) return { ok: false, gone: true, error: 'sessionGone' };
         folder = e.folder; launch = launchArgs({ kind: o.kind, session: e.session });
       } else { if (o.fresh === true) memory.forget(o.id); launch = launchArgs({ kind: o.kind, mode: o.mode }); }
     }
-    bumpSeq(o.id); const file = hooks.register(o.id, folder, o.kind), r = sessions.start(o.id, { ...o, folder, launch, language: checkLanguage(o.language) }, hooks, file);
+    bumpSeq(o.id); const file = hooks.register(o.id, folder, o.kind), r = sessions.start(o.id, { ...o, kind: shellKind, folder, launch, language: checkLanguage(o.language) }, hooks, file);
     if (!r.ok) hooks.remove(o.id); else { r.folder = folder; folderOf.set(o.id, folder); kindOf.set(o.id, o.kind); cwds.set(o.id, folder); rules?.touch(); }
     return r;
   });
@@ -175,7 +180,11 @@ function registerBridge() {
   handle('paneState', id => isId(id) ? hooks.stateOf(id) || null : null);
   handle('chooseFolder', async () => { const r = await dialog.showOpenDialog(win, { properties: ['openDirectory'], title: textIn(uiLanguage, 'dialog.chooseFolder') }); return r.canceled ? null : r.filePaths[0]; });
   /* Saved own pictures go through the same strict check as a fresh answer */
-  handle('loadState', () => { const s = readJson(stateFile(), null); if (s && typeof s === 'object' && s.icons && typeof s.icons === 'object') s.icons = { ...s.icons, custom: checkOwnPictures(s.icons.custom) }; return s; });
+  handle('loadState', () => {
+    let s = readJson(stateFile(), null); if (s && typeof s === 'object' && s.icons && typeof s.icons === 'object') s.icons = { ...s.icons, custom: checkOwnPictures(s.icons.custom) };
+    if (process.env.TERMINAL_TEST_SETUP_DONE === '1') s = { ...(s && typeof s === 'object' ? s : { v: 1 }), setup: { done: true } }; /* switch for test runs only: the setup of the first start stays away unless a test wants it */
+    return s;
+  });
   handle('saveState', o => { if (o && typeof o === 'object' && JSON.stringify(o).length < 2e6) writeJson(stateFile(), o); });
   handle('ack', (id, n) => { if (isId(id) && Number.isInteger(n) && n >= 0) sessions.ack(id, n); });
   handle('copy', t => { if (typeof t === 'string' && t.length < 1e6) copyText(t); });
@@ -192,6 +201,13 @@ function registerBridge() {
     if (tips.epoch !== before) advisor.cancel(); if (tips.provider !== was) pictureMaker?.cancel(); if (!tips.enabled) typedAt.clear(); return tips.snapshot();
   });
   handle('tipsAvailable', () => advisor.available());
+  /* Setup of the first start. Status: only the four words per program (and the home folder for a sign-in window, the number of Codex hooks), asked of the programs themselves. One question at a time: a second one gets the same answer. */
+  handle('setupStatus', () => setupAsk ||= Setup.connections(advisor, SETUP_MS).then(c => ({ ...c, home: HOME, hooks: configArgs().length }), () => ({ claude: 'unknown', codex: 'unknown', home: HOME, hooks: configArgs().length })).finally(() => { setupAsk = null; }));
+  /* The guide of a missing program, from the fixed list, in the browser (test runs write the address to a file instead) */
+  handle('setupGuide', p => {
+    const url = Setup.isProvider(p) ? Setup.DOCS[p] : null, r = url && checkLink(url); if (!r || r.kind !== 'external') return false;
+    if (process.env.TERMINAL_TEST_OPEN_LOG) fs.appendFileSync(process.env.TERMINAL_TEST_OPEN_LOG, r.target + '\n'); else shell.openExternal(r.target); return true;
+  });
   /* Own pictures: the interface names the window and the typed wish; project, provider and the text for the model are decided here. Only checked pictures go back. */
   handle('picturesDraw', async (id, text) => {
     if (!isId(id) || !folderOf.has(id) || (text !== '' && typeof text !== 'string') || text.length > 400) return { status: 'nopane' };
@@ -307,7 +323,7 @@ else {
   const shutDown = () => quitPromise ||= (async () => {
     quitting = true; for (const u of changeTimers.values()) clearTimeout(u);
     try { if (win && !win.isDestroyed()) win.hide(); } catch {}
-    try { advisor?.cancel(); } catch {}
+    try { advisor?.cancel(); advisor?.cancelProbes(); } catch {}
     try { diagnosis?.cancel(); diagAdvisor?.cancel(); pictureMaker?.cancel(); } catch {}
     try { rules?.close(); } catch {}
     try { memory?.flush(); } catch {}
@@ -318,5 +334,5 @@ else {
   })();
   app.on('before-quit', e => { if (!readyToQuit) { e.preventDefault(); shutDown().then(() => app.quit()); } });
   app.on('window-all-closed', () => { shutDown().then(() => app.quit()); });
-  process.on('exit', () => { try { advisor?.cancel(true); } catch {} try { diagAdvisor?.cancel(true); } catch {} try { picAdvisor?.cancel(true); } catch {} try { sessions?.endRestSync(); } catch {} });
+  process.on('exit', () => { try { advisor?.cancel(true); advisor?.cancelProbes(true); } catch {} try { diagAdvisor?.cancel(true); } catch {} try { picAdvisor?.cancel(true); } catch {} try { sessions?.endRestSync(); } catch {} });
 }

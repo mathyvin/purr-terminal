@@ -7,6 +7,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { spawn, execFile, execFileSync } = require('node:child_process');
 const { adviceRules, draftRules } = require('./advice-prompt');
+const { LOGIN_CHECK, parseLogin } = require('./setup');
 
 const WIN = process.platform === 'win32';
 const TIMEOUT_MS = 60000, MAX_OUT = 1 << 20, MAX_ERR = 1 << 16;
@@ -105,7 +106,7 @@ class Advisor {
   /* folder: our own folder (the working directory inside it stays empty). overrides: paths of stand-ins for test runs only. */
   constructor({ folder, overrides = {}, execPath = process.execPath, searchPath, timeoutMs = TIMEOUT_MS } = {}) {
     this.timeoutMs = timeoutMs;
-    this.folder = folder; this.cwd = path.join(folder, 'empty'); this.schemaFolder = path.join(folder, 'schemas'); this.overrides = overrides; this.execPath = execPath; this.searchPath = searchPath; this.job = null;
+    this.folder = folder; this.cwd = path.join(folder, 'empty'); this.schemaFolder = path.join(folder, 'schemas'); this.overrides = overrides; this.execPath = execPath; this.searchPath = searchPath; this.job = null; this.probes = new Set();
   }
   fileFor(provider) { if (provider in this.overrides) return this.overrides[provider] || null; return findProgram(provider === 'claude' ? 'claude' : 'codex', this.searchPath ?? process.env.PATH); }
   available() { return { claude: !!this.fileFor('claude'), codex: !!this.fileFor('codex') }; }
@@ -138,6 +139,26 @@ class Advisor {
     if (!c || !c.pid || c.exitCode !== null) return; const alone = () => { try { c.kill('SIGKILL'); } catch {} }, args = ['/PID', String(c.pid), '/T', '/F'], o = { windowsHide: true, timeout: 5000 };
     if (!WIN) return alone(); try { if (now) execFileSync('taskkill', args, { ...o, stdio: 'ignore' }); else execFile('taskkill', args, o, e => { if (e) alone(); }); } catch { alone(); }
   }
+  /* Is the program signed in? Asks the program itself (claude auth status, codex login status): no shell, clean environment, our empty folder, no input, a short time limit, the process tree ended on timeout.
+     Only 'yes', 'no' or 'unknown' comes back. The output is read for that one fact and dropped, never kept, shown or logged. Runs beside the calls of the tips (its own list, ended with the app). */
+  loginStatus(provider, timeoutMs = 8000) {
+    const file = this.fileFor(provider), args = LOGIN_CHECK[provider]; if (!file || !args) return Promise.resolve('unknown');
+    const l = launcher(file, this.execPath), env = cleanEnv(); if (l.node) env.ELECTRON_RUN_AS_NODE = '1';
+    try { fs.mkdirSync(this.cwd, { recursive: true }); } catch { return Promise.resolve('unknown'); }
+    return new Promise(done => {
+      let c, out = '', err = '', timer, over = false, finished = false;
+      const end = r => { if (finished) return; finished = true; clearTimeout(timer); if (c) this.probes.delete(c); done(r); };
+      try { c = spawn(l.file, [...l.lead, ...args], { cwd: this.cwd, env, windowsHide: true, shell: false, stdio: ['ignore', 'pipe', 'pipe'] }); } catch { return end('unknown'); }
+      this.probes.add(c); c.stdout.setEncoding('utf8'); c.stderr.setEncoding('utf8');
+      const take = (add, cur) => { if (cur.length + add.length > MAX_ERR) { over = true; return cur; } return cur + add; };
+      c.stdout.on('data', d => { out = take(d, out); }); c.stderr.on('data', d => { err = take(d, err); });
+      c.on('error', () => end('unknown'));
+      c.on('close', code => end(over ? 'unknown' : parseLogin(provider, out, err, code)));
+      timer = setTimeout(() => { end('unknown'); this.kill(c); }, timeoutMs);
+    });
+  }
+  /* The app quits: the questions end with it */
+  cancelProbes(now = false) { for (const c of [...this.probes]) { this.probes.delete(c); this.kill(c, now); } }
   /* When the app quits, the tips are switched off or the provider changes. The next call can start right away. */
   cancel(now = false) { const job = this.job; if (!job) return; job.end({ ok: false, error: 'cancelled' }); this.kill(job.child, now); }
 }

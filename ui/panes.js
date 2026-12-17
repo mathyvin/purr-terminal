@@ -136,14 +136,14 @@ function splitSpot(target, dir) {
   for (const [i, q] of bySize) { const d = q.w >= q.h * 1.3 ? 'x' : 'y'; if (fits(q, d)) return { id: i, dir: d }; if (fits(q, d === 'x' ? 'y' : 'x')) return { id: i, dir: d === 'x' ? 'y' : 'x' }; }
   return null;
 }
-async function openPane(folder, kind, target = null, dir = null, id = 'w' + (counter + 1), before = false, mode = 'normal') {
+async function openPane(folder, kind, target = null, dir = null, id = 'w' + (counter + 1), before = false, mode = 'normal', signIn = '') {
   let spot = null; if (tree) { spot = splitSpot(target, dir); if (!spot) { toast(tx('pane.noRoom')); return null; } }
-  counter++; rememberFolder(folder); rememberLayout(); ensureIcon(folder);
+  counter++; if (!signIn) rememberFolder(folder); rememberLayout(); ensureIcon(folder);
   panes[id] = { id, folder, project: folder, kind, name: projectName(folder), icon: iconOfProject(folder), label: '', topic: '', state: kind === 'codex' ? 'unknown' : 'ready', since: Date.now(), agents: 0, branch: '', model: '', context: null, changes: null, alive: true };
   order.push(id); maximized = null;
   if (!tree) tree = leaf(id); else tree = replaceNode(tree, spot.id, n => before ? split(spot.dir, leaf(id), n) : split(spot.dir, n, leaf(id)));
   layout = null; active = id; buildPane(id); renderAll(); save(); await nextFrame(); arrange(true);
-  if (await startTerm(id, { mode }) && panes[id]) { loadBranch(id); if (active === id && !$('dialog[open]')) focusTerminal(id); } return id;
+  if (await startTerm(id, { mode, signIn }) && panes[id]) { loadBranch(id); if (active === id && !$('dialog[open]')) focusTerminal(id); } return id;
 }
 const splitPane = (id, dir) => panes[id] && openPane(panes[id].folder, panes[id].kind, id, dir);
 async function closePane(id, force) {

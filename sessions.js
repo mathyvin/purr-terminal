@@ -24,9 +24,9 @@ function findInPath(name) {
 function windowsShell() {
   return findInPath('pwsh.exe') || path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
 }
-/* The function claude calls the real executable with our settings file. That way a claude typed by hand reports too. */
+/* The function claude calls the real executable with our settings file. That way a claude typed by hand reports too. `claude auth ...` (the sign-in of the setup) goes through as typed, without the settings file. */
 const PS_CWD = `$global:__tk = $env:TERMINAL_OSC; Remove-Item Env:TERMINAL_OSC -ErrorAction SilentlyContinue; function global:__tReport { try { $p = $ExecutionContext.SessionState.Path.CurrentFileSystemLocation.ProviderPath; if ($p -and $global:__tk) { [Console]::Out.Write("$([char]27)]7777;$($global:__tk);$([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($p)))$([char]7)") } } catch {} }; $global:__tOrig = $function:prompt; function global:prompt { $r = & $global:__tOrig; __tReport; $r }; `;
-const PS_FUNCTION = PS_CWD + `function claude { __tReport; $c = Get-Command claude -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1; if (-not $c) { Write-Host '@@NOT_FOUND_claude@@'; return }; & $c.Source --settings $env:TERMINAL_SETTINGS @args }`;
+const PS_FUNCTION = PS_CWD + `function claude { __tReport; $c = Get-Command claude -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1; if (-not $c) { Write-Host '@@NOT_FOUND_claude@@'; return }; if ($args.Count -gt 0 -and [string]$args[0] -eq 'auth') { & $c.Source @args; return }; & $c.Source --settings $env:TERMINAL_SETTINGS @args }`;
 /* codex does the same with its hooks (-c, nothing is written to ~/.codex). Subcommands such as exec or login stay as typed. The folder with codex-hook is only on the PATH of this one call.
    NoDefaultCurrentDirectoryInExePath is a security matter: without it cmd.exe looks in the current folder first, and a foreign project with a file codex-hook.cmd in it would get it executed. */
 const PS_CODEX = `function codex { __tReport; $c = Get-Command codex -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1; if (-not $c) { Write-Host '@@NOT_FOUND_codex@@'; return }; if ($args.Count -gt 0 -and @(${PLAIN_COMMANDS.map(x => `'${x}'`).join(',')}) -contains [string]$args[0]) { & $c.Source @args; return }; $h = @(${configArgs().map(a => `'-c', "${a}"`).join(', ')}); $p = $env:PATH; $n = $env:NoDefaultCurrentDirectoryInExePath; $env:PATH = $env:TERMINAL_HOOK_BIN + ';' + $p; $env:NoDefaultCurrentDirectoryInExePath = '1'; try { & $c.Source @h @args } finally { $env:PATH = $p; $env:NoDefaultCurrentDirectoryInExePath = $n } }`;
@@ -85,7 +85,7 @@ class Sessions {
       return { file: windowsShell(), args: ['-NoLogo', '-NoExit', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], env: {} };
     }
     const sh = process.env.SHELL || '/bin/zsh', cwdHook = '__t_key="$TERMINAL_OSC"; unset TERMINAL_OSC; __t_report() { printf \'\\033]7777;%s;%s\\007\' "$__t_key" "$(printf %s "$PWD" | base64 | tr -d \'\\n\')"; }; ' + (/zsh$/.test(process.env.SHELL || '/bin/zsh') ? 'precmd_functions+=(__t_report); ' : 'PROMPT_COMMAND="__t_report${PROMPT_COMMAND:+;$PROMPT_COMMAND}"; '), /* macOS and Linux: untested */
-      fn = cwdHook + '\nclaude() { __t_report; command claude --settings "$TERMINAL_SETTINGS" "$@"; }\n' + SH_CODEX, start = kind === 'claude' ? '\nclaude' + tail + '\n' : kind === 'codex' ? '\ncodex' + tail + '\n' : '\n';
+      fn = cwdHook + '\nclaude() { __t_report; case "$1" in auth) command claude "$@";; *) command claude --settings "$TERMINAL_SETTINGS" "$@";; esac; }\n' + SH_CODEX, start = kind === 'claude' ? '\nclaude' + tail + '\n' : kind === 'codex' ? '\ncodex' + tail + '\n' : '\n';
     fs.mkdirSync(this.shellDir, { recursive: true });
     if (/zsh$/.test(sh)) {
       fs.writeFileSync(path.join(this.shellDir, '.zshrc'), `ZDOTDIR="$HOME"\n[ -f "$HOME/.zshrc" ] && source "$HOME/.zshrc"\n${fn}${start}`);

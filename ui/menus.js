@@ -31,6 +31,7 @@ const COMMANDS = {
   changeIcon: { get label() { return tx('icon.change'); }, icon: 'shapes', run: () => openIconPicker(active, $(`.pane[data-id="${active}"] .head-icon`)), available: () => active },
   resumeAll: { get label() { return tx('resume.command.all'); }, icon: 'history', run: () => continueAll(), available: () => offerIds().some(id => !panes[id].offer.gone) },
   resumeActive: { get label() { return tx('resume.command'); }, icon: 'history', run: () => continuePane(active, true), available: () => active && panes[active]?.offer && !panes[active].offer.gone },
+  setup: { get label() { return tx('setup.command'); }, icon: 'settings-2', run: () => openSetup() },
   layout: { get label() { return tx('cmd.layout'); }, icon: 'layout-grid', run: () => {}, silent: true }
 };
 const isMac = () => platform === 'darwin';
@@ -129,7 +130,7 @@ $('#newDialog').addEventListener('close', () => setTimeout(() => { if (!$('dialo
 /* ---------- Palette ---------- */
 let hits = [], selected = 0;
 function openPalette() {
-  if ($('#ask').open) return; const p = $('#palette'); if (p.open) return p.close(); $$('.menu:popover-open').forEach(x => x.hidePopover());
+  if ($('#ask').open || setupIsOpen()) return; const p = $('#palette'); if (p.open) return p.close(); $$('.menu:popover-open').forEach(x => x.hidePopover());
   p.innerHTML = `<label>${ic('search')}<input id="search" placeholder="${esc(tx('palette.placeholder'))}" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="true" aria-controls="hits"></label><div id="hits" role="listbox"></div>`;
   selected = 0; search(''); p.showModal(); const i = $('#search'); i.oninput = () => { selected = 0; search(i.value); };
   i.onkeydown = e => { const d = { ArrowDown: 1, ArrowUp: -1 }[e.key]; if (d && hits.length) { e.preventDefault(); selected = (selected + d + hits.length) % hits.length; search(i.value); } if (e.key === 'Enter') { e.preventDefault(); pick(selected); } };
@@ -171,7 +172,7 @@ const MENUS = {
     <h3>${esc(tx('tips.heading'))}</h3><button class="item" data-tips-menu="toggle" role="menuitemcheckbox" aria-checked="${tipsOn()}"><span>${esc(tx('tips.name'))}</span>${tipsOn() ? ic('check') : ''}</button>${tipsOn() ? `<div class="item"><span>${esc(tx('tips.writer'))}</span><div class="seg" role="group">${Object.entries(TIPS_NAMES).map(([k, t]) => `<button data-tips-provider="${k}" aria-pressed="${tipsPrefs.provider === k}">${t}</button>`).join('')}</div></div>` : ''}<hr>
     <h3>${esc(tx('rules.heading'))}</h3>${checkItem('rulesAuto', esc(tx('rules.auto')))}<hr>
     <h3>${esc(tx('set.pixel'))}</h3><div class="item">${seg('pixelIcons', [['mono', esc(tx('set.gray'))], ['muted', esc(tx('set.muted'))], ['color', esc(tx('set.color'))], ['off', esc(tx('set.off'))]])}</div><hr>
-    ${avatarPicker()}<hr>${checkItem('dimIdle', esc(tx('set.dim')))}${commandItem('focusMode', null, focusMode)}${commandItem('palette')}`,
+    ${avatarPicker()}<hr>${checkItem('dimIdle', esc(tx('set.dim')))}${commandItem('focusMode', null, focusMode)}${commandItem('palette')}${commandItem('setup')}`,
   layoutMenu: layoutMenu
 };
 function renderMenu(m) { const o = m.scrollTop; m.innerHTML = MENUS[m.id](); m.scrollTop = o; drawAvatars(); }
