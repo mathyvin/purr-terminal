@@ -5,9 +5,9 @@ const pixelIcon = id => `<canvas class="pixel" width="12" height="12" data-icon=
 
 function buildPane(id) {
   const e = document.createElement('section'); e.className = 'pane'; e.dataset.id = id;
-  e.innerHTML = `<header class="head"><button class="head-icon" data-cmd="pickIcon" data-tip="${esc(tx('icon.change'))}" aria-label="${esc(tx('icon.change'))}" aria-haspopup="dialog">${pixelIcon(id)}</button><h2></h2><span class="meta kind" hidden></span><span class="topic" hidden></span><span class="meta branch" hidden></span><div class="state"></div><button class="chip num" data-tip="Subagents laufen" hidden></button>
+  e.innerHTML = `<header class="head"><button class="head-icon" data-cmd="pickIcon" data-tip="${esc(tx('icon.change'))}" aria-label="${esc(tx('icon.change'))}" aria-haspopup="dialog">${pixelIcon(id)}</button><h2></h2><span class="meta kind" hidden></span><span class="topic" hidden></span><span class="meta branch" hidden></span><span class="mode" hidden></span><div class="state"></div><button class="chip num" data-tip="Subagents laufen" hidden></button>
     <div class="tools">${iconButton('splitRight', 'square-split-horizontal', 'Nach rechts teilen', 'small')}${iconButton('splitDown', 'square-split-vertical', 'Nach unten teilen', 'small')}${iconButton('maximize', 'maximize-2', 'Maximieren', 'small')}${iconButton('close', 'x', 'Schließen', 'small')}</div></header>
-    <div class="body"><div class="term"></div></div>
+    <div class="body"><div class="offer" hidden></div><div class="term"></div></div>
     <footer class="foot" hidden><span class="hint" role="status" hidden></span><span class="spacer"></span><button class="meta changes" data-cmd="changes" hidden></button><span class="meta model" hidden></span><span class="context" hidden></span></footer>`;
   /* A click that only fetches the pane should trigger nothing in the terminal */
   e.addEventListener('pointerdown', ev => {
@@ -23,13 +23,40 @@ function updatePane(id) {
   const kd = e.querySelector('.kind'); kd.hidden = !(f.kind === 'codex' || f.kind === 'claude' && order.some(o => panes[o]?.kind === 'codex')); /* only where it tells something apart: without a Codex window nothing is labelled */ kd.textContent = f.kind === 'codex' ? tx('kind.codex') : tx('kind.claude');
   const topic = topicOf(f); e.setAttribute('aria-label', `${f.name}${topic ? ', ' + topic : ''}, ${stateText(f)}`);
   const h2 = e.querySelector('h2'); h2.textContent = f.name; h2.dataset.tip = f.folder;
+  const md = e.querySelector('.mode'), mt = modeText(f.mode); md.hidden = !mt; md.className = 'mode'; md.classList.toggle('free', f.mode === 'bypassPermissions'); md.innerHTML = mt ? (f.mode === 'bypassPermissions' ? ic('triangle-alert', 'sm') : '') + `<span>${esc(mt)}</span>` : ''; md.dataset.tip = f.mode === 'bypassPermissions' ? tx('mode.free.tip') : mt;
+  renderOffer(e, f);
   const tp = e.querySelector('.topic'); tp.hidden = !topic; tp.textContent = topic; tp.dataset.tip = topic;
-  e.querySelector('.state').innerHTML = `${glyph(f.state)}<span class="word num">${STATES[f.state].word}${quiet(f.state) ? '' : `<span class="duration"> · ${esc(durationOf(f))}</span>`}</span>`;
+  e.querySelector('.state').innerHTML = `${glyph(f.state)}<span class="word num">${f.offer ? esc(tx('resume.state')) : STATES[f.state].word}${quiet(f.state) || f.offer ? '' : `<span class="duration"> · ${esc(durationOf(f))}</span>`}</span>`;
   const ch = e.querySelector('.chip'); ch.hidden = !f.agents; ch.innerHTML = `${ic('bot', 'sm')}<span>${f.agents}</span>`; ch.dataset.tip2 = plural(f.agents, 'Subagent läuft', 'Subagents laufen'); ch.setAttribute('aria-label', ch.dataset.tip2);
   const g = e.querySelector('[data-cmd="maximize"]'); g.innerHTML = ic(maximized === id ? 'minimize-2' : 'maximize-2'); g.dataset.tip = maximized === id ? 'Zurück zum Layout' : 'Maximieren'; g.setAttribute('aria-label', g.dataset.tip);
   renderFooter(e, f);
   drawIcons(id);
 }
+
+/* The approval mode a running program reported (permission_mode of the hooks), as words. "default" is the normal case and shows nothing. */
+const modeText = m => m && m !== 'default' ? tx('mode.real.' + m) : '';
+/* After a restart: a calm card instead of a terminal. Nothing is started before a click, the keys of the card never reach a shell. */
+function renderOffer(e, f) {
+  const box = e.querySelector('.offer'), o = f.offer; box.hidden = !o; e.querySelector('.term').hidden = !!o;
+  const sig = o ? JSON.stringify([o.at, !!o.gone, f.label]) : ''; if (box._sig === sig) return; box._sig = sig;
+  if (!o) { box.innerHTML = ''; return; }
+  box.innerHTML = o.gone
+    ? `<p class="offer-text">${esc(tx('resume.gone'))}</p><div class="actions"><button class="btn main" data-cmd="freshSession">${esc(tx('resume.fresh'))}</button></div>`
+    : `${f.label ? `<h3>${esc(f.label)}</h3>` : ''}<p class="offer-text">${esc(tx('resume.when', { time: pastText(o.at / 1000) }))}</p><div class="actions"><button class="btn main" data-cmd="resumeSession">${ic('history', 'sm')}${esc(tx('resume.go'))}</button><button class="btn" data-cmd="freshSession">${esc(tx('resume.fresh'))}</button></div><p class="offer-note">${esc(tx('resume.note'))}</p>`;
+}
+const offerIds = () => order.filter(id => panes[id]?.offer);
+/* Continue (resume) or start new (fresh) one window that is waiting after a restart */
+async function continuePane(id, resume) {
+  const f = panes[id]; if (!f?.offer || f.starting) return false; f.starting = true;
+  try {
+    if (resume) { const o = await bridge.resumeOffer(id, f.kind); if (!panes[id]) return false; if (!o || o.gone) { f.offer = { ...f.offer, gone: true }; updatePane(id); renderSidebar(); renderTopbar(); return false; } }
+    el[id].querySelector('.offer').hidden = true; el[id].querySelector('.term').hidden = false; /* the terminal needs its size before it starts */
+    const ok = await startTerm(id, resume ? { resume: true } : { fresh: true });
+    if (ok && panes[id]) { loadBranch(id); renderTopbar(); if (active === id && !$('dialog[open]')) focusTerminal(id); }
+    return ok;
+  } finally { if (panes[id]) panes[id].starting = false; }
+}
+async function continueAll() { for (const id of offerIds()) { if (panes[id]?.offer && !panes[id].offer.gone) await continuePane(id, true); } }
 
 /* ---------- Footer: only for panes with Claude data, at most one terminal line high ---------- */
 /* Context as a ring. Stays neutral, gets lighter and stronger from 80 %. */
@@ -42,7 +69,7 @@ function contextTexts(k) {
 }
 function renderFooter(e, f) {
   const claude = !!(f.model || f.context), foot = e.querySelector('.foot'), wasHidden = foot.hidden;
-  const withBranch = settings.showBranch && !!f.branch, withModel = settings.showModel && !!f.model, withContext = settings.showContext && !!f.context, unknownHooks = f.kind === 'codex' && f.state === 'unknown' && f.alive !== false, withHint = !!(f.guard || f.alive === false || unknownHooks);
+  const withBranch = settings.showBranch && !!f.branch, withModel = settings.showModel && !!f.model, withContext = settings.showContext && !!f.context, unknownHooks = f.kind === 'codex' && f.state === 'unknown' && f.alive !== false && !f.offer, withHint = !!(f.guard || f.alive === false || unknownHooks);
   const z = e.querySelector('.branch'); z.hidden = !withBranch; z.innerHTML = withBranch ? `${ic('git-branch', 'sm')}<span>${esc(f.branch)}</span>` : ''; z.dataset.tip = 'Git-Branch';
   const withChanges = claude && settings.showChanges && !!f.changes, chg = e.querySelector('.changes'); chg.hidden = !withChanges;
   if (withChanges && f.changes.error) { chg.textContent = '?'; chg.dataset.tip = 'Änderungen: Konnte nicht gelesen werden'; chg.dataset.tip2 = 'Git hat nicht rechtzeitig oder gar nicht geantwortet.'; chg.setAttribute('aria-label', chg.dataset.tip); }
@@ -104,14 +131,14 @@ function splitSpot(target, dir) {
   for (const [i, q] of bySize) { const d = q.w >= q.h * 1.3 ? 'x' : 'y'; if (fits(q, d)) return { id: i, dir: d }; if (fits(q, d === 'x' ? 'y' : 'x')) return { id: i, dir: d === 'x' ? 'y' : 'x' }; }
   return null;
 }
-async function openPane(folder, kind, target = null, dir = null, id = 'w' + (counter + 1), before = false) {
+async function openPane(folder, kind, target = null, dir = null, id = 'w' + (counter + 1), before = false, mode = 'normal') {
   let spot = null; if (tree) { spot = splitSpot(target, dir); if (!spot) { toast('Zu wenig Platz für ein weiteres Terminal'); return null; } }
   counter++; rememberFolder(folder); rememberLayout(); ensureIcon(folder);
   panes[id] = { id, folder, project: folder, kind, name: projectName(folder), icon: iconOfProject(folder), label: '', topic: '', state: kind === 'codex' ? 'unknown' : 'ready', since: Date.now(), agents: 0, branch: '', model: '', context: null, changes: null, alive: true };
   order.push(id); maximized = null;
   if (!tree) tree = leaf(id); else tree = replaceNode(tree, spot.id, n => before ? split(spot.dir, leaf(id), n) : split(spot.dir, n, leaf(id)));
   layout = null; active = id; buildPane(id); renderAll(); save(); await nextFrame(); arrange(true);
-  if (await startTerm(id) && panes[id]) { loadBranch(id); if (active === id && !$('dialog[open]')) focusTerminal(id); } return id;
+  if (await startTerm(id, { mode }) && panes[id]) { loadBranch(id); if (active === id && !$('dialog[open]')) focusTerminal(id); } return id;
 }
 const splitPane = (id, dir) => panes[id] && openPane(panes[id].folder, panes[id].kind, id, dir);
 async function closePane(id, force) {
@@ -122,7 +149,7 @@ async function closePane(id, force) {
   el[id]?.remove(); delete el[id]; delete panes[id]; clearTimeout(animations[id]);
   if (active === id) active = ids(tree)[0] || null; renderAll(); save(); if (active) focusTerminal(active);
 }
-function focusTerminal(id) { if (id && TERM[id]) TERM[id].term.focus(); }
+function focusTerminal(id) { if (id && panes[id]?.offer) { el[id]?.querySelector('.offer .btn.main')?.focus(); return; } if (id && TERM[id]) TERM[id].term.focus(); }
 function focusPane(id) { if (!panes[id]) return; if (maximized && maximized !== id) maximized = id; active = id; maximized ? renderAll() : renderActive(); focusTerminal(id); save(); }
 function toggleMaximize(id = active) { if (!panes[id]) return; maximized = maximized === id ? null : id; active = id; renderAll(); focusTerminal(id); }
 function focusNeighbor(dx, dy) {
@@ -162,5 +189,5 @@ $('#stage').addEventListener('dblclick', e => { if (e.target.closest('.head') &&
 $('#stage').addEventListener('click', e => {
   const id = e.target.closest('.pane')?.dataset.id, b = e.target.closest('[data-cmd]'); if (!id || !b) return;
   if (b.dataset.cmd === 'pickIcon' && Date.now() - lastDragEnd < 400) return; /* the end of a drag that began on the picture is no click */
-  ({ splitRight: () => openNewDialog(id, 'x'), splitDown: () => openNewDialog(id, 'y'), maximize: () => toggleMaximize(id), close: () => closePane(id), changes: () => openSheet(id), pickIcon: () => openIconPicker(id, b) })[b.dataset.cmd]?.();
+  ({ splitRight: () => openNewDialog(id, 'x'), splitDown: () => openNewDialog(id, 'y'), maximize: () => toggleMaximize(id), close: () => closePane(id), changes: () => openSheet(id), pickIcon: () => openIconPicker(id, b), resumeSession: () => continuePane(id, true), freshSession: () => continuePane(id, false) })[b.dataset.cmd]?.();
 });

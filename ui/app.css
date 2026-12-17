@@ -373,3 +373,18 @@ dialog::backdrop { background: rgb(0 0 0 / .5); }
 .proj.solo .session.single { min-height: 2.5rem; }
 .proj.collapsed .proj-head .sum { color: var(--text-1); }
 .suggested:empty { display: none; }
+
+/* ---------- Continuing the last session, approval mode ---------- */
+.offer { margin: auto; max-width: 28rem; padding: var(--sp4); display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp3); }
+.offer h3 { font-size: var(--fs-text); font-weight: 500; color: var(--text-1); }
+.offer-text { color: var(--text-1); font-size: var(--fs-text); line-height: 1.45; }
+.offer-note { color: var(--text-2); font-size: var(--fs-small); line-height: 1.45; }
+.offer .actions { justify-content: flex-start; flex-wrap: wrap; } .offer { min-width: 0; width: 100%; box-sizing: border-box; }
+.head .mode { flex: none; display: inline-flex; align-items: center; gap: .25rem; color: var(--text-2); font-size: var(--fs-small); white-space: nowrap; }
+.head .mode.free { color: var(--text-1); border: 1px solid var(--line-focus); border-radius: var(--radius-small); padding: 0 var(--sp2); height: 1.25rem; }
+.session .mode-mark { display: inline-flex; align-items: center; gap: .25rem; font-size: var(--fs-small); line-height: 1.35; color: var(--text-1); }
+[data-mode="icons"] .session .mode-mark span { display: none; }
+.mode-row { display: flex; flex-wrap: wrap; }
+#newDialog .seg.modes { display: grid; grid-template-columns: 1fr 1fr; width: 100%; } #newDialog .seg.modes button { min-width: 0; white-space: nowrap; }
+.offer .btn { white-space: normal; height: auto; min-height: 1.75rem; padding-block: .25rem; text-align: left; }
+#newDialog .mode-hint { color: var(--text-2); font-size: var(--fs-small); line-height: 1.45; margin: var(--sp2) var(--sp1) var(--sp1); }

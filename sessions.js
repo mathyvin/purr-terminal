@@ -6,6 +6,7 @@ const path = require('node:path');
 const { execFile, execFileSync } = require('node:child_process');
 const { branchOf } = require('./git');
 const { configArgs, PLAIN_COMMANDS } = require('./codex-hook');
+const { SAFE_ARG } = require('./resume');
 
 const WIN = process.platform === 'win32';
 /* inherited from a surrounding Claude session: must not reach the new shell */
@@ -71,14 +72,17 @@ class Sessions {
     if (WIN) put('codex-hook.cmd', `@set ELECTRON_RUN_AS_NODE=1\r\n@"${process.execPath}" "${script}"\r\n@exit /b 0\r\n`);
     else put('codex-hook', `#!/bin/sh\nELECTRON_RUN_AS_NODE=1 '${process.execPath.replace(/'/g, "'\\''")}' '${script.replace(/'/g, "'\\''")}'\nexit 0\n`, 0o755);
   }
-  /* Executable and arguments of the shell. Untested on macOS. */
-  shell(kind) {
+  /* Executable and arguments of the shell. Untested on macOS.
+     launch: the arguments the program is started with (continuing or approval mode). They come from resume.js and are checked again here: letters, digits and hyphens only, each one in single quotes. The start goes through the same functions claude and codex, so hooks and status line apply. */
+  shell(kind, launch = []) {
+    if (!Array.isArray(launch) || launch.length > 6 || !launch.every(a => typeof a === 'string' && SAFE_ARG.test(a))) throw new Error('unsafe launch arguments');
+    const tail = launch.map(a => " '" + a + "'").join('');
     if (WIN) {
-      const script = PS_FUNCTION + PS_CODEX + (kind === 'claude' ? '; claude' : kind === 'codex' ? '; codex' : '');
+      const script = PS_FUNCTION + PS_CODEX + (kind === 'claude' ? '; claude' + tail : kind === 'codex' ? '; codex' + tail : '');
       return { file: windowsShell(), args: ['-NoLogo', '-NoExit', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], env: {} };
     }
     const sh = process.env.SHELL || '/bin/zsh', cwdHook = '__t_key="$TERMINAL_OSC"; unset TERMINAL_OSC; __t_report() { printf \'\\033]7777;%s;%s\\007\' "$__t_key" "$(printf %s "$PWD" | base64 | tr -d \'\\n\')"; }; ' + (/zsh$/.test(process.env.SHELL || '/bin/zsh') ? 'precmd_functions+=(__t_report); ' : 'PROMPT_COMMAND="__t_report${PROMPT_COMMAND:+;$PROMPT_COMMAND}"; '), /* macOS and Linux: untested */
-      fn = cwdHook + '\nclaude() { __t_report; command claude --settings "$TERMINAL_SETTINGS" "$@"; }\n' + SH_CODEX, start = kind === 'claude' ? '\nclaude\n' : kind === 'codex' ? '\ncodex\n' : '\n';
+      fn = cwdHook + '\nclaude() { __t_report; command claude --settings "$TERMINAL_SETTINGS" "$@"; }\n' + SH_CODEX, start = kind === 'claude' ? '\nclaude' + tail + '\n' : kind === 'codex' ? '\ncodex' + tail + '\n' : '\n';
     fs.mkdirSync(this.shellDir, { recursive: true });
     if (/zsh$/.test(sh)) {
       fs.writeFileSync(path.join(this.shellDir, '.zshrc'), `ZDOTDIR="$HOME"\n[ -f "$HOME/.zshrc" ] && source "$HOME/.zshrc"\n${fn}${start}`);
@@ -87,11 +91,11 @@ class Sessions {
     const rc = path.join(this.shellDir, 'bashrc'); fs.writeFileSync(rc, `[ -f "$HOME/.bashrc" ] && source "$HOME/.bashrc"\n${fn}${start}`);
     return { file: sh, args: ['--rcfile', rc, '-i'], env: {} };
   }
-  start(id, { folder, kind, cols, rows }, hooks, settings) {
+  start(id, { folder, kind, cols, rows, launch }, hooks, settings) {
     let st; try { st = fs.statSync(folder); } catch {}
     if (!st || !st.isDirectory()) return { ok: false, error: 'Der Ordner ist nicht mehr da.' };
     try { this.writeHookLauncher(); } catch {} /* for every window: codex can be typed by hand anywhere */
-    const s = this.shell(kind);
+    let s; try { s = this.shell(kind, launch); } catch (e) { return { ok: false, error: 'Ungültige Angaben.' }; }
     let p; try {
       p = pty.spawn(s.file, s.args, { name: 'xterm-256color', cols: cols, rows: rows, cwd: folder, env: { ...this.environment(id, hooks, settings), ...s.env }, useConpty: true });
     } catch (e) { return { ok: false, error: 'Die Shell ließ sich nicht starten: ' + e.message }; }

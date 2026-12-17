@@ -51,7 +51,9 @@ addEventListener('keyup', e => { const k = keyOf(e); pressedKeys.delete(k); hand
 const TERMINAL_REPLY = /^(\x1b\[(\?[\d;]*c|>[\d;]*c|\d+;\d+R|\?\d+;\d+\$y|[IO])|\x1bP[^\r\n\x1b]{0,200}\x1b\\|\x1b\][^\r\n\x07\x1b]{0,200}(\x07|\x1b\\))$/;
 function toPty(id, d) { bridge.write(id, d, !TERMINAL_REPLY.test(d)); }
 
-async function startTerm(id) {
+/* opts: resume (continue the remembered session), fresh (start new on purpose, the remembered one is forgotten), mode (approval mode of a new window, a name from the fixed list).
+   The session id never comes here: the main process takes it from its own memory. */
+async function startTerm(id, opts = {}) {
   if (!panes[id] || !el[id]) return false;
   const f = panes[id], host = el[id].querySelector('.term');
   const term = new Terminal({ ...terminalOptions(), theme: theme(), scrollback: 10000, allowProposedApi: true, cursorBlink: false, cursorInactiveStyle: 'outline', customGlyphs: true, macOptionIsMeta: true, linkHandler,
@@ -73,8 +75,11 @@ async function startTerm(id) {
   term.attachCustomKeyEventHandler(e => keyFilter(id, e));
   host.addEventListener('paste', e => { e.preventDefault(); e.stopPropagation(); pasteText(id, e.clipboardData?.getData('text/plain') || ''); }, true);
   fitPane(id, true);
-  const r = await bridge.start({ id, folder: f.folder, kind: f.kind, cols: term.cols, rows: term.rows });
+  const r = await bridge.start({ id, folder: f.folder, kind: f.kind, cols: term.cols, rows: term.rows, resume: opts.resume === true, fresh: opts.fresh === true, mode: typeof opts.mode === 'string' ? opts.mode : 'normal' });
   if (!panes[id] || TERM[id] !== t) { if (r.ok) bridge.end(id); return false; } /* closed in the meantime: end the late PTY at once */
+  if (r.gone) { term.dispose(); delete TERM[id]; f.offer = { ...(f.offer || { at: Date.now() }), gone: true }; updatePane(id); renderSidebar(); return false; } /* the session is gone: say so and offer a new start */
+  if (r.ok && r.folder) f.folder = r.folder; /* continuing starts in the folder of the session */
+  if (r.ok && f.offer) { f.offer = null; renderSidebar(); renderTopbar(); }
   if (!r.ok) { f.alive = false; term.write(`\r\n\x1b[2m${r.error}\x1b[0m\r\n`); updatePane(id); return false; }
   t.started = true; f.alive = true; updatePane(id); return true;
 }
@@ -112,10 +117,10 @@ bridge.onGuard((id, on) => { if (panes[id]) { panes[id].guard = on; updatePane(i
 
 bridge.onData((id, d) => { const t = TERM[id]; if (t) t.term.write(d, () => bridge.ack(id, d.length)); else bridge.ack(id, d.length); });
 const bumpSeq = f => { f.seq = (f.seq || 0) + 1; }; /* one number per pane: answers that started with an older one are dropped */
-bridge.onEnd(id => { const f = panes[id]; if (!f) return; bumpSeq(f); f.alive = false; f.state = 'ready'; f.agents = 0; f.model = ''; f.context = null; f.changes = null; f.topic = ''; TERM[id]?.term.write('\r\n\x1b[2m[Sitzung beendet]\x1b[0m\r\n'); if (panes[id]) panes[id].guard = false; updatePane(id); renderSidebar(); renderTopbar(); });
+bridge.onEnd(id => { const f = panes[id]; if (!f) return; bumpSeq(f); f.alive = false; f.state = 'ready'; f.agents = 0; f.mode = null; f.model = ''; f.context = null; f.changes = null; f.topic = ''; TERM[id]?.term.write('\r\n\x1b[2m[Sitzung beendet]\x1b[0m\r\n'); if (panes[id]) panes[id].guard = false; updatePane(id); renderSidebar(); renderTopbar(); });
 bridge.onState((id, st) => {
   const f = panes[id]; if (!f) return; const before = f.state, isNew = st.state !== before;
-  Object.assign(f, { state: st.state, since: st.since, agents: st.agents.length });
+  Object.assign(f, { state: st.state, since: st.since, agents: st.agents.length, mode: st.mode || null });
   if (isNew && st.state === 'done') successUntil = Date.now() + 4000;
   updatePane(id); renderSidebar(); renderTopbar(); if (isNew) animate(id); if (observerOpen) renderObserver();
   if (isNew && st.state === 'done') loadBranch(id);

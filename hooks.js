@@ -6,6 +6,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { findStatusLine, gitBash } = require('./statusline');
+const { sessionId, realMode } = require('./resume');
 
 /* According to the docs SessionStart has no HTTP hooks, that is why it is missing here. */
 const EVENTS = ['UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'PermissionRequest', 'Notification',
@@ -16,7 +17,7 @@ const MAX_BODY = 1024 * 1024;
 const NOTIFY_CALLS = new Set(['permission_prompt', 'elicitation_dialog', 'elicitation_url_dialog']);
 
 /* A Codex window starts as 'unknown': until the first report arrives we cannot know (the user may not have trusted the hooks yet), and 'ready' would be a guess. */
-const initialState = (kind = 'claude') => ({ state: kind === 'codex' ? 'unknown' : 'ready', since: Date.now(), agents: [], pending: [] });
+const initialState = (kind = 'claude') => ({ state: kind === 'codex' ? 'unknown' : 'ready', since: Date.now(), agents: [], pending: [], mode: null }); /* mode: the approval mode the program reported last (permission_mode), null as long as none was reported */
 const isText = v => typeof v === 'string' && v.length > 0 && v.length < 200;
 const agentOf = d => isText(d.agent_id) ? d.agent_id : '';
 /* PermissionRequest has no tool_use_id. Events that belong together are recognized by agent, tool and input. The whole input goes into the key (as a hash), not just its beginning. */
@@ -100,7 +101,7 @@ class HookServer {
     this.folder = folder; this.onChange = onChange;
     this.states = new Map(); this.tokens = new Map(); this.kinds = new Map(); this.port = 0;
     this.osc = new Map(); this.values = new Map(); this.extras = new Map(); /* per pane: cache, usage and session age for the diagnosis (not shown by the interface) */ this.limits = {}; this.onEvent = null; this.onValues = null; this.onLimits = null; this.limitsSentAt = 0; /* display data from the status line */
-    this.nameOf = new Map(); this.onSessionName = null; /* per pane: the session name of the status line, handed on when it changes */ this.endedSessions = new Map(); this.sessionOf = new Map(); /* per pane: sessions that are over, and the one reported last */
+    this.onSession = null; /* a window reported a session id (only a UUID gets here) */ this.nameOf = new Map(); this.onSessionName = null; /* per pane: the session name of the status line, handed on when it changes */ this.endedSessions = new Map(); this.sessionOf = new Map(); /* per pane: sessions that are over, and the one reported last */
     fs.mkdirSync(folder, { recursive: true });
     this.server = http.createServer((q, a) => { try { this.handle(q, a); } catch { try { a.headersSent || (a.writeHead(500, { 'Content-Length': 0 }), a.end()); } catch {} } });
     this.server.requestTimeout = 5000; this.server.headersTimeout = 5000;
@@ -129,7 +130,7 @@ class HookServer {
   /* Take over a status line report. The context belongs to the pane, the limits to the account: the latest value wins, except one from an older period. */
   reportStatus(id, w, now = Date.now()) {
     if (!this.states.has(id)) return;
-    if (w.sessionId) { if (this.endedSessions.get(id)?.has(w.sessionId)) return; this.sessionOf.set(id, w.sessionId); } /* late report of a session that is over: set nothing any more */
+    if (w.sessionId) { if (this.endedSessions.get(id)?.has(w.sessionId)) return; this.sessionOf.set(id, w.sessionId); this.noteSession(id, w.sessionId); } /* late report of a session that is over: set nothing any more */
     this.extras.set(id, { cache: w.cache || null, usage: w.usage || null, durationMs: w.durationMs ?? null, sessionId: w.sessionId || null, at: now });
     const nm = w.sessionName || null; if ((this.nameOf.get(id) ?? null) !== nm) { if (nm) this.nameOf.set(id, nm); else this.nameOf.delete(id); this.onSessionName?.(id, nm); }
     const prev = this.values.get(id), next = { model: w.model ?? prev?.model ?? null, context: w.context };
@@ -160,6 +161,8 @@ class HookServer {
     const t = d.model.replace(/[\u0000-\u001f\u007f]/g, '').trim(); if (t.length < 1 || t.length > 40) return;
     const prev = this.values.get(id); if (prev?.model === t) return; const next = { model: t, context: prev?.context ?? null }; this.values.set(id, next); this.onValues?.(id, next);
   }
+  /* Only a real UUID of a session that is not over is handed on: the main process remembers it for continuing */
+  noteSession(id, sid) { const s = sessionId(sid); if (s && !this.endedSessions.get(id)?.has(sid)) { try { this.onSession?.(id, s); } catch {} } }
   stateOf(id) { return this.states.get(id); }
   extrasOf(id) { return this.extras.get(id) || null; }
   /* The user answered with Enter, a digit or Esc: the oldest pending approval counts as answered. Later hooks correct this. */
@@ -187,11 +190,11 @@ class HookServer {
         /* Report the state first, then answer: this way the interface already knows when the answer gets back */
         const prev = this.states.get(m[1]), sid = isText(data.session_id) ? data.session_id : null;
         if (m[2] === 'SessionEnd' && sid) { this.markSessionEnded(m[1], data); const current = this.sessionOf.get(m[1]); if (current && current !== sid) return reply(200); } /* end of a session other than the current one: values and state stay */
-        else if (sid && !this.endedSessions.get(m[1])?.has(sid)) this.sessionOf.set(m[1], sid); /* every event names the current session */
+        else if (sid && !this.endedSessions.get(m[1])?.has(sid)) { this.sessionOf.set(m[1], sid); this.noteSession(m[1], sid); } /* every event names the current session */
         if (prev) {
           this.reportModel(m[1], data);
-          const next = transition(prev, m[2], data), calling = callsUser(m[2], data); this.states.set(m[1], next); if (m[2] === 'SessionEnd') { this.markSessionEnded(m[1], data); this.clearValues(m[1]); this.sessionOf.delete(m[1]); } this.onEvent?.(m[1], m[2], data);
-          if (calling || next.state !== prev.state || next.agents.length !== prev.agents.length || next.pending.length !== prev.pending.length) this.onChange(m[1], next, { event: m[2], calling });
+          const next = transition(prev, m[2], data), calling = callsUser(m[2], data), mode = realMode(data.permission_mode); if (m[2] === 'SessionEnd') next.mode = null; else if (mode) next.mode = mode; this.states.set(m[1], next); if (m[2] === 'SessionEnd') { this.markSessionEnded(m[1], data); this.clearValues(m[1]); this.sessionOf.delete(m[1]); } this.onEvent?.(m[1], m[2], data);
+          if (calling || next.state !== prev.state || next.agents.length !== prev.agents.length || next.pending.length !== prev.pending.length || next.mode !== prev.mode) this.onChange(m[1], next, { event: m[2], calling });
         }
       } catch {}
       reply(200);

@@ -43,6 +43,8 @@ const clockTime = s => new Date(s * 1000).toLocaleTimeString('de-DE', { hour: '2
 const dayName = s => new Date(s * 1000).toLocaleDateString('de-DE', { weekday: 'long' });
 const sameDay = s => new Date(s * 1000).toDateString() === new Date().toDateString();
 const clockText = (s, withDay) => (withDay || !sameDay(s) ? dayName(s) + ' ' : '') + clockTime(s);
+/* A time in the past: today only the time, in the last six days the weekday, before that the date (a weekday alone would be ambiguous) */
+const pastText = s => sameDay(s) ? clockTime(s) : (Date.now() / 1000 - s < 6 * 86400 ? dayName(s) : new Date(s * 1000).toLocaleDateString('de-DE', { day: 'numeric', month: 'long' })) + ' ' + clockTime(s);
 const resetText = (s, withDay) => (withDay || !sameDay(s) ? dayName(s) + ' ' : '') + 'um ' + clockTime(s);
 const hasExpired = (l, now = Date.now()) => l.resets * 1000 <= now;
 function ageText(at, now = Date.now()) { const m = Math.floor((now - at) / 60000); return m < 1 ? 'gerade eben' : m < 60 ? `vor ${m} min` : m < 1440 ? `vor ${Math.floor(m / 60)} h ${m % 60} min` : `vor ${Math.floor(m / 1440)} Tagen`; }

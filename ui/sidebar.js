@@ -61,12 +61,14 @@ function importanceIds() {
   deferredRender = true; const kept = importanceOrder.filter(id => panes[id]); return importanceOrder = [...kept, ...live.filter(id => !kept.includes(id))];
 }
 const briefHtml = f => `<span class="brief num">${glyph(f.state)}<span>${quiet(f.state) ? '' : esc(f.state === 'limit' && limitUntil() ? clockTime(limitUntil()) : durationText(f.since))}</span></span>`;
-const entryTip = f => [f.name, topicOf(f), stateText(f)].filter(Boolean).join(' · ');
+const entryTip = f => [f.name, topicOf(f), stateText(f), f.mode === 'bypassPermissions' ? tx('mode.real.bypassPermissions') : ''].filter(Boolean).join(' · ');
+/* A window that runs without questions says so in the list, calmly and always */
+const modeMark = f => f.mode === 'bypassPermissions' ? `<span class="mode-mark" data-tip="${esc(tx('mode.free.tip'))}">${ic('triangle-alert', 'sm')}<span>${esc(tx('mode.real.bypassPermissions'))}</span></span>` : '';
 function sessionButton(id, kind, text = '') {
   const f = panes[id], tip = esc(entryTip(f)), cls = `session ${kind} s-${f.state}${id === active ? ' selected' : ''}`, cur = id === active ? ' aria-current="true"' : '';
-  if (kind === 'sub') return `<button class="${cls}" data-id="${id}" aria-label="${tip}"${cur} data-tip="${tip}"><span class="label"><span class="name">${esc(text)}</span></span>${briefHtml(f)}</button>`;
+  if (kind === 'sub') return `<button class="${cls}" data-id="${id}" aria-label="${tip}"${cur} data-tip="${tip}"><span class="label"><span class="name">${esc(text)}</span>${modeMark(f)}</span>${briefHtml(f)}</button>`;
   const sub = topicOf(f) || subfolderOf(f);
-  return `<button class="${cls}" data-id="${id}" aria-label="${tip}"${cur} data-tip="${tip}">${pixelIcon(id)}<span class="label"><span class="name">${esc(f.name)}</span>${sub ? `<span class="step">${esc(sub)}</span>` : ''}</span>${briefHtml(f)}</button>`;
+  return `<button class="${cls}" data-id="${id}" aria-label="${tip}"${cur} data-tip="${tip}">${pixelIcon(id)}<span class="label"><span class="name">${esc(f.name)}</span>${sub ? `<span class="step">${esc(sub)}</span>` : ''}${modeMark(f)}</span>${briefHtml(f)}</button>`;
 }
 function groupHtml(g, narrow) {
   const ids = g.ids;

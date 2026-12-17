@@ -25,6 +25,11 @@ bridge.onCloseRequest(async () => {
   if (ok) await saveNow(); bridge.closeAnswer(ok);
 });
 
+async function startOrOffer(id) {
+  const f = panes[id]; if (f.kind !== 'terminal') { let o = null; try { o = await bridge.resumeOffer(id, f.kind); } catch {}
+    if (o && typeof o.at === 'number' && Number.isFinite(o.at) && panes[id]) { f.offer = { at: o.at, gone: o.gone === true }; updatePane(id); renderSidebar(); renderTopbar(); return false; } }
+  return startTerm(id);
+}
 async function start() {
   limits = (await bridge.limits()) || {}; platform = await bridge.platform(); document.body.classList.toggle('mac', platform === 'darwin');
   const z = await bridge.loadState();
@@ -42,7 +47,8 @@ async function start() {
   order.forEach(buildPane); order.forEach(id => ensureIcon(panes[id].project)); applySettings(); loading = false; arrange(true); tipsStart();
   await nextFrame(); arrange(true);
   /* Each start is guarded on its own: a closed or faulty pane does not hold up the others */
-  for (const id of [...order]) { if (!panes[id]) continue; try { if (await startTerm(id) && panes[id]) loadBranch(id); } catch (e) { console.error('Start von ' + id + ' fehlgeschlagen', e); } }
+  /* A Claude or Codex window with a remembered session does not start by itself: it waits for a click (resume.js, the main process keeps the id) */
+  for (const id of [...order]) { if (!panes[id]) continue; try { if (await startOrOffer(id) && panes[id]) loadBranch(id); } catch (e) { console.error('Start von ' + id + ' fehlgeschlagen', e); } }
   if (active && panes[active] && !$('dialog[open]')) focusTerminal(active); save();
 }
 start();

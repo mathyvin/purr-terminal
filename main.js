@@ -21,6 +21,7 @@ const { findSkills } = require('./skills');
 const { Diagnosis, IDS: DIAGNOSIS_IDS } = require('./diagnosis');
 const { PictureMaker, checkStored: checkOwnPictures } = require('./pictures');
 const { Rules } = require('./rules');
+const { SessionMemory, launchArgs, sessionExists } = require('./resume');
 
 const MAC = process.platform === 'darwin';
 const BACKGROUND = '#080808', BAR = '#101010', SYMBOL = '#a3a3a3', BAR_PX = 40;
@@ -38,6 +39,11 @@ const copyText = t => TEST_CLIPBOARD ? (fakeClipboard = t) : clipboard.writeText
 const changes = new Changes(), folderOf = new Map(), kindOf = new Map(), changeTimers = new Map(); /* pane id -> folder, only the main process decides which folder is queried */
 let codexRead = null, win = null, hooks = null, sessions = null, quitting = false, tips = null, advisor = null, diagnosis = null, diagAdvisor = null, picAdvisor = null, pictureMaker = null;
 let rules = null; /* shared rules for Claude and Codex (rules.js) */
+let memory = null; /* the last session per window (resume.js): kind, id, folder, time. Never a prompt. */
+const resumeFile = () => path.join(app.getPath('userData'), 'resume.json');
+const isDir = p => { try { return fs.statSync(p).isDirectory(); } catch { return false; } };
+/* Is the remembered session still there (its file) and its folder too? A test run without its own home never looks into the real Codex files. */
+const resumable = e => !!e && isDir(e.folder) && !(e.kind === 'codex' && NO_REAL_CODEX) && sessionExists(e.kind, e.session, { home: HOME, env: LOOKUP_ENV });
 const typedAt = new Map(); /* pane id -> when the user typed last (only kept while the tips are on) */
 const topics = new Topics(); /* the automatic topic of each window, only in memory */
 const claudeRuns = id => !!hooks && (hooks.values.has(id) || !['ready', 'unknown'].includes(hooks.stateOf(id)?.state || 'ready'));
@@ -111,13 +117,23 @@ function registerBridge() {
   handle('start', async o => {
     if (!o || typeof o !== 'object' || !isId(o.id) || typeof o.folder !== 'string' || o.folder.length > 1000 || !['claude', 'codex', 'terminal'].includes(o.kind) || !isInt(o.cols, 1, 1000) || !isInt(o.rows, 1, 500)) return { ok: false, error: 'Ungültige Angaben.' };
     if (sessions.has(o.id)) return { ok: false, error: 'Läuft schon.' };
-    bumpSeq(o.id); const file = hooks.register(o.id, o.folder, o.kind), r = sessions.start(o.id, o, hooks, file);
-    if (!r.ok) hooks.remove(o.id); else { folderOf.set(o.id, o.folder); kindOf.set(o.id, o.kind); cwds.set(o.id, o.folder); rules?.touch(); }
+    /* What the program is started with is decided here: continuing (id from the memory, never from the interface, no mode) or a new session (mode from the fixed list, anything else is normal) */
+    let folder = o.folder, launch = [];
+    if (o.kind !== 'terminal') {
+      if (o.resume === true) {
+        const e = memory.get(o.id); if (!e || e.kind !== o.kind || !resumable(e)) return { ok: false, gone: true, error: 'Die letzte Sitzung gibt es nicht mehr.' };
+        folder = e.folder; launch = launchArgs({ kind: o.kind, session: e.session });
+      } else { if (o.fresh === true) memory.forget(o.id); launch = launchArgs({ kind: o.kind, mode: o.mode }); }
+    }
+    bumpSeq(o.id); const file = hooks.register(o.id, folder, o.kind), r = sessions.start(o.id, { ...o, folder, launch }, hooks, file);
+    if (!r.ok) hooks.remove(o.id); else { r.folder = folder; folderOf.set(o.id, folder); kindOf.set(o.id, o.kind); cwds.set(o.id, folder); rules?.touch(); }
     return r;
   });
   handle('write', (id, d, byUser) => { if (isId(id) && typeof d === 'string' && d.length <= 1 << 20 && typeof byUser === 'boolean') { if (byUser && tips?.enabled) typedAt.set(id, Date.now()); sessions.input(id, d, byUser); } });
   handle('resize', (id, c, r) => { if (isId(id) && isInt(c, 1, 1000) && isInt(r, 1, 500)) sessions.resize(id, c, r); });
-  handle('end', id => { if (!isId(id)) return; hooks.remove(id); forget(id); sessions.end(id); });
+  handle('end', id => { if (!isId(id)) return; hooks.remove(id); forget(id); memory.forget(id); sessions.end(id); }); /* the window is closed on purpose: its last session is forgotten too */
+  /* After a restart: is there a session to continue for this window? Only the time and whether it is still there go back, never the id. */
+  handle('resumeOffer', (id, kind) => { if (!isId(id) || (kind !== 'claude' && kind !== 'codex') || sessions.has(id)) return null; const e = memory.get(id); return e && e.kind === kind ? { at: e.at, gone: !resumable(e) } : null; });
   /* The folder the shell reports, after checking the key. Answer: { folder, project } or null (invalid or outdated). A folder other than the last one raises the pane's number. */
   handle('reportFolder', async (id, d) => {
     if (!isId(id) || !folderOf.has(id) || typeof d !== 'string') return null; const o = checkCwd(hooks.oscOf(id), d); if (!o) return null;
@@ -267,6 +283,8 @@ else {
     hooks = new HookServer(path.join(ud, 'hooks'), (id, st, info) => { if (info.calling) sessions?.approval(id); send('state', id, st); rules?.touch(); });
     /* Remember the account limits across restarts, with their age. They are checked on load just like on receipt. */
     const stored = readJson(limitsFile(), {}); for (const kind of ['fiveHour', 'week']) { const l = stored?.[kind]; if (l && typeof l.pct === 'number' && l.pct >= 0 && l.pct <= 100 && Number.isInteger(l.resets) && l.resets > 1e9 && l.resets < 4e9 && Number.isFinite(l.at) && l.at > 1e12 && l.at <= Date.now() + 60000) hooks.limits[kind] = { pct: l.pct, resets: l.resets, at: l.at }; }
+    memory = new SessionMemory({ load: () => readJson(resumeFile(), null), save: o => writeJson(resumeFile(), o) });
+    hooks.onSession = (id, sid) => { const kind = kindOf.get(id); if ((kind === 'claude' || kind === 'codex') && sessions?.has(id)) memory.note(id, kind, sid, cwds.get(id) || folderOf.get(id)); };
     hooks.onSessionName = (id, name) => topicChanged(id, topics.sessionName(id, name, topicContext(id)));
     hooks.onValues = (id, w) => { send('values', id, w); tips.values(id, w); topicChanged(id, w ? topics.refresh(id, topicContext(id)) : topics.end(id)); };
     /* Recount after tool runs and answers, bundled: several events in quick succession give one query */
@@ -286,6 +304,7 @@ else {
     try { advisor?.cancel(); } catch {}
     try { diagnosis?.cancel(); diagAdvisor?.cancel(); pictureMaker?.cancel(); } catch {}
     try { rules?.close(); } catch {}
+    try { memory?.flush(); } catch {}
     try { hooks?.close(); } catch {}
     try { await Promise.race([sessions?.endAll(), new Promise(ok => setTimeout(ok, 10000))]); } catch {}
     if (relaunchWanted) { try { app.releaseSingleInstanceLock(); app.relaunch(); } catch {} }

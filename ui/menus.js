@@ -29,6 +29,8 @@ const COMMANDS = {
   diagnosis: { get label() { return tx('diag.command'); }, icon: 'search', run: () => { observerOpen = true; focusMode = false; observerView = 'diagnosis'; renderAll(); diagRefreshChoices(true); } },
   renameWindow: { get label() { return tx('rename.command'); }, icon: 'pencil', run: () => openRename(), available: () => active },
   changeIcon: { get label() { return tx('icon.change'); }, icon: 'shapes', run: () => openIconPicker(active, $(`.pane[data-id="${active}"] .head-icon`)), available: () => active },
+  resumeAll: { get label() { return tx('resume.command.all'); }, icon: 'history', run: () => continueAll(), available: () => offerIds().some(id => !panes[id].offer.gone) },
+  resumeActive: { get label() { return tx('resume.command'); }, icon: 'history', run: () => continuePane(active, true), available: () => active && panes[active]?.offer && !panes[active].offer.gone },
   layout: { label: 'Layout', icon: 'layout-grid', run: () => {}, silent: true }
 };
 const isMac = () => platform === 'darwin';
@@ -73,11 +75,14 @@ const cyclePane = d => { if (order.length > 1) focusPane(order[(order.indexOf(ac
 function stepFont(d) { const g = d === 0 ? 14 : clamp(settings.fontSize + d, 11, 24); if (g !== settings.fontSize) updateSettings({ fontSize: g }); toast(`Terminalschrift ${g} px`); }
 let newAvailable = {}; /* which programs are installed (only Codex can be missing here) */
 let newKind = 'claude', newTarget = { id: null, dir: null, before: false };
+/* The approval mode of the window to be opened: always "normal" when the question opens and when the kind changes, never remembered. The list is the same as in resume.js (the main process decides). */
+let newMode = 'normal'; const NEW_MODES = { claude: ['normal', 'edits', 'auto', 'free'], codex: ['normal', 'auto'] };
+const modeRowHtml = () => { const l = NEW_MODES[newKind]; if (!l) return ''; return `<h3>${esc(tx('mode.title'))}</h3><div class="seg modes" role="group" aria-label="${esc(tx('mode.title'))}">${l.map(m => `<button data-approval="${m}" aria-pressed="${newMode === m}">${esc(tx('mode.' + m))}</button>`).join('')}</div><p class="mode-hint" role="status">${esc(tx(`mode.hint.${newKind}.${newMode}`))}</p>`; };
 const normPath = p => { const t = String(p).replace(/[\\/]+$/, ''); return platform === 'win32' ? t.toLowerCase() : t; };
 /* One question for "new terminal", "split right" and "split down". Pane and direction are fixed on opening, even if choosing takes longer. */
 function openNewDialog(target = active, dir = null, before = false) {
   const d = $('#newDialog'); if (d.open) return; $$('.menu:popover-open').forEach(x => x.hidePopover());
-  newTarget = { id: panes[target] ? target : null, dir, before }; if (panes[newTarget.id]) newKind = panes[newTarget.id].kind; suggested = []; suggestToken++; if (newKind === 'codex' && newAvailable.codex === false) newKind = 'claude'; renderNewDialog(); d.showModal(); bridge.tipsAvailable().then(a => { const was = newAvailable.codex; newAvailable = a || {}; if (newKind === 'codex' && newAvailable.codex === false) newKind = 'claude'; if (d.open && was !== newAvailable.codex) { renderNewDialog(); $('#newDialog [data-same], #newDialog [data-folder], #newDialog [data-cmd="choose"]')?.focus(); } }).catch(() => {}); $('#newDialog [data-same], #newDialog [data-folder], #newDialog [data-cmd="choose"]')?.focus(); loadSuggestions();
+  newMode = 'normal'; newTarget = { id: panes[target] ? target : null, dir, before }; if (panes[newTarget.id]) newKind = panes[newTarget.id].kind; suggested = []; suggestToken++; if (newKind === 'codex' && newAvailable.codex === false) newKind = 'claude'; renderNewDialog(); d.showModal(); bridge.tipsAvailable().then(a => { const was = newAvailable.codex; newAvailable = a || {}; if (newKind === 'codex' && newAvailable.codex === false) newKind = 'claude'; if (d.open && was !== newAvailable.codex) { renderNewDialog(); $('#newDialog [data-same], #newDialog [data-folder], #newDialog [data-cmd="choose"]')?.focus(); } }).catch(() => {}); $('#newDialog [data-same], #newDialog [data-folder], #newDialog [data-cmd="choose"]')?.focus(); loadSuggestions();
 }
 /* Projects found next to the known ones, only looked up when the question opens. Nothing is opened by itself. */
 let suggested = [], suggestToken = 0;
@@ -93,22 +98,24 @@ function renderNewDialog() {
   const d = $('#newDialog'), f = panes[newTarget.id], project = f ? f.project || f.folder : null, others = recent.filter(o => !project || normPath(o) !== normPath(project));
   d.innerHTML = `<header><h2>Neues Terminal</h2>${iconButton('close', 'x', 'Schließen', 'small')}</header>
     <div class="item"><span>Art</span><div class="seg" role="group">${[['claude', 'Claude'], ['codex', 'Codex'], ['terminal', 'Terminal']].map(([k, t]) => { const off = k === 'codex' && newAvailable.codex === false; return `<button data-kind="${k}" aria-pressed="${newKind === k}"${off ? ` disabled data-tip="${esc(tx('new.kind.missing', { name: t }))}"` : ''}>${t}</button>`; }).join('')}</div></div>
+    ${modeRowHtml()}
     ${f ? `<h3>Gleiches Projekt</h3><button class="item" data-same data-folder="${esc(f.folder)}" data-tip="${esc(f.folder)}">${pixelIcon(newTarget.id)}<span>${esc(f.name)}</span><kbd>${esc(f.folder.length > 38 ? '…' + f.folder.slice(-36) : f.folder)}</kbd></button>` : ''}
     <h3>Anderes Projekt</h3>${others.map(o => `<button class="item" data-folder="${esc(o)}" data-tip="${esc(o)}">${ic('folder')}<span>${esc(projectName(o))}</span><kbd>${esc(o.length > 38 ? '…' + o.slice(-36) : o)}</kbd></button>`).join('')}
     <div class="suggested" aria-live="polite">${suggestedHtml()}</div>
     <div class="dialog-foot"><button class="btn" data-cmd="choose">${ic('folder', 'sm')}Anderen Ordner wählen</button></div>`;
   drawIcons();
 }
-async function openWith(folder, kind = newKind, z = newTarget) { /* kind and target are fixed at the click, even if there is waiting before it */
+async function openWith(folder, kind = newKind, z = newTarget, mode = newMode) { /* kind and target are fixed at the click, even if there is waiting before it */
   $('#newDialog').close(); if (!await bridge.folderExists(folder)) { recent = recent.filter(x => x !== folder); save(); return toast('Der Ordner ist nicht mehr da'); }
-  await openPane(folder, kind, z.id && panes[z.id] ? z.id : active, z.dir, undefined, z.before);
+  newMode = 'normal'; await openPane(folder, kind, z.id && panes[z.id] ? z.id : active, z.dir, undefined, z.before, kind !== 'terminal' && NEW_MODES[kind].includes(mode) ? mode : 'normal');
 }
 $('#newDialog').addEventListener('click', async e => {
   const q = s => e.target.closest(s); let x;
   if (e.target === $('#newDialog') || q('[data-cmd="close"]')) return $('#newDialog').close();
-  if (x = q('[data-kind]')) { newKind = x.dataset.kind; renderNewDialog(); return $(`#newDialog [data-kind="${newKind}"]`).focus(); }
+  if (x = q('[data-kind]')) { newKind = x.dataset.kind; newMode = 'normal'; renderNewDialog(); return $(`#newDialog [data-kind="${newKind}"]`).focus(); }
+  if (x = q('[data-approval]')) { if (NEW_MODES[newKind]?.includes(x.dataset.approval)) newMode = x.dataset.approval; renderNewDialog(); return $(`#newDialog [data-approval="${newMode}"]`)?.focus(); }
   if (x = q('[data-folder]')) return openWith(x.dataset.folder);
-  if (q('[data-cmd="choose"]')) { const kind = newKind, z = newTarget, o = await bridge.chooseFolder(); if (o) openWith(o, kind, z); }
+  if (q('[data-cmd="choose"]')) { const kind = newKind, z = newTarget, md = newMode, o = await bridge.chooseFolder(); if (o) openWith(o, kind, z, md); }
 });
 /* Arrow keys choose, Enter takes. The Enter is consumed here so that no key press reaches the terminal. */
 $('#newDialog').addEventListener('keydown', e => {
@@ -116,6 +123,7 @@ $('#newDialog').addEventListener('keydown', e => {
   if (d) { e.preventDefault(); if (l.length) l[i < 0 ? (d > 0 ? 0 : l.length - 1) : (i + d + l.length) % l.length].focus(); } /* without a selection, arrow up jumps to the last entry */
   else if (e.key === 'Enter' && e.target.matches('button')) { e.preventDefault(); e.stopPropagation(); e.target.click(); }
 });
+$('#newDialog').addEventListener('close', () => { newMode = 'normal'; }); /* nothing of the choice stays */
 $('#newDialog').addEventListener('close', () => setTimeout(() => { if (!$('dialog[open]')) focusTerminal(active); }, 60));
 
 /* ---------- Palette ---------- */
