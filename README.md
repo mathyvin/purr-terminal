@@ -98,7 +98,15 @@ Data folder: `%APPDATA%\terminal-app` with `state.json`, `limits.json`, `window.
 ## Third-party parts
 
 - [xterm.js](https://github.com/xtermjs/xterm.js), [node-pty](https://github.com/microsoft/node-pty) and [Electron](https://www.electronjs.org): MIT
-- Icons from [Lucide](https://lucide.dev): ISC
+- Icons from [Lucide](https://lucide.dev): ISC, text in `ui/icons-LICENSE.txt`
 - Fonts Geist and JetBrains Mono: SIL Open Font License, texts in `ui/fonts/`
 
-The avatars and pixel icons are drawn for this project. There is no license for the project itself yet.
+The avatars and pixel icons are drawn for this project.
+
+## License
+
+Copyright (C) 2026 mathyvin
+
+This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. It comes without any warranty. The full text is in `LICENSE`.
+
+In short: you may use, change and pass it on, but whoever passes it on, also in a changed form, has to provide the source code under the same license. The third-party parts above keep their own licenses.
