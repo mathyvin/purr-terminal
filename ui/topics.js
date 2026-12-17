@@ -15,14 +15,14 @@ function subfolderOf(f) {
 
 /* ---------- Window title -> main process ---------- */
 const titleSent = {};
-const titleKey = t => String(t).replace(/^[^\p{L}\p{N}]+/u, '').slice(0, 400); /* the spinner in front changes all the time, the text after it does not */
+const titleKey = t => String(t).replace(/^[\s\u2800-\u28ff\u2700-\u27bf\u25a0-\u25ff\u2190-\u21ff\u2300-\u23ff\u2022\u00b7*]+/u, '').slice(0, 400); /* the same characters as LEADING in topic.js */ /* the spinner in front changes all the time, the text after it does not */
 function onTitle(id, title) {
   const k = titleKey(title); if (titleSent[id] === k) return; titleSent[id] = k;
   bridge.title(id, String(title).slice(0, 400)).catch?.(() => {});
 }
 /* The main process reports the topic of a window: text or an empty string (nothing, or the session is over) */
 bridge.onTopic((id, text) => {
-  const f = panes[id]; if (!f) return; const t = typeof text === 'string' ? text.slice(0, 120) : ''; if (f.topic === t) return;
+  const f = panes[id]; if (!f) return; const t = typeof text === 'string' ? [...text].slice(0, 80).join('') : ''; if (f.topic === t) return;
   f.topic = t; updatePane(id); renderSidebar(); if (observerOpen) renderObserver();
 });
 
@@ -39,8 +39,8 @@ function openRename(id = active) {
 }
 async function saveRename() {
   const id = renamePane, f = panes[id], i = $('#renameInput'); $('#renameDialog').close(); if (!f || !i) return;
-  let t = ''; try { t = await bridge.cleanLabel(i.value); } catch {}
-  if (!panes[id]) return; panes[id].label = typeof t === 'string' ? t : ''; updatePane(id); renderSidebar(); if (observerOpen) renderObserver(); save();
+  let t = null; try { t = await bridge.cleanLabel(i.value); } catch {}
+  if (!panes[id] || typeof t !== 'string') return; /* no answer: the name stays as it was */ panes[id].label = t; updatePane(id); renderSidebar(); if (observerOpen) renderObserver(); save();
 }
 $('#renameDialog').addEventListener('click', e => { const b = e.target.closest('[data-rename]')?.dataset.rename; if (b === 'save') saveRename(); else if (b === 'cancel' || e.target === $('#renameDialog')) $('#renameDialog').close(); });
 /* Enter belongs to the dialog only, it must never reach a terminal */

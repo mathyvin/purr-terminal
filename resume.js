@@ -37,22 +37,23 @@ const realMode = v => typeof v === 'string' && REAL_MODES.includes(v) ? v : null
 const claudeDir = (home, env) => env.CLAUDE_CONFIG_DIR || path.join(home, '.claude');
 const codexDir = (home, env) => env.CODEX_HOME || path.join(home, '.codex');
 const isFile = p => { try { return fs.statSync(p).isFile(); } catch { return false; } };
+/* Both searches answer true, false or null: null means the limit was reached before everything was seen. Then the session is offered, the program itself says if it is gone. */
 /* Claude keeps the transcript as <id>.jsonl in a folder per project: look in all of them (the folder name is Claude's business) */
 function claudeHas(id, home, env) {
   const base = path.join(claudeDir(home, env), 'projects'); let dirs = []; try { dirs = fs.readdirSync(base); } catch {}
-  return dirs.slice(0, 5000).some(d => isFile(path.join(base, d, id + '.jsonl')));
+  return dirs.slice(0, 5000).some(d => isFile(path.join(base, d, id + '.jsonl'))) || (dirs.length > 5000 ? null : false);
 }
-/* Codex keeps it as sessions/YYYY/MM/DD/rollout-<time>-<id>.jsonl */
+/* Codex keeps it as sessions/YYYY/MM/DD/rollout-<time>-<id>.jsonl. The newest folders come first, a remembered session is at most 30 days old. */
 function codexHas(id, home, env) {
-  const base = path.join(codexDir(home, env), 'sessions'), end = `-${id}.jsonl`; let seen = 0;
+  const base = path.join(codexDir(home, env), 'sessions'), end = `-${id}.jsonl`; let seen = 0, full = false;
   const walk = (dir, depth) => {
     let names = []; try { names = fs.readdirSync(dir, { withFileTypes: true }); } catch { return false; }
-    for (const n of names) { if (++seen > 20000) return false; if (n.isFile() ? n.name.endsWith(end) : n.isDirectory() && depth < 4 && walk(path.join(dir, n.name), depth + 1)) return true; }
+    for (const n of names.sort((a, b) => a.name < b.name ? 1 : -1)) { if (full || ++seen > 20000) { full = true; return false; } if (n.isFile() ? n.name.endsWith(end) : n.isDirectory() && depth < 4 && walk(path.join(dir, n.name), depth + 1)) return true; }
     return false;
   };
-  return walk(base, 0);
+  return walk(base, 0) || (full ? null : false);
 }
-const sessionExists = (kind, id, { home, env }) => !!sessionId(id) && (kind === 'claude' ? claudeHas(sessionId(id), home, env) : kind === 'codex' ? codexHas(sessionId(id), home, env) : false);
+const sessionExists = (kind, id, { home, env }) => !!sessionId(id) && (kind === 'claude' ? claudeHas(sessionId(id), home, env) : kind === 'codex' ? codexHas(sessionId(id), home, env) : false) !== false;
 
 /* ---------- The memory: per window the last session ---------- */
 const PANE = /^w\d{1,6}$/, MAX_AGE = 30 * 86400000, MAX_ENTRIES = 60;
