@@ -1,7 +1,7 @@
 'use strict';
 /* Stand-in for the claude and codex programs in test runs (TERMINAL_TEST_CLAUDE / TERMINAL_TEST_CODEX point to this file).
    It writes down what it gets (arguments, input, working folder, environment names) and answers as mode.json in FAKE_AI_DIR says.
-   mode.json: { answer, draft, raw, delayMs, exit, stderr, claudeError, split, failed }. failed: codex reports turn.failed after the answer. split: the output comes in two pieces, cut in the middle of the last umlaut (the answer the app reads comes last). */
+   mode.json: { answer, byMarker, draft, raw, delayMs, exit, stderr, claudeError, split, failed }. failed: codex reports turn.failed after the answer. split: the output comes in two pieces, cut in the middle of the last umlaut (the answer the app reads comes last). */
 const fs = require('node:fs');
 const path = require('node:path');
 const dir = process.env.FAKE_AI_DIR;
@@ -12,7 +12,8 @@ process.stdin.on('end', () => {
   const mode = readJson('mode.json'), provider = process.argv.includes('exec') ? 'codex' : 'claude';
   let cwdContent = []; try { cwdContent = fs.readdirSync(process.cwd()); } catch {}
   fs.appendFileSync(path.join(dir, 'calls.jsonl'), JSON.stringify({ provider, at: Date.now(), argv: process.argv.slice(2), stdin: input, cwd: process.cwd(), cwdContent, envNames: Object.keys(process.env), pid: process.pid }) + '\n');
-  const answer = input.includes('INSTRUCTION1') ? (mode.draft ?? mode.answer) : mode.answer;
+  const marker = mode.byMarker && Object.keys(mode.byMarker).find(k => input.includes(k)); /* byMarker: { text that stands in the request: answer }, for runs that mix several kinds of calls */
+  const answer = marker ? mode.byMarker[marker] : input.includes('INSTRUCTION1') ? (mode.draft ?? mode.answer) : mode.answer;
   const respond = () => {
     if (mode.stderr) process.stderr.write(mode.stderr + '\n');
     const text = mode.raw !== undefined ? mode.raw : JSON.stringify(answer ?? {});

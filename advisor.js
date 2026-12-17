@@ -142,4 +142,4 @@ class Advisor {
   cancel(now = false) { const job = this.job; if (!job) return; job.end({ ok: false, error: 'cancelled' }); this.kill(job.child, now); }
 }
 
-module.exports = { Advisor, ADVICE_SCHEMA, DRAFT_SCHEMA, LIMITS, checkAdvice, checkDraft, adviceRequest, draftRequest, cleanEnv, INHERITED, PAID, findProgram, resolveShim, launcher, claudeArgs, codexArgs, parseClaude, parseCodex, classify, TIMEOUT_MS };
+module.exports = { Advisor, fence, ADVICE_SCHEMA, DRAFT_SCHEMA, LIMITS, checkAdvice, checkDraft, adviceRequest, draftRequest, cleanEnv, INHERITED, PAID, findProgram, resolveShim, launcher, claudeArgs, codexArgs, parseClaude, parseCodex, classify, TIMEOUT_MS };

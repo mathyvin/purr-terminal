@@ -27,28 +27,34 @@ async function tipsSetProvider(p) {
   tipsPrefs = { ...tipsPrefs, provider: p }; save(); return tipsApply();
 }
 let tipsAsking = false; /* a second click or a key repeat while the answer is on its way must not open it twice */
-async function openTipsDialog() {
-  const d = $('#tipsDialog'); if (d.open || tipsAsking) return; tipsAsking = true;
+let tipsDialogMode = { kind: 'tips', then: null }; /* 'diagnosis': the same question, but the tips are not switched on, and the start goes on afterwards */
+async function openTipsDialog(kind = 'tips', then = null) {
+  const d = $('#tipsDialog'); if (d.open || tipsAsking) return; tipsAsking = true; tipsDialogMode = { kind: kind === 'diagnosis' ? 'diagnosis' : 'tips', then };
   let available; try { available = await bridge.tipsAvailable(); } finally { tipsAsking = false; } if (d.open) return;
   const choice = p => `<button class="choice" data-provider="${p}" ${available[p] ? '' : 'disabled'}><span class="choice-name">${TIPS_NAMES[p]}</span><span class="choice-note">${available[p] ? tx('tips.uses', { name: TIPS_NAMES[p] }) : tx('tips.notInstalled.short')}</span></button>`;
-  d.setAttribute('aria-label', tx('tips.question.aria'));
-  d.innerHTML = `<header><h2>${esc(tx('tips.question'))}</h2>${iconButton('closeTips', 'x', tx('tips.close'), 'small')}</header>
+  const forDiagnosis = tipsDialogMode.kind === 'diagnosis';
+  d.setAttribute('aria-label', tx(forDiagnosis ? 'diag.question.aria' : 'tips.question.aria'));
+  d.innerHTML = `<header><h2>${esc(tx(forDiagnosis ? 'diag.question' : 'tips.question'))}</h2>${iconButton('closeTips', 'x', tx('tips.close'), 'small')}</header>
     <div class="choices">${choice('claude')}${choice('codex')}</div>
-    <p class="fine">${esc(tx('tips.fine'))}</p>
+    <p class="fine">${esc(tx(forDiagnosis ? 'diag.fine' : 'tips.fine'))}</p>
     <div class="actions"><button class="btn" data-tips-cancel>${esc(tx('tips.cancel'))}</button></div>`;
   $$('.menu:popover-open').forEach(x => x.hidePopover()); d.showModal(); d.querySelector('[data-tips-cancel]').focus(); /* like every question: the safe answer has the focus */
 }
 $('#tipsDialog').addEventListener('click', async e => {
   const d = $('#tipsDialog'), p = e.target.closest('[data-provider]')?.dataset.provider;
   if (e.target === d || e.target.closest('[data-tips-cancel], [data-cmd="closeTips"]')) return d.close();
-  if (p && TIPS_NAMES[p]) { d.close(); tipsPrefs = { on: true, provider: p }; save(); await tipsApply(); }
+  if (p && TIPS_NAMES[p]) {
+    const mode = tipsDialogMode; d.close();
+    if (mode.kind === 'diagnosis') { tipsPrefs = { ...tipsPrefs, provider: p }; save(); await tipsApply(); mode.then?.(); return; } /* only the provider is chosen, the tips stay as they were */
+    tipsPrefs = { on: true, provider: p }; save(); await tipsApply();
+  }
 });
 /* Arrow keys choose, Enter takes. The Enter is consumed here so that no key press reaches the terminal. */
 $('#tipsDialog').addEventListener('keydown', e => {
   const l = $$('#tipsDialog button:not([disabled])'), i = l.indexOf(document.activeElement), d = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
   if (d) { e.preventDefault(); l[(i + d + l.length) % l.length].focus(); } else if (e.key === 'Enter' && e.target.matches('button')) { e.preventDefault(); e.stopPropagation(); e.target.click(); }
 });
-$('#tipsDialog').addEventListener('close', () => setTimeout(() => { if (!$('dialog[open]')) focusTerminal(active); }, 60));
+$('#tipsDialog').addEventListener('close', () => { tipsDialogMode = { kind: 'tips', then: null }; setTimeout(() => { if (!$('dialog[open]')) focusTerminal(active); }, 60); });
 
 /* ---------- The section in the observer ---------- */
 const tipsCopy = t => { bridge.copy(t); toast(tx('tips.copied')); };
@@ -95,4 +101,4 @@ async function tipsAct(act, id, button) {
 }
 $('#observer').addEventListener('click', e => { const b = e.target.closest('[data-tips]'); if (b && !b.disabled) tipsAct(b.dataset.tips, b.dataset.tipId, b); });
 bridge.onTips(s => { tipsData = s; tipsRender(); });
-async function tipsStart() { if (tipsPrefs.on) await tipsApply(); }
+async function tipsStart() { if (tipsPrefs.on || tipsPrefs.provider) await tipsApply(); } /* with only a provider (chosen for the diagnosis) the tips stay off */

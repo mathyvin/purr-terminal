@@ -57,12 +57,25 @@ function checkLimit(l, kind, now) {
   if (!l || typeof l !== 'object') return null; const pct = percent(l.pct), r = typeof l.resets === 'number' && Number.isFinite(l.resets) ? Math.floor(l.resets) : null;
   const s = Math.floor(now / 1000); if (pct === null || r === null || r < s - 86400 || r > s + HORIZON[kind]) return null; return { pct, resets: r };
 }
+/* Cache statistics, token counts of the last call and session age for the diagnosis: only numbers and flags, everything else is dropped */
+const flag = v => typeof v === 'boolean' ? v : null;
+function checkCache(c) {
+  if (!c || typeof c !== 'object' || Array.isArray(c)) return null;
+  const ratio = typeof c.hitRatio === 'number' && Number.isFinite(c.hitRatio) && c.hitRatio >= 0 && c.hitRatio <= 1 ? c.hitRatio : null;
+  return { warm: flag(c.warm), observed: flag(c.observed), ttl: c.ttl === '5m' || c.ttl === '1h' ? c.ttl : null, expiresAt: intIn(c.expiresAt, 1e9, 4e9), requests: intIn(c.requests, 0, 1e7), misses: intIn(c.misses, 0, 1e7), expectedRebuilds: intIn(c.expectedRebuilds, 0, 1e7), hitRatio: ratio, recacheIfCold: intIn(c.recacheIfCold, 0, 1e9), lastMissAt: intIn(c.lastMissAt, 1e9, 4e9),
+    lastMissCauses: Array.isArray(c.lastMissCauses) ? c.lastMissCauses.filter(x => typeof x === 'string' && /^[a-z0-9_]{1,40}$/.test(x)).slice(0, 4) : [] };
+}
+function checkUsage(u) {
+  if (!u || typeof u !== 'object' || Array.isArray(u)) return null; const r = { input: intIn(u.input, 0, 1e9), output: intIn(u.output, 0, 1e9), cacheWrite: intIn(u.cacheWrite, 0, 1e9), cacheRead: intIn(u.cacheRead, 0, 1e9) };
+  return Object.values(r).some(v => v !== null) ? r : null;
+}
 function checkStatus(b, now = Date.now()) {
   const o = b && typeof b === 'object' && !Array.isArray(b) ? b : {}; let model = null;
   if (typeof o.model === 'string') { const t = o.model.replace(/[\u0000-\u001f\u007f]/g, '').trim(); if (t.length >= 1 && t.length <= 40) model = t; }
   const k = o.context && typeof o.context === 'object' ? o.context : {}, pct = percent(k.pct);
   const sessionId = typeof o.sessionId === 'string' && o.sessionId.length > 0 && o.sessionId.length <= 200 ? o.sessionId : null;
-  return { ...(sessionId ? { sessionId } : {}), model, context: pct === null ? null : { pct, tokens: intIn(k.tokens, 0, 1e8), size: intIn(k.size, 1000, 1e8) }, fiveHour: checkLimit(o.fiveHour, 'fiveHour', now), week: checkLimit(o.week, 'week', now) };
+  const cache = checkCache(o.cache), usage = checkUsage(o.usage), durationMs = intIn(o.durationMs, 0, 1e10);
+  return { ...(sessionId ? { sessionId } : {}), model, context: pct === null ? null : { pct, tokens: intIn(k.tokens, 0, 1e8), size: intIn(k.size, 1000, 1e8) }, fiveHour: checkLimit(o.fiveHour, 'fiveHour', now), week: checkLimit(o.week, 'week', now), ...(cache ? { cache } : {}), ...(usage ? { usage } : {}), ...(durationMs !== null ? { durationMs } : {}) };
 }
 
 /* Does the event call for the user's attention? Then the typing guard applies, even if an approval was already pending. */
@@ -80,7 +93,7 @@ class HookServer {
   constructor(folder, onChange) {
     this.folder = folder; this.onChange = onChange;
     this.states = new Map(); this.tokens = new Map(); this.port = 0;
-    this.osc = new Map(); this.values = new Map(); this.limits = {}; this.onEvent = null; this.onValues = null; this.onLimits = null; this.limitsSentAt = 0; /* display data from the status line */
+    this.osc = new Map(); this.values = new Map(); this.extras = new Map(); /* per pane: cache, usage and session age for the diagnosis (not shown by the interface) */ this.limits = {}; this.onEvent = null; this.onValues = null; this.onLimits = null; this.limitsSentAt = 0; /* display data from the status line */
     this.endedSessions = new Map(); this.sessionOf = new Map(); /* per pane: sessions that are over, and the one reported last */
     fs.mkdirSync(folder, { recursive: true });
     this.server = http.createServer((q, a) => { try { this.handle(q, a); } catch { try { a.headersSent || (a.writeHead(500, { 'Content-Length': 0 }), a.end()); } catch {} } });
@@ -106,11 +119,12 @@ class HookServer {
   oscOf(id) { return this.osc.get(id); }
   /* Each step is guarded on its own: an error in one must not keep the settings file from being removed */
   remove(id) { for (const step of [() => fs.rmSync(this.fileFor(id), { force: true }), () => this.clearValues(id), () => this.osc.delete(id), () => this.states.delete(id), () => this.tokens.delete(id), () => this.endedSessions.delete(id), () => this.sessionOf.delete(id)]) { try { step(); } catch {} } }
-  clearValues(id) { if (this.values.delete(id)) this.onValues?.(id, null); }
+  clearValues(id) { this.extras.delete(id); if (this.values.delete(id)) this.onValues?.(id, null); }
   /* Take over a status line report. The context belongs to the pane, the limits to the account: the latest value wins, except one from an older period. */
   reportStatus(id, w, now = Date.now()) {
     if (!this.states.has(id)) return;
     if (w.sessionId) { if (this.endedSessions.get(id)?.has(w.sessionId)) return; this.sessionOf.set(id, w.sessionId); } /* late report of a session that is over: set nothing any more */
+    this.extras.set(id, { cache: w.cache || null, usage: w.usage || null, durationMs: w.durationMs ?? null, sessionId: w.sessionId || null, at: now });
     const prev = this.values.get(id), next = { model: w.model ?? prev?.model ?? null, context: w.context };
     if (JSON.stringify(prev) !== JSON.stringify(next)) { this.values.set(id, next); this.onValues?.(id, next); }
     let important = false;
@@ -134,6 +148,7 @@ class HookServer {
     const m = this.endedSessions.get(id) || this.endedSessions.set(id, new Set()).get(id); m.add(s); if (m.size > 20) m.delete(m.values().next().value);
   }
   stateOf(id) { return this.states.get(id); }
+  extrasOf(id) { return this.extras.get(id) || null; }
   /* The user answered with Enter, a digit or Esc: the oldest pending approval counts as answered. Later hooks correct this. */
   answer(id) {
     const prev = this.states.get(id); if (!prev || !prev.pending.length) return;

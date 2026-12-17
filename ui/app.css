@@ -296,3 +296,34 @@ dialog::backdrop { background: rgb(0 0 0 / .5); }
 .choice:disabled { opacity: .55; }
 .choice-name { font-weight: 500; } .choice-note { color: var(--text-2); font-size: var(--fs-small); }
 .fine { color: var(--text-2); font-size: var(--fs-small); line-height: 1.5; margin-bottom: var(--sp4); }
+
+/* ---------- Diagnosis in the observer ---------- */
+.observer-tabs { padding: 0 var(--sp4) var(--sp3); } .observer-tabs .seg { width: 100%; } .observer-tabs .seg button { flex: 1; height: 1.625rem; }
+.diagnosis { display: grid; gap: var(--sp2); } .tips .diagnosis h3 { margin: var(--sp3) 0 0; }
+.diag-project { font-weight: 500; overflow-wrap: anywhere; line-height: 1.45; }
+.tips .diag-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0; }
+.diag-item { display: grid; gap: var(--sp1); min-width: 0; padding: var(--sp1) 0 var(--sp2); } .diag-item + .diag-item { border-top: 1px solid var(--line); padding-top: var(--sp2); }
+.diag-check { align-items: flex-start; height: auto; padding-block: var(--sp1); } .diag-check .check-box { margin-top: .1875rem; }
+.diag-check[aria-disabled="true"] { opacity: .55; cursor: default; } .diag-check[aria-disabled="true"]:hover { background: none; }
+.diag-text { display: grid; gap: 1px; flex: 1; min-width: 0; text-align: left; } .diag-name { font-weight: 500; } .diag-sentence { color: var(--text-2); font-size: var(--fs-small); line-height: 1.4; overflow-wrap: anywhere; }
+.diag-price { flex: none; margin-top: .125rem; font-size: var(--fs-small); color: var(--text-2); white-space: nowrap; }
+.diag-sends, .diag-state, .diag-result, .diag-field { margin-left: calc(1rem + var(--sp2)); }
+.diag-state.running { animation: diag-calm 1.8s ease-in-out infinite; } @keyframes diag-calm { 50% { opacity: .55; } } @media (prefers-reduced-motion: reduce) { .diag-state.running { animation: none; } }
+.diag-result { display: grid; gap: var(--sp2); min-width: 0; }
+.diag-status { font-size: var(--fs-small); color: var(--text-2); } .diag-verdict { color: var(--text-1); font-weight: 500; }
+.tips .diag-facts { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; overflow-wrap: anywhere; }
+.diag-shares { display: grid; gap: 2px; margin-top: var(--sp1); } .diag-share-title { color: var(--text-1); }
+.diag-share { display: grid; grid-template-columns: minmax(0, 1fr) 2.5rem 2.25rem; align-items: center; gap: var(--sp2); }
+.diag-share-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .diag-share .num { text-align: right; }
+.diag-share i { height: 2px; background: var(--line); display: block; } .diag-share i::after { content: ""; display: block; height: 100%; width: var(--w); background: var(--text-3); }
+.tips .diag-notes { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp2); }
+.diag-note { display: grid; gap: var(--sp1); min-width: 0; } .diag-note + .diag-note { border-top: 1px solid var(--line); padding-top: var(--sp2); }
+.diag-what { line-height: 1.45; overflow-wrap: anywhere; color: var(--text-1); font-weight: 500; }
+.diag-quote { margin: 0; padding-left: var(--sp2); border-left: 2px solid var(--line-focus); color: var(--t-text); font: 400 var(--fs-small)/1.45 var(--mono); overflow-wrap: anywhere; }
+.diag-more { justify-self: start; margin-left: calc(-1 * var(--sp2)); font-size: var(--fs-small); color: var(--text-2); }
+.diag-split { display: grid; gap: var(--sp2); } .diag-split .advice-text { max-height: 12rem; }
+.diag-field { display: grid; gap: var(--sp1); }
+.diag-select, .diag-textarea { width: 100%; background: var(--terminal); border: 1px solid var(--line-focus); border-radius: var(--radius-small); padding: 0 var(--sp2); color: var(--text-1); outline: none; }
+.diag-select { height: 1.75rem; } .diag-textarea { padding: var(--sp2); min-height: 5rem; resize: vertical; line-height: 1.45; user-select: text; } .diag-select:focus-visible, .diag-textarea:focus-visible { border-color: var(--text-2); }
+.diag-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--sp2); margin: var(--sp3) calc(-1 * var(--sp4)) 0; padding: var(--sp3) var(--sp4); border-top: 1px solid var(--line); position: sticky; bottom: calc(-1 * var(--sp6)); margin-bottom: calc(-1 * var(--sp6)); background: var(--sidebar); } /* the start is always in sight */ .diag-foot .advice-meta { flex: 1; min-width: 0; }
+.seg button[aria-disabled="true"] { opacity: .5; }

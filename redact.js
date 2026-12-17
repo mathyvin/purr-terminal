@@ -22,8 +22,7 @@ function named(t) {
 /* Pattern, replacement and, where a pattern would search long text in vain, the sign without which it is not tried at all */
 const RULES = [
   [/-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|$)/g, MARK],
-  [/(?:^|\n)(?:[A-Za-z0-9+/=]+\n)*[^\n]*-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----/g, `\n${MARK}`, '-----END '], /* the end of a key whose beginning was cut off */
-  [/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@:]+(?::[^\s/@]*)?@/gi, `$1${MARK}@`, '://'], /* credentials in URLs */
+  [/(?<![a-z0-9+.-])([a-z][a-z0-9+.-]*:\/\/)[^\s/@:]+(?::[^\s/@]*)?@/gi, `$1${MARK}@`, '://'], /* credentials in URLs */
   [/\b((?:proxy-)?authorization["']?\s{0,9}[:=]\s{0,9}["']?)(?:[a-z][\w-]*[ \t]+)?[^\s"']+/gi, `$1${MARK}`], /* with or without Bearer, Basic, token in front */
   [/\b(bearer)\s+(?=[^\s\d]*\d)[A-Za-z0-9._~+/=-]{8,}/gi, `$1 ${MARK}`],
   [/(?<=\s)(-u|--user|--proxy-user)([ =]{0,3})(["']?)[^\s:"']+:[^\s"']+\3/g, `$1$2${MARK}`], /* curl -u name:password */
@@ -35,8 +34,16 @@ const RULES = [
   [/\bAIza[A-Za-z0-9_-]{30,}/g, MARK],
   [/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*/g, MARK], /* JWT */
   [/\b(?:npm|hf|pypi|dop|sq0atp)_[A-Za-z0-9_-]{20,}/g, MARK],
-  [/[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g, MARK, '@'] /* e-mail addresses */
+  [/(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g, MARK, '@'] /* e-mail addresses */
 ];
+/* The end of a key whose beginning was cut off: the lines of the key before it go too. Line by line backwards, never over the last match. */
+function keyEnds(t) {
+  let out = '', pos = 0; for (const m of t.matchAll(/-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----/g)) {
+    let start = Math.max(pos, t.lastIndexOf('\n', m.index - 1) + 1); while (start > pos) { const before = Math.max(pos, t.lastIndexOf('\n', start - 2) + 1); if (start < 2 || !/^[A-Za-z0-9+/=]+$/.test(t.slice(before, start - 1))) break; start = before; }
+    out += t.slice(pos, start) + MARK; pos = m.index + m[0].length;
+  }
+  return out + t.slice(pos);
+}
 const shannon = s => { const n = new Map(); for (const c of s) n.set(c, (n.get(c) || 0) + 1); let h = 0; for (const v of n.values()) { const p = v / s.length; h -= p * Math.log2(p); } return h; };
 /* Long strings that look random: hex from 32 characters, or a mix of upper case, lower case and digits with high variety */
 function looksRandom(s) {
@@ -52,12 +59,13 @@ function hidePathUser(t, name) {
   if (name && name.length >= 3) t = t.replace(new RegExp(`(?<=[\\\\/])${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=[\\\\/\\s"'<>|:*?]|$)`, 'gi'), USER);
   return t;
 }
-function redact(text, userName = '') {
-  let t = String(text ?? ''); if (t.length > MAX_IN) t = t.slice(0, 9000).replace(/\S+$/, '') + CUT + t.slice(-3000).replace(/^\S+/, ''); /* the patterns below must never see megabytes. The words at the cut go too: half a key would not be recognized any more */
+/* maxIn: how much is looked at. Longer text loses its middle. */
+function redact(text, userName = '', maxIn = MAX_IN) {
+  let t = String(text ?? ''); if (t.length > maxIn) t = t.slice(0, maxIn - 3000).replace(/\S+$/, '') + CUT + t.slice(-3000).replace(/^\S+/, ''); /* the patterns below must never see megabytes. The words at the cut go too: half a key would not be recognized any more */
   t = t.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, ' ');
   t = t.replace(/\r\n?/g, '\n');
   for (const [re, to, sign] of RULES) if (!sign || t.includes(sign)) t = t.replace(re, to);
-  t = named(t);
+  t = named(keyEnds(t));
   t = t.replace(LONG, m => looksRandom(m) ? MARK : m);
   t = hidePathUser(t, userName);
   return t.replace(/\n{3,}/g, '\n\n').trim();

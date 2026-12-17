@@ -41,12 +41,16 @@ function shellFor(command) {
   return { file: path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'), args: ['-NoProfile', '-NonInteractive', '-Command', command] };
 }
 
+const pickCache = c => ({ warm: c.warm, observed: c.caching_observed, ttl: c.ttl, expiresAt: c.expires_at, requests: c.requests, misses: c.misses, expectedRebuilds: c.expected_rebuilds, hitRatio: c.hit_ratio, recacheIfCold: c.recache_tokens_if_cold, lastMissAt: c.last_miss_at, lastMissCauses: Array.isArray(c.last_miss_cause?.causes) ? c.last_miss_cause.causes.slice(0, 4) : null });
+const pickUsage = u => ({ input: u.input_tokens, output: u.output_tokens, cacheWrite: u.cache_creation_input_tokens, cacheRead: u.cache_read_input_tokens });
 /* Only these fields go to the app */
 function pickFields(j) {
   const o = j && typeof j === 'object' ? j : {}, rl = o.rate_limits || {}, cw = o.context_window || {};
   return {
     sessionId: o.session_id, model: o.model?.display_name, context: { pct: cw.used_percentage, tokens: cw.total_input_tokens, size: cw.context_window_size },
-    fiveHour: { pct: rl.five_hour?.used_percentage, resets: rl.five_hour?.resets_at }, week: { pct: rl.seven_day?.used_percentage, resets: rl.seven_day?.resets_at }
+    fiveHour: { pct: rl.five_hour?.used_percentage, resets: rl.five_hour?.resets_at }, week: { pct: rl.seven_day?.used_percentage, resets: rl.seven_day?.resets_at },
+    /* for the diagnosis: cache statistics, the token counts of the last call and the age of the session (only numbers and flags, checked again in hooks.js) */
+    ...(o.prompt_cache && typeof o.prompt_cache === 'object' ? { cache: pickCache(o.prompt_cache) } : {}), ...(cw.current_usage && typeof cw.current_usage === 'object' ? { usage: pickUsage(cw.current_usage) } : {}), ...(Number.isFinite(o.cost?.total_duration_ms) ? { durationMs: o.cost.total_duration_ms } : {})
   };
 }
 

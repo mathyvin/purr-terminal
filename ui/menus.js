@@ -25,6 +25,7 @@ const COMMANDS = {
   layoutBack: { label: 'Vorheriges Layout', icon: 'undo-2', keys: 'C S z', run: restoreLayout },
   settings: { label: 'Einstellungen', icon: 'settings-2', keys: 'C ,', run: () => { const m = $('#settingsMenu'); m.matches(':popover-open') ? m.hidePopover() : m.showPopover(); } },
   changes: { label: 'Noch nicht committete Änderungen ansehen', icon: 'file-diff', run: () => openSheet(), available: () => active && panes[active]?.changes },
+  diagnosis: { get label() { return tx('diag.command'); }, icon: 'search', run: () => { observerOpen = true; focusMode = false; observerView = 'diagnosis'; renderAll(); diagRefreshChoices(true); } },
   layout: { label: 'Layout', icon: 'layout-grid', run: () => {}, silent: true }
 };
 const isMac = () => platform === 'darwin';

@@ -15,6 +15,7 @@ const os = require('node:os');
 const { Tips } = require('./tips');
 const { Advisor } = require('./advisor');
 const { findSkills } = require('./skills');
+const { Diagnosis, IDS: DIAGNOSIS_IDS } = require('./diagnosis');
 
 const MAC = process.platform === 'darwin';
 const BACKGROUND = '#080808', BAR = '#101010', SYMBOL = '#a3a3a3', BAR_PX = 40;
@@ -28,7 +29,7 @@ protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: t
 const TEST_CLIPBOARD = process.env.TERMINAL_TEST_CLIPBOARD === '1'; let fakeClipboard = '';
 const copyText = t => TEST_CLIPBOARD ? (fakeClipboard = t) : clipboard.writeText(t), readClipboard = () => TEST_CLIPBOARD ? fakeClipboard : clipboard.readText();
 const changes = new Changes(), folderOf = new Map(), changeTimers = new Map(); /* pane id -> folder, only the main process decides which folder is queried */
-let win = null, hooks = null, sessions = null, quitting = false, tips = null, advisor = null;
+let win = null, hooks = null, sessions = null, quitting = false, tips = null, advisor = null, diagnosis = null, diagAdvisor = null;
 const typedAt = new Map(); /* pane id -> when the user typed last (only kept while the tips are on) */
 /* One number per pane, raised on folder change, session end and close. Answers to queries that started with an older number are dropped (STALE).
    If a query of the same kind with the same number is already running for a pane, no second one starts, both share the answer. */
@@ -152,6 +153,14 @@ function registerBridge() {
     }
     return null;
   });
+  /* Diagnosis: the interface only says which checks to run for which window and asks for the state. The texts for a model and what is read from files never go there, only the finished results. */
+  handle('diagnosisState', () => diagnosis.snapshot());
+  handle('diagnosisChoices', id => isId(id) ? diagnosis.choices(id) : null);
+  handle('diagnosisStart', o => {
+    if (!o || typeof o !== 'object' || !isId(o.paneId) || !Array.isArray(o.ids) || o.ids.length > 8 || !o.ids.every(x => DIAGNOSIS_IDS.includes(x))) return { status: 'none' };
+    return diagnosis.start({ ids: o.ids, paneId: o.paneId, skill: typeof o.skill === 'string' && o.skill.length <= 100 ? o.skill : '', text: typeof o.text === 'string' && o.text.length <= 6000 ? o.text : '', from: o.from === 'text' ? 'text' : 'last' });
+  });
+  handle('diagnosisCancel', () => diagnosis.cancel());
   handle('folderExists', o => { try { return typeof o === 'string' && fs.statSync(o).isDirectory(); } catch { return false; } });
 }
 
@@ -190,6 +199,14 @@ else {
       projectOf: id => folderOf.get(id) || '', typedAt: id => typedAt.get(id) || 0, limitOf: provider => provider === 'claude' ? accountLimit() : null,
       memory: { load: () => readJson(tipsFile(), null), save: o => writeJson(tipsFile(), o) }, onChange: s => send('tips', s)
     });
+    /* Diagnosis: its own program runner (never the one of the tips), the same chosen provider and the same counter of the day */
+    diagAdvisor = new Advisor({ folder: path.join(ud, 'diagnosis-run'), overrides: advisor.overrides });
+    diagnosis = new Diagnosis({
+      home: skillHome, language: 'de', userName: (() => { try { return os.userInfo().username; } catch { return ''; } })(),
+      advise: (kind, { provider, prompt, schema }) => diagAdvisor.run(provider, kind, prompt, schema), cancelAdvice: now => diagAdvisor.cancel(now), providerOf: () => tips.provider, countCall: provider => tips.countCall(provider),
+      projectOf: id => folderOf.get(id) || '', valuesOf: id => ({ values: hooks?.values.get(id) || null, extras: hooks?.extrasOf(id) || null }), lastTaskOf: id => tips.lastTask(id),
+      skillsFor: project => findSkills({ program: 'claude', home: skillHome, project: project || null }), onChange: s => send('diagnosis', s)
+    });
     hooks = new HookServer(path.join(ud, 'hooks'), (id, st, info) => { if (info.calling) sessions?.approval(id); send('state', id, st); });
     /* Remember the account limits across restarts, with their age. They are checked on load just like on receipt. */
     const stored = readJson(limitsFile(), {}); for (const kind of ['fiveHour', 'week']) { const l = stored?.[kind]; if (l && typeof l.pct === 'number' && l.pct >= 0 && l.pct <= 100 && Number.isInteger(l.resets) && l.resets > 1e9 && l.resets < 4e9 && Number.isFinite(l.at) && l.at > 1e12 && l.at <= Date.now() + 60000) hooks.limits[kind] = { pct: l.pct, resets: l.resets, at: l.at }; }
@@ -209,6 +226,7 @@ else {
     quitting = true; for (const u of changeTimers.values()) clearTimeout(u);
     try { if (win && !win.isDestroyed()) win.hide(); } catch {}
     try { advisor?.cancel(); } catch {}
+    try { diagnosis?.cancel(); diagAdvisor?.cancel(); } catch {}
     try { hooks?.close(); } catch {}
     try { await Promise.race([sessions?.endAll(), new Promise(ok => setTimeout(ok, 10000))]); } catch {}
     if (relaunchWanted) { try { app.releaseSingleInstanceLock(); app.relaunch(); } catch {} }
@@ -216,5 +234,5 @@ else {
   })();
   app.on('before-quit', e => { if (!readyToQuit) { e.preventDefault(); shutDown().then(() => app.quit()); } });
   app.on('window-all-closed', () => { shutDown().then(() => app.quit()); });
-  process.on('exit', () => { try { advisor?.cancel(true); } catch {} try { sessions?.endRestSync(); } catch {} });
+  process.on('exit', () => { try { advisor?.cancel(true); } catch {} try { diagAdvisor?.cancel(true); } catch {} try { sessions?.endRestSync(); } catch {} });
 }

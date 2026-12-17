@@ -9,5 +9,6 @@ contextBridge.exposeInMainWorld('bridge', Object.freeze({
   ack: call('ack'), loadState: call('loadState'), saveState: call('saveState'), copy: call('copy'), clipboard: call('clipboard'),
   titleBarHeight: call('titleBarHeight'), openLink: call('link'), platform: call('platform'), menuActive: call('menuActive'),
   onData: listen('data'), onEnd: listen('ended'), onState: listen('state'), onGuard: listen('guard'), onValues: listen('values'), onLimits: listen('limits'), onCloseRequest: listen('close-request'), closeAlive: call('closeAlive'), closeAnswer: call('closeAnswer'),
-  tipsConfigure: call('tipsConfigure'), tipsAvailable: call('tipsAvailable'), tipsState: call('tipsState'), tipsAction: call('tipsAction'), onTips: listen('tips')
+  tipsConfigure: call('tipsConfigure'), tipsAvailable: call('tipsAvailable'), tipsState: call('tipsState'), tipsAction: call('tipsAction'), onTips: listen('tips'),
+  diagnosisState: call('diagnosisState'), diagnosisChoices: call('diagnosisChoices'), diagnosisStart: call('diagnosisStart'), diagnosisCancel: call('diagnosisCancel'), onDiagnosis: listen('diagnosis')
 }));

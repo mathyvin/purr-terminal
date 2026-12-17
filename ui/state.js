@@ -5,12 +5,14 @@ const UI_SCALES = [.9, 1, 1.1, 1.25, 1.5];
 let settings = { ...DEFAULTS };
 const panes = {}, el = {};
 let order = [], tree = null, active = null, maximized = null, previousLayout = null, layout = null, focusMode = false, observerOpen = false;
+const DIAG_DEFAULT = ['context', 'usage', 'instructions', 'skills']; /* the free checks are ticked at first, the ones with a call are not */
+let diagPrefs = { checked: [...DIAG_DEFAULT] }, diagData = null, observerView = 'tips'; /* diagnosis: the ticks are saved, the results come from the main process */
 let tipsPrefs = { on: false, provider: '' }, tipsData = null; const tipsOpen = new Set(); /* tips: switch and provider are saved, the data comes from the main process */
 let counter = 0, recent = [], profiles = [], platform = 'win32', successUntil = 0, loading = true;
 const leaf = id => ({ id }), split = (dir, a, b, r = .5) => ({ dir, r, a, b });
 
 let saveTimer;
-const snapshot = () => ({ v: 1, tree, order, active, counter, layout, settings, tips: tipsPrefs, recent, profiles, panes: Object.fromEntries(order.map(id => [id, { folder: panes[id].folder, project: panes[id].project, kind: panes[id].kind }])) });
+const snapshot = () => ({ v: 1, tree, order, active, counter, layout, settings, tips: tipsPrefs, diagnosis: diagPrefs, recent, profiles, panes: Object.fromEntries(order.map(id => [id, { folder: panes[id].folder, project: panes[id].project, kind: panes[id].kind }])) });
 function save() { if (loading) return; clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, 300); }
 function saveNow() { if (loading) return Promise.resolve(); clearTimeout(saveTimer); return bridge.saveState(snapshot()); }
 function updateSettings(o) { Object.assign(settings, o); applySettings(); save(); }

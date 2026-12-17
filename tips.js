@@ -173,6 +173,10 @@ class Tips {
     if (!shown && manual) this.note = { kind: 'good', paneId: id, at: this.now() };
     this.emit(); return { status: shown ? 'shown' : 'nothing' };
   }
+  /* For the diagnosis: the last real task of a pane (cleaned text, as collected while the tips are on), or null. Nothing is collected while the tips are off. */
+  lastTask(id) { const x = this.enabled ? this.panes.get(id)?.prompts.findLast(t => t.text.length >= MIN_MANUAL) : null; return x ? x.text : null; }
+  /* The diagnosis counts its calls in the same daily counter */
+  countCall(provider) { if (PROVIDERS.includes(provider)) { this.bumpUsage(provider); this.emit(); } }
   isUsed(p, s) { return p.used.has(s.id.toLowerCase()) || p.used.has(s.name.toLowerCase()); }
   pause(reason) { if (reason === 'busy' || reason === 'cancelled') return; this.pauseReason = ['limit', 'login', 'timeout', 'notfound'].includes(reason) ? reason : 'error'; this.pausedUntil = this.now() + this.opt.pauseMs; }
 

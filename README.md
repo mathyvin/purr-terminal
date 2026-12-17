@@ -20,7 +20,7 @@ Install once (only needed if `node_modules` is missing): `npm install`, then `no
 - `npm test` runs all groups (the full run is made once when all work is done), `npm test -- cwd status` only the named ones.
 - `TEST_ONLY=<regex>` picks single tests, `TEST_PARALLEL` sets how many groups run at the same time (default 4), `TEST_TIMEOUT_MIN` the limit per group (default 12).
 - `APP_TEST_DIR` sets the folder for test data (default: `terminal-app-test` in the temp folder).
-- Screenshots for visual inspection: `node test/screenshots-tips.mjs [folder]`, `node test/screenshots.mjs`, `node test/screenshots-status.mjs`. With a real, short Claude session: `node test/claude-live.mjs`, `node test/claude-status.mjs`.
+- Screenshots for visual inspection: `node test/screenshots-tips.mjs [folder]`, `node test/screenshots-diagnosis.mjs [folder]`, `node test/screenshots.mjs`, `node test/screenshots-status.mjs`. With a real, short Claude session: `node test/claude-live.mjs`, `node test/claude-status.mjs`.
 
 ## Files
 
@@ -40,11 +40,16 @@ Install once (only needed if `node_modules` is missing): `npm install`, then `no
 | `skills.js` | Finds skills (name and description from the first 8 KB of each `SKILL.md`, read only) and does the free preselection by comparing words |
 | `advice-prompt.js` | The instruction text for the model (how it judges a task, how it drafts a skill), on its own |
 | `advisor.js` | The calls to Claude (haiku) or Codex for the tips, strict schema and checks of the answer |
+| `usage.js` | Token usage of the last 7 days from the session files of Claude Code: reads line by line with pauses, keeps only time, model, token numbers, subagent flag and project, counts every message id once, remembers the result per file. Read only |
+| `checks.js` | The diagnosis checks with no token cost: context and cache of a window, usage result, instruction files (CLAUDE.md, AGENTS.md), skills. Pure functions, only read, return codes and numbers, never visible text |
+| `diagnosis-prompts.js` | The instruction texts for the diagnosis checks with a call (instruction file, one skill, split or not) and the builders of the request |
+| `diagnosis-answers.js` | Schemas and strict checks of those answers (a quote that is not literally in the file is thrown away, the prompts must fit the recommendation) |
+| `diagnosis.js` | The flow of a diagnosis run: which checks, in which order (no token cost first, then one call after the other), progress, cancel, counting of calls. Main process only |
 | `migrate.js` | One-time takeover of data from versions with German file and field names. Only reads the old folder |
 | `ui/` | Interface without a bundler, global scripts in the order of `index.html` |
 | `test/` | Test runner `run.mjs`, shared helpers `shared.mjs`, app driver `driver.mjs`, one file per group `g-<name>.mjs` |
 
-In `ui/`: `state.js` (shared state and saving), `helpers.js`, `layout.js` (arrangement as a tree), `panes.js` (panes on the stage, splitting, footer), `terminal.js` (xterm, protective rules), `panels.js` (top bar, sidebar, observer), `menus.js` (commands, shortcuts, dialogs, palette), `changes-sheet.js`, `tips.js` (switch, question, list of tips), `avatars.js`, `pixel-icons.js`, `icons.js` (Lucide), `app.js` (start). Colors and sizes are only in `tokens.css`.
+In `ui/`: `state.js` (shared state and saving), `helpers.js`, `layout.js` (arrangement as a tree), `panes.js` (panes on the stage, splitting, footer), `terminal.js` (xterm, protective rules), `panels.js` (top bar, sidebar, observer), `menus.js` (commands, shortcuts, dialogs, palette), `changes-sheet.js`, `tips.js` (switch, question, list of tips), `diagnosis.js` (list of checks, progress, results), `avatars.js`, `pixel-icons.js`, `icons.js` (Lucide), `app.js` (start). Colors and sizes are only in `tokens.css`.
 
 ## Words used in the code
 
@@ -59,6 +64,10 @@ In `ui/`: `state.js` (shared state and saving), `helpers.js`, `layout.js` (arran
 | ticket | token with which a sheet gets patches for its snapshot | |
 | tip | advice of the observer (rule, better task, skill, new skill) | Tipp |
 | advisor | the program that writes the tips, Claude or Codex | "Wer schreibt die Tipps?" |
+| diagnosis | the second view of the observer: checks to tick and start | Diagnose |
+| check | one entry of the diagnosis (no token cost: context and cache, usage, instructions, skills; with a call: last task, instructions in detail, one skill in detail, split or not) | Prüfung |
+| note | one finding of a check: what, why, what to do, optional copy | Hinweis |
+| call | one request to Claude or Codex, counted in the daily counter | Aufruf |
 
 States: `ready`, `working`, `waiting`, `done`, `error`, `limit` (StopFailure with `rate_limit`, ends with the next UserPromptSubmit; shows "bis HH:MM" only if an exhausted limit with a future end was reported). The mapping is in `transition()` in `hooks.js`.
 
@@ -87,6 +96,17 @@ Off by default (checkbox in the observer and in the settings, the switch and the
 - The call: `claude -p --model haiku --tools "" --safe-mode ... --json-schema` or `codex exec --ephemeral --ignore-user-config ... --output-schema`, text over stdin, no shell, an empty working folder of our own (`tips-run/empty`), environment cleaned like in `sessions.js` plus `TERMINAL_*`, `ANTHROPIC_*`, `OPENAI_*` and `CODEX_API_KEY` (so a call always uses the subscription, never a key that is billed per use, and never another server), 60 s limit, one at a time, ended with the app. A `.cmd` (codex) is not started through a shell: the file it points to is found and run with the app's own Node.
 - Switches for test runs only: `TERMINAL_TEST_CLAUDE` / `TERMINAL_TEST_CODEX` (a stand-in script, `none` means not installed, see `test/fake-ai.cjs`), `TERMINAL_TEST_SKILLS_HOME` (replaces the home folder for the skill search), `TERMINAL_TEST_TIPS_OPTIONS` (JSON with times). Tests never read the real skill folders.
 
+## Diagnosis
+
+A second view of the observer (switch "Tipps | Diagnose" above the list, and the palette command "Diagnose öffnen"). It works with the tips off. The window checked is the active one, its project name is shown. The ticks are saved (`state.json`, field `diagnosis`), at first the four checks with no token cost are ticked and the four with a call are not. Rows that cannot run (no remembered task, no CLAUDE.md, no skill) say why and cannot be ticked. The row says "1 Aufruf" where a call is made, the heading says "Ohne Tokenkosten, nur auf diesem PC" for the others. Each note is one line and unfolds to why, what to do and the ready request. The footer stays in sight and shows the sum ("2 Aufrufe über Claude"), "Starten" or "Abbrechen". The app never changes a file, not even CLAUDE.md or a skill: a note can only be copied as a ready request or command (English, gaps in square brackets).
+
+- No token cost (only on this PC, `usage.js`, `checks.js`): **context and cache** (fields `context_window`, `prompt_cache`, `current_usage` and `cost.total_duration_ms` of the status line, checked in `hooks.js`, kept apart from what the interface shows; rules: context from 80 %, session over 2 h and half full, cold cache, three misses and a fifth of the requests, hit rate under 50 % over 5 requests, no cache numbers), **usage of 7 days** (shares of all processed tokens per project, per model, subagents, input from the cache; notes only from 1 million tokens), **instructions** (over 200 lines, named files that do not exist, the same sentence twice, capital commands without a reason from 4 lines, project and global file repeat each other, CLAUDE.md and AGENTS.md differ a lot and neither imports the other), **skills** (same name in project and user folder, no description, over 600 characters, no hint when to use it, sum of all descriptions over 12,000 characters; plugin skills only count for the sum).
+- With a call (one each, the list names what is sent, keys and passwords are removed first by `redact.js`): **last task** (the checklist of the tips; needs the tips on, because only then a task is remembered), **instructions in detail** (CLAUDE.md of the project, at most 5 findings), **one skill in detail** (chosen from the list of your own and the project's skills, same format), **split or not** (the last task or a written job; exactly one recommendation: one agent, a subagent for a bulky part, or orchestrator with 2 to 4 workers, optionally a reviewer; the interface always adds that several agents need 3 to 10 times the tokens).
+- Usage count: from each line only time, model, the four token numbers, subagent flag and project folder; read as a stream with pauses (the loop stays free), lines over 8 MB are skipped unread, broken lines are counted and skipped, a file is read again only when size or change time differ. A message id counts once (the first place in path order decides project and subagent flag, the numbers are the highest seen). Compared with an independent Python count on the real folder: same totals and shares.
+- Run: free checks first, then the calls one after the other. The task is the one from the click on "Starten", a later one is never sent. A file of a project that is a link leading outside is not sent. If every finding is invented, the check says the answer was not usable. "Abbrechen" ends the call (and its child processes) and the count at once, finished results stay. A run keeps the project and provider it was started with; a late answer is dropped. After a limit, login or not-found error the remaining calls are not tried. The provider is the one of the tips; if none is chosen the same question comes (without switching the tips on) and the start goes on. Calls are counted in the tips' daily counter. The calls use their own runner (`diagnosis-run` in the data folder), never the one of the tips.
+- Findings with a quote: the quote must stand literally in the file (spaces and line breaks ignored), otherwise the finding is dropped and the result says how many were dropped. If all are dropped the result is "In Ordnung" with that line.
+- Test switch: the same as for the tips (`TERMINAL_TEST_SKILLS_HOME` replaces the home folder, so also the folder of the session files), `test/fake-ai.cjs` knows `byMarker` for answers per kind of call.
+
 ## Notes for further work
 
 - Typing guard (security relevant, do not rebuild): after an approval request `sessions.js` holds user input back for at least 500 ms, and until 1200 ms of quiet if keys were typed, and never sends it later. Only complete terminal replies (regex `TERMINAL_REPLY`) get through. The app never sends Enter and never approves anything. Key repeat: after a key that operated a dialog or menu, its repeats go nowhere until keyup, and while an approval is pending in a pane, repeats of Enter, digits and Esc never reach the PTY there (both in `terminal.js`). A second approval never shortens a running quiet period. The tests for this are time-critical and live in `g-guard.mjs`.
@@ -99,6 +119,10 @@ Off by default (checkbox in the observer and in the settings, the switch and the
 - Planned: sidebar by project with topics, project icons per folder, limits for Codex, continuing sessions, approval mode on start.
 
 ## Known gaps
+
+- Diagnosis: the usage count reads only `~/.claude/projects`; Codex sessions are not counted. The names of projects come from the working folder of the first answer of each file. Percentages are shares of all processed tokens (including cache reads), not of the limit. The rule values (200 lines, 600 characters, thresholds of the cache) are ours and may produce a note that does not matter to you.
+- Diagnosis: instructions and skills are looked up only in the places named above (project, `~/.claude`, `~/.codex`, enabled plugins). The check of named files looks at paths with a slash in backticks and at `@imports` and ignores lines with "for example". The last task is only available while the tips are on.
+- Diagnosis: the text sent for a call is named in the list, but not shown in full before the start. A model answer in German or English depends on the model.
 
 - Drafts: no real source, therefore not shown. Tips come only from the rules and calls above.
 - Tips: there are no Codex panes yet, so the skill folders of Codex are searched by `skills.js` (and tested) but not used by the interface. Codex only writes tips (`$name` for a skill is taken from the Codex sources, not tried in a Codex session). Removing secrets is by patterns, something unusual can get through (the question says so).
@@ -121,6 +145,7 @@ Off by default (checkbox in the observer and in the settings, the switch and the
 - Icons from [Lucide](https://lucide.dev): ISC, text in `ui/icons-LICENSE.txt`
 - Fonts Geist and JetBrains Mono: SIL Open Font License, texts in `ui/fonts/`
 
+- The rules for splitting in `diagnosis-prompts.js` follow, in our own words, the advice at claude.com/blog/building-multi-agent-systems-when-and-how-to-use-them and the cost advice at code.claude.com/docs/en/costs. The idea of counting usage from the session files is taken from the plugin `session-report` in [anthropics/claude-plugins-official](https://github.com/anthropics/claude-plugins-official), no code was copied.
 - The checklist in `advice-prompt.js` is a short version, in our own words, of `skills/claude-api/shared/prompt-audit.md` in [anthropics/skills](https://github.com/anthropics/skills) (Apache 2.0) and of the cost advice at code.claude.com/docs/en/costs.
 
 The avatars and pixel icons are drawn for this project.
