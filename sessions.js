@@ -62,16 +62,17 @@ class Sessions {
     for (const [k, v] of Object.entries(process.env)) if (!INHERITED.test(k) && v !== undefined) env[k] = v;
     return Object.assign(env, {
       TERM: 'xterm-256color', COLORTERM: 'truecolor', TERM_PROGRAM: 'purr', TERM_PROGRAM_VERSION: require('./package.json').version,
-      TERMINAL_PANE: id, TERMINAL_OSC: hooks.oscOf(id), TERMINAL_HOOK_TOKEN: hooks.tokenOf(id), TERMINAL_HOOK_URL: `${hooks.base}/h/${id}/`, TERMINAL_SETTINGS: settings || '', TERMINAL_HOOK_BIN: this.hookBin
+      TERMINAL_PANE: id, TERMINAL_OSC: hooks.oscOf(id), TERMINAL_HOOK_TOKEN: hooks.tokenOf(id), TERMINAL_HOOK_URL: `${hooks.base}/h/${id}/`, TERMINAL_SETTINGS: settings || '', TERMINAL_HOOK_BIN: this.hookBin, TERMINAL_HOOK_APP: process.execPath, TERMINAL_HOOK_SCRIPT: path.join(__dirname, 'codex-hook.js')
     });
   }
-  /* The folder with the command codex-hook (named in the hooks of Codex). Its text is the same for every window; only the file's content knows where the app lives.
+  /* The folder with the command codex-hook (named in the hooks of Codex). Its text is the same for every window.
+     Where the app lives comes from the environment of the window, never from the file: cmd.exe reads a file in the old code page of the PC, and a path like C:\Users\Müller would come out wrong.
      Always ends with 0, even if the app's script fails. Rewritten at every start of a Codex window. */
   writeHookLauncher() {
-    const script = path.join(__dirname, 'codex-hook.js'); fs.mkdirSync(this.hookBin, { recursive: true });
+    fs.mkdirSync(this.hookBin, { recursive: true });
     const put = (name, body, mode) => { const f = path.join(this.hookBin, name); try { if (fs.readFileSync(f, 'utf8') === body) return; } catch {} fs.writeFileSync(f, body, { mode }); };
-    if (WIN) put('codex-hook.cmd', `@set ELECTRON_RUN_AS_NODE=1\r\n@"${process.execPath}" "${script}"\r\n@exit /b 0\r\n`);
-    else put('codex-hook', `#!/bin/sh\nELECTRON_RUN_AS_NODE=1 '${process.execPath.replace(/'/g, "'\\''")}' '${script.replace(/'/g, "'\\''")}'\nexit 0\n`, 0o755);
+    if (WIN) put('codex-hook.cmd', '@if not defined TERMINAL_HOOK_APP exit /b 0\r\n@set ELECTRON_RUN_AS_NODE=1\r\n@"%TERMINAL_HOOK_APP%" "%TERMINAL_HOOK_SCRIPT%"\r\n@exit /b 0\r\n');
+    else put('codex-hook', '#!/bin/sh\n[ -n "$TERMINAL_HOOK_APP" ] && ELECTRON_RUN_AS_NODE=1 "$TERMINAL_HOOK_APP" "$TERMINAL_HOOK_SCRIPT"\nexit 0\n', 0o755);
   }
   /* Executable and arguments of the shell. Untested on macOS.
      launch: the arguments the program is started with (continuing or approval mode). They come from resume.js and are checked again here: letters, digits and hyphens only, each one in single quotes. The start goes through the same functions claude and codex, so hooks and status line apply. */
