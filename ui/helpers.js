@@ -9,6 +9,16 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
 /* Waits for the next frame, but at most 100 ms: a hidden or minimized window gets no frames, and opening a terminal must not depend on them. */
 const nextFrame = () => Promise.race([new Promise(r => requestAnimationFrame(r)), wait(100)]);
 
+/* A part of the page that is drawn anew between pressing and releasing the mouse button loses the click, because the pressed button is gone.
+   So drawing waits while a button is held and follows right after the click. Use: if (holdRender(renderX)) return; */
+let pointerHeld = false; const heldRenders = new Set();
+const holdRender = fn => pointerHeld && !!heldRenders.add(fn);
+addEventListener('pointerdown', () => { pointerHeld = true; }, true);
+addEventListener('click', () => { pointerHeld = false; }, true); /* what the click itself draws comes at once */
+const releaseRenders = () => setTimeout(() => { pointerHeld = false; const l = [...heldRenders]; heldRenders.clear(); for (const f of l) f(); }, 0); /* after the click event, which follows the release */
+for (const e of ['pointerup', 'pointercancel', 'dragend']) addEventListener(e, releaseRenders, true);
+addEventListener('blur', e => { if (e.target === window) releaseRenders(); }); /* the app loses the focus. Not the blur of an element: pressing a button takes the focus from the terminal */
+
 /* The states from the hooks. Every shape is readable without color. */
 const STATES = { ready: { word: 'Bereit' }, working: { word: 'Arbeitet' }, waiting: { word: 'Braucht dich' }, done: { word: 'Fertig' }, error: { word: 'Fehler' }, limit: { word: 'Limit' } };
 const GLYPHS = {
