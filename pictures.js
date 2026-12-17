@@ -51,7 +51,7 @@ function checkStored(list) {
 
 /* What may go to the model about the project: with a description only that, otherwise the start of README.md, CLAUDE.md or AGENTS.md (cleaned first, then cut) */
 const oneLine = t => String(t ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
-const cleanText = (t, userName, max) => { const r = oneLine(redact(oneLine(t), userName)); return r.length > max ? r.slice(0, max).replace(/\S*$/, '').trim() : r; };
+const cleanText = (t, userName, max) => { const r = oneLine(redact(oneLine(t), userName)); return r.length > max ? r.slice(0, max).replace(/\S*$/, '').trim() || r.slice(0, max) : r; }; /* cut at a word, a single endless word is cut hard */
 async function readExcerpt(project, userName = '') {
   for (const want of ['readme.md', 'claude.md', 'agents.md']) {
     let names; try { names = await fs.promises.readdir(project); } catch { return ''; }
@@ -75,7 +75,7 @@ class PictureMaker {
     const seq = ++this.seq; this.running = true;
     try {
       const name = cleanText(path.basename(project) || project, this.o.userName, 80) || 'project', wish = cleanText(description, this.o.userName, MAX_DESCRIPTION);
-      const excerpt = wish ? '' : await readExcerpt(project, this.o.userName); if (seq !== this.seq) return { status: 'cancelled' };
+      const asked = typeof description === 'string' && description.trim() !== '', excerpt = asked ? '' : await readExcerpt(project, this.o.userName); /* whoever wrote a description never has a file of the project sent, even if nothing is left of it */ if (seq !== this.seq) return { status: 'cancelled' };
       this.o.countCall?.(provider);
       const r = await this.o.advise(provider, pictureRequest({ name, description: wish, excerpt }), SCHEMA, MODEL).catch(() => ({ ok: false, error: 'error' }));
       if (seq !== this.seq) return { status: 'cancelled' };

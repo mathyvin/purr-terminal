@@ -183,7 +183,7 @@ button.item:hover, button.item:focus-visible { background: var(--hover); }
 .seg button { height: 1.5rem; padding: 0 var(--sp2); color: var(--text-2); font-size: var(--fs-small); }
 .seg button:hover { color: var(--text-1); } .seg button[aria-pressed="true"] { background: var(--selected); color: var(--text-1); }
 .seg output { min-width: 2.5rem; text-align: center; font-size: var(--fs-small); line-height: 1.5rem; }
-#tip { pointer-events: none; padding: .3125rem var(--sp2); font-size: var(--fs-small); background: var(--selected); border-color: #333; box-shadow: none; white-space: nowrap; max-width: 20rem; }
+#tip { pointer-events: none; padding: .3125rem var(--sp2); font-size: var(--fs-small); background: var(--selected); border-color: #333; box-shadow: none; width: max-content; max-width: 20rem; overflow-wrap: anywhere; }
 #tip div { display: flex; gap: var(--sp2); align-items: center; } #tip small { display: block; margin-top: 2px; font-size: inherit; line-height: 1.45; color: var(--text-2); white-space: normal; overflow-wrap: anywhere; } #tip.long { padding: .4375rem .625rem; }
 #toast { inset: auto auto var(--sp6) 50%; translate: -50% 0; padding: 0 .375rem 0 var(--sp3); height: 2.25rem; align-items: center; gap: var(--sp3); }
 #toast:popover-open { display: flex; }

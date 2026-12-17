@@ -1,6 +1,6 @@
 /* Test group: quitting the app with eight terminals (15 times), restart while cleaning up, error.log records errors. Runs alone with: npm test -- quit */
 import { launch, execFileSync, createRequire, T, test, equal, check, makeState, alive, appAlive, closeWindow, quitApp, ready, command, errorLogText, finish } from './shared.mjs';
-import { rmSync, readdirSync } from 'node:fs'; import { spawn } from 'node:child_process'; import { electronExe } from './driver.mjs'; import { fileURLToPath } from 'node:url';
+import { rmSync, readdirSync } from 'node:fs'; import { spawn } from 'node:child_process'; import { electronExe, appArgs } from './driver.mjs'; import { fileURLToPath } from 'node:url';
 const column = (a, b, c, d) => ({ dir: 'y', r: .5, a: { dir: 'y', r: .5, a: { id: a }, b: { id: b } }, b: { dir: 'y', r: .5, a: { id: c }, b: { id: d } } });
 const IDS = ['w1', 'w2', 'w3', 'w4', 'w5', 'w6', 'w7', 'w8'], EIGHT = () => makeState(IDS, { dir: 'x', r: .5, a: column('w1', 'w2', 'w3', 'w4'), b: column('w5', 'w6', 'w7', 'w8') });
 const allReady = async a => { for (const id of IDS) await ready(a, id); };
@@ -23,7 +23,7 @@ for (let i = 1; i <= 15; i++) await test(`Quitting with eight terminals, run ${i
 console.log('  time to quit in ms: ' + durations.join(', '));
 await test('Restart while cleaning up: the new start is not lost, the lock is only released afterwards', async () => {
   const port = 9400 + Math.floor(Math.random() * 90), a = await launch({ dataDir: T + '/ud-relaunch', state: EIGHT(), port }); await a.wait(1500); await allReady(a);
-  closeWindow(a); let second = null; for (let k = 0; k < 300 && !second; k++) { await a.wait(50); try { if (readdirSync(a.dataDir + '/hooks').length === 0) second = spawn(electronExe, [fileURLToPath(new URL('../main.js', import.meta.url)), '--user-data-dir=' + a.dataDir, '--remote-debugging-port=' + port], { stdio: 'ignore' }); } catch {} }
+  closeWindow(a); let second = null; for (let k = 0; k < 300 && !second; k++) { await a.wait(50); try { if (readdirSync(a.dataDir + '/hooks').length === 0) second = spawn(electronExe, [...appArgs, '--user-data-dir=' + a.dataDir, '--remote-debugging-port=' + port], { stdio: 'ignore' }); } catch {} }
   check(second, 'cleaning up never began'); for (let k = 0; k < 300 && appAlive(a); k++) await a.wait(100); check(!appAlive(a), 'the old app did not quit');
   let target = null; for (let k = 0; k < 150 && !target; k++) { await a.wait(200); try { target = (await (await fetch('http://127.0.0.1:' + port + '/json')).json()).find(t => t.type === 'page' && t.url.startsWith('app://')); } catch {} }
   check(target, 'the new start never arrived (swallowed)');

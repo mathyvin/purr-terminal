@@ -4,7 +4,7 @@ A quiet terminal for Claude Code and Codex. It purrs along while your agents wor
 
 > Work in progress. A private side project, not affiliated with or endorsed by Anthropic or OpenAI.
 
-Several real terminals side by side, a state per pane taken from real Claude Code hooks, safe approvals. Tested on Windows 11, macOS is planned and untested.
+Several real terminals side by side, a state per pane taken from real Claude Code hooks, safe approvals. Tested on Windows 11. On macOS (Apple silicon) a smoke test of the packaged app passes, everyday use is still untested there.
 
 The code, the comments and this file are in English. The interface is English by default and can be switched to German (Settings, "Language / Sprache"). The words in quotation marks in this file are the German interface words, the English ones are in `ui/texts.js`.
 
@@ -16,6 +16,13 @@ The code, the comments and this file are in English. The interface is English by
 Always start `main.js`, not `electron .`: if the parent folder contains an `app.js`, Node finds that one first.
 
 Install once (only needed if `node_modules` is missing): `npm install`, then `node node_modules/electron/install.js`.
+
+## Installers
+
+- `npm run dist:win` writes `dist/Purr-Setup-<version>.exe`: one click, only for the current user, no administrator rights, a shortcut on the desktop. Removing the app keeps the settings in `%APPDATA%\Purr`.
+- `npm run dist:mac` writes a DMG for Apple silicon and one for Intel. Only on a Mac, DMGs cannot be built elsewhere.
+- Configuration: `electron-builder.yml`. node-pty comes with ready-made modules and stays outside the archive. Not signed: on a Mac the first start has to be allowed in System Settings, Privacy & Security.
+- The packaged app is checked with the same tests: `TEST_APP_EXE=<path>\Purr.exe npm test -- empty codex status resume setup quit` (best from a folder with a space and an umlaut), on a Mac `TEST_APP_EXE=dist/mac-arm64/Purr.app/Contents/MacOS/Purr node test/smoke-mac.mjs`.
 
 ## Tests
 
@@ -42,6 +49,7 @@ Install once (only needed if `node_modules` is missing): `npm install`, then `no
 | `project-icons.js` | The automatic picture of a project: word list (name counts 100, instruction text 1 per hit, at least 3 and clearly ahead), otherwise a checksum that avoids pictures of other open projects |
 | `picture-prompt.js` | The request for own project pictures: instruction, schema, example and the material (name, description, start of a file) between marks with a random part |
 | `pictures.js` | Own project pictures: the strict check of a drawn or saved picture (12 x 12, 2 to 8 colors as `#rrggbb`, single-character keys, at least 20 pixels, not almost invisible on `#101010`, name as plain text) and the flow of one drawing request (`PictureMaker`: one at a time, late answers dropped, call counted, model `sonnet`) |
+| `login-path.js` | macOS: asks the login shell once for the PATH, because an app opened from the Finder only knows the system folders |
 | `resume.js` | Continuing the last session and the approval mode: strict checks (session id only as UUID, modes from a fixed list), the arguments of the start, the check that a session file still exists, the per-window memory (`resume.json`). Main process only |
 | `codex-limits.js` | Codex limits: the newest `rate_limits` from the end of the newest session files of Codex, only numbers, the period from `window_minutes`. Read only |
 | `links.js` | Decides which links from the terminal may be opened |
@@ -200,14 +208,12 @@ A second view of the observer (switch "Tipps | Diagnose" above the list, and the
 - SessionStart: Claude Code does not allow HTTP hooks for it (Codex windows do get it, through `codex-hook.js`).
 - Codex: the hooks must be trusted once with `/hooks` in Codex (10 entries, nothing is written to `~/.codex` by the app). Until then the window says "Zustand unbekannt". Trust is bound to the hook text: it changes only if the list of events or the timeout in `codex-hook.js` changes, then Codex asks again. A hook reaches Codex only if `codex-hook` is found on the PATH (Windows: `codex-hook.cmd`); if Codex runs hooks with a shell that does not search the PATH or if `hooks` is switched off in its config, the window stays "Zustand unbekannt".
 - Codex: tried for real only without login (a test `CODEX_HOME`, `app-server`, `hooks/list` and a started turn: `SessionStart` and `UserPromptSubmit` arrived through the whole chain). Not tried: `PermissionRequest`, `PreToolUse`, `PostToolUse`, `Stop` of a real Codex session, and whether Codex shows its approval only after the hook has ended (the lock is set before the hook ends either way, the minimum of 500 ms is the one of Claude). No context and no rate limit per window (the model name comes from the `model` field of the events). macOS and Linux: `codex()` and the `codex-hook` launcher written, not tested.
-- macOS and Linux: shell branch written, not tested.
+- macOS: checked by `test/smoke-mac.mjs` (zsh, bash, start files, PATH, hooks, approval modes, quitting), with stand-ins for Claude and Codex. Linux: shell branch written, not tested.
 - "Is something running" recognizes child processes of the shell. A long command that only runs inside PowerShell itself (such as `Start-Sleep`) does not count.
-- macOS: child processes do not run in their own process group (ending via `kill(-pid)` unchecked), and the generated `.zshrc` is shared by all panes.
-- macOS: quitting via the app menu (Cmd+Q) does not ask, even if something is still running in terminals.
 - On purpose: a digit or Enter still counts as the answer to the oldest pending approval (the user is sitting in front of the pane), and when a subfolder is opened, the name of the starting folder is shown until the first prompt.
 - Setup: after a click on "Anmelden" the setup closes (a modal dialog would hold the terminal back) and is not done until it is finished or skipped, so quitting in between shows it again once. The real output of a signed-out `claude auth status` was not seen (only the signed-in one): the reading accepts `loggedIn: false` and the plain text "Not logged in".
 - Accessibility: see the section "Accessibility" for what was checked and what was not. A real screen reader (NVDA, Narrator, VoiceOver) has not been used.
-- No installer, no signing.
+- The installers are not signed: Windows (SmartScreen) and macOS (Gatekeeper) warn. No automatic updates.
 
 ## Third-party parts
 

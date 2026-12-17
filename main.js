@@ -132,10 +132,10 @@ function registerBridge() {
       if (o.resume === true) {
         const e = memory.get(o.id); if (!e || e.kind !== o.kind || !resumable(e)) return { ok: false, gone: true, error: 'sessionGone' };
         folder = e.folder; launch = launchArgs({ kind: o.kind, session: e.session });
-      } else { if (o.fresh === true) memory.forget(o.id); launch = launchArgs({ kind: o.kind, mode: o.mode }); }
+      } else launch = launchArgs({ kind: o.kind, mode: o.mode });
     }
     bumpSeq(o.id); const file = hooks.register(o.id, folder, o.kind), r = sessions.start(o.id, { ...o, kind: shellKind, folder, launch, language: checkLanguage(o.language) }, hooks, file);
-    if (!r.ok) hooks.remove(o.id); else { r.folder = folder; folderOf.set(o.id, folder); kindOf.set(o.id, o.kind); cwds.set(o.id, folder); rules?.touch(); }
+    if (!r.ok) hooks.remove(o.id); else { if (o.fresh === true && o.kind !== 'terminal') memory.forget(o.id); /* only now: a start that failed must not cost the old session */ r.folder = folder; folderOf.set(o.id, folder); kindOf.set(o.id, o.kind); cwds.set(o.id, folder); rules?.touch(); }
     return r;
   });
   /* The interface tells its language at the start and whenever it changes */
@@ -263,7 +263,8 @@ else {
   /* If the user starts the app while the old one is still cleaning up, the new start is not lost: after cleaning up, the old one releases the lock and relaunches. */
   let relaunchWanted = false;
   app.on('second-instance', () => { if (quitPromise) { relaunchWanted = true; return; } if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
-  app.whenReady().then(async () => {
+  const pathReady = require('./login-path').completePath().catch(() => false); /* macOS only */
+  app.whenReady().then(async () => { await pathReady;
     protocol.handle('app', req => {
       const u = new URL(req.url), root = ROOTS[u.hostname]; if (!root) return new Response('', { status: 404 });
       const file = path.normalize(path.join(root, decodeURIComponent(u.pathname)));
@@ -313,7 +314,7 @@ else {
     hooks.onEvent = (id, e, data) => { tips.hook(id, e, data); if (e === 'UserPromptSubmit') topicChanged(id, topics.prompt(id, data.prompt, topicContext(id), (() => { try { return os.userInfo().username; } catch { return ''; } })())); if (e === 'SessionEnd') topicChanged(id, topics.end(id)); if (e !== 'PostToolUse' && e !== 'Stop') return; clearTimeout(changeTimers.get(id)); changeTimers.set(id, setTimeout(async () => { changeTimers.delete(id); const o = folderOf.get(id), n = seqOf(id); if (!o) return; const r = await changes.get(o); if (!quitting && seqOf(id) === n) send('changes', id, changes.summary(r)); }, 500)); };
     hooks.onLimits = l => { send('limits', l); if (tips.enabled) tips.emit(); try { writeJson(limitsFile(), l); } catch {} };
     await hooks.start();
-    sessions = new Sessions(path.join(ud, 'shell'), send, (id, code) => { hooks.remove(id); forget(id); send('ended', id, code); });
+    sessions = new Sessions(path.join(ud, 'shell'), send, (id, code) => { hooks.remove(id); forget(id); send('ended', id, code); }); sessions.onProblem = e => logError('Hook launcher', e);
     sessions.onAnswer = id => hooks.answer(id);
     registerBridge(); createWindow();
     if (process.env.TERMINAL_TEST_THROW === '1') setTimeout(() => { throw new Error('deliberately thrown error (test runs only)'); }, 1500); /* switch for test runs only: proves that error.log and the check for it work */
@@ -332,7 +333,11 @@ else {
     if (relaunchWanted) { try { app.releaseSingleInstanceLock(); app.relaunch(); } catch {} }
     readyToQuit = true;
   })();
-  app.on('before-quit', e => { if (!readyToQuit) { e.preventDefault(); shutDown().then(() => app.quit()); } });
+  app.on('before-quit', e => {
+    if (readyToQuit) return; e.preventDefault();
+    if (MAC && !quitting && win && !win.isDestroyed()) return win.close(); /* Cmd+Q goes the way of the close button: it asks if something is still running */
+    shutDown().then(() => app.quit());
+  });
   app.on('window-all-closed', () => { shutDown().then(() => app.quit()); });
   process.on('exit', () => { try { advisor?.cancel(true); advisor?.cancelProbes(true); } catch {} try { diagAdvisor?.cancel(true); } catch {} try { picAdvisor?.cancel(true); } catch {} try { sessions?.endRestSync(); } catch {} });
 }

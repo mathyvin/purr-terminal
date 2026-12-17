@@ -62,20 +62,21 @@ class Sessions {
     for (const [k, v] of Object.entries(process.env)) if (!INHERITED.test(k) && v !== undefined) env[k] = v;
     return Object.assign(env, {
       TERM: 'xterm-256color', COLORTERM: 'truecolor', TERM_PROGRAM: 'purr', TERM_PROGRAM_VERSION: require('./package.json').version,
-      TERMINAL_PANE: id, TERMINAL_OSC: hooks.oscOf(id), TERMINAL_HOOK_TOKEN: hooks.tokenOf(id), TERMINAL_HOOK_URL: `${hooks.base}/h/${id}/`, TERMINAL_SETTINGS: settings || '', TERMINAL_HOOK_BIN: this.hookBin
+      TERMINAL_PANE: id, TERMINAL_OSC: hooks.oscOf(id), TERMINAL_HOOK_TOKEN: hooks.tokenOf(id), TERMINAL_HOOK_URL: `${hooks.base}/h/${id}/`, TERMINAL_SETTINGS: settings || '', TERMINAL_HOOK_BIN: this.hookBin, TERMINAL_HOOK_APP: process.execPath, TERMINAL_HOOK_SCRIPT: path.join(__dirname, 'codex-hook.js')
     });
   }
-  /* The folder with the command codex-hook (named in the hooks of Codex). Its text is the same for every window; only the file's content knows where the app lives.
+  /* The folder with the command codex-hook (named in the hooks of Codex). Its text is the same for every window.
+     Where the app lives comes from the environment of the window, never from the file: cmd.exe reads a file in the old code page of the PC, and a path like C:\Users\Müller would come out wrong.
      Always ends with 0, even if the app's script fails. Rewritten at every start of a Codex window. */
   writeHookLauncher() {
-    const script = path.join(__dirname, 'codex-hook.js'); fs.mkdirSync(this.hookBin, { recursive: true });
+    fs.mkdirSync(this.hookBin, { recursive: true });
     const put = (name, body, mode) => { const f = path.join(this.hookBin, name); try { if (fs.readFileSync(f, 'utf8') === body) return; } catch {} fs.writeFileSync(f, body, { mode }); };
-    if (WIN) put('codex-hook.cmd', `@set ELECTRON_RUN_AS_NODE=1\r\n@"${process.execPath}" "${script}"\r\n@exit /b 0\r\n`);
-    else put('codex-hook', `#!/bin/sh\nELECTRON_RUN_AS_NODE=1 '${process.execPath.replace(/'/g, "'\\''")}' '${script.replace(/'/g, "'\\''")}'\nexit 0\n`, 0o755);
+    if (WIN) put('codex-hook.cmd', '@if not defined TERMINAL_HOOK_APP exit /b 0\r\n@set ELECTRON_RUN_AS_NODE=1\r\n@"%TERMINAL_HOOK_APP%" "%TERMINAL_HOOK_SCRIPT%"\r\n@exit /b 0\r\n');
+    else put('codex-hook', '#!/bin/sh\n[ -n "$TERMINAL_HOOK_APP" ] && ELECTRON_RUN_AS_NODE=1 "$TERMINAL_HOOK_APP" "$TERMINAL_HOOK_SCRIPT"\nexit 0\n', 0o755);
   }
-  /* Executable and arguments of the shell. Untested on macOS.
+  /* Executable and arguments of the shell. Tried on macOS with test/smoke-mac.mjs, not on Linux.
      launch: the arguments the program is started with (continuing or approval mode). They come from resume.js and are checked again here: letters, digits and hyphens only, each one in single quotes. The start goes through the same functions claude and codex, so hooks and status line apply. */
-  shell(kind, launch = [], language = 'en') {
+  shell(kind, launch = [], language = 'en', id = 'w0') {
     if (!Array.isArray(launch) || launch.length > 6 || !launch.every(a => typeof a === 'string' && SAFE_ARG.test(a))) throw new Error('unsafe launch arguments');
     const tail = launch.map(a => " '" + a + "'").join('');
     if (WIN) {
@@ -84,21 +85,25 @@ class Sessions {
       const script = (PS_FUNCTION + PS_CODEX).replace('@@NOT_FOUND_claude@@', notFound('claude')).replace('@@NOT_FOUND_codex@@', notFound('codex')) + (kind === 'claude' ? '; claude' + tail : kind === 'codex' ? '; codex' + tail : '');
       return { file: windowsShell(), args: ['-NoLogo', '-NoExit', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], env: {} };
     }
-    const sh = process.env.SHELL || '/bin/zsh', cwdHook = '__t_key="$TERMINAL_OSC"; unset TERMINAL_OSC; __t_report() { printf \'\\033]7777;%s;%s\\007\' "$__t_key" "$(printf %s "$PWD" | base64 | tr -d \'\\n\')"; }; ' + (/zsh$/.test(process.env.SHELL || '/bin/zsh') ? 'precmd_functions+=(__t_report); ' : 'PROMPT_COMMAND="__t_report${PROMPT_COMMAND:+;$PROMPT_COMMAND}"; '), /* macOS and Linux: untested */
+    const own = process.env.SHELL || '', sh = /\/(zsh|bash)$/.test(own) ? own : process.platform === 'darwin' ? '/bin/zsh' : '/bin/bash', cwdHook = '__t_key="$TERMINAL_OSC"; unset TERMINAL_OSC; __t_report() { printf \'\\033]7777;%s;%s\\007\' "$__t_key" "$(printf %s "$PWD" | base64 | tr -d \'\\n\')"; }; ' + (/zsh$/.test(sh) ? 'precmd_functions+=(__t_report); ' : 'PROMPT_COMMAND="__t_report${PROMPT_COMMAND:+;$PROMPT_COMMAND}"; '), /* macOS and Linux: untested */
       fn = cwdHook + '\nclaude() { __t_report; case "$1" in auth) command claude "$@";; *) command claude --settings "$TERMINAL_SETTINGS" "$@";; esac; }\n' + SH_CODEX, start = kind === 'claude' ? '\nclaude' + tail + '\n' : kind === 'codex' ? '\ncodex' + tail + '\n' : '\n';
-    fs.mkdirSync(this.shellDir, { recursive: true });
+    /* One folder per window: the start file names what this window starts (session, approval mode). Shared, two quick starts would get each other's. Other shells (fish) do not know these files, then zsh or bash is taken. */
+    const dir = path.join(this.shellDir, 'start', String(id).replace(/[^a-z0-9]/gi, '')); fs.mkdirSync(dir, { recursive: true });
     if (/zsh$/.test(sh)) {
-      fs.writeFileSync(path.join(this.shellDir, '.zshrc'), `ZDOTDIR="$HOME"\n[ -f "$HOME/.zshrc" ] && source "$HOME/.zshrc"\n${fn}${start}`);
-      return { file: sh, args: ['-l'], env: { ZDOTDIR: this.shellDir } };
+      /* zsh reads all its start files from ZDOTDIR. Ours pass on to the user's, in the usual order, so a PATH set in .zshenv or .zprofile (Homebrew) counts. From .zshrc on ZDOTDIR is the user's own again. */
+      fs.writeFileSync(path.join(dir, '.zshenv'), '__t_dir="$ZDOTDIR"; ZDOTDIR="$HOME"\n[ -f "$HOME/.zshenv" ] && source "$HOME/.zshenv"\n__t_user="${ZDOTDIR:-$HOME}"; ZDOTDIR="$__t_dir"\n');
+      fs.writeFileSync(path.join(dir, '.zprofile'), '[ -f "$__t_user/.zprofile" ] && source "$__t_user/.zprofile"\nZDOTDIR="$__t_dir"\n');
+      fs.writeFileSync(path.join(dir, '.zshrc'), `ZDOTDIR="\${__t_user:-$HOME}"; unset __t_dir __t_user\n[ -f "$ZDOTDIR/.zshrc" ] && source "$ZDOTDIR/.zshrc"\n${fn}${start}`);
+      return { file: sh, args: ['-l'], env: { ZDOTDIR: dir } };
     }
-    const rc = path.join(this.shellDir, 'bashrc'); fs.writeFileSync(rc, `[ -f "$HOME/.bashrc" ] && source "$HOME/.bashrc"\n${fn}${start}`);
+    const rc = path.join(dir, 'bashrc'); fs.writeFileSync(rc, `[ -f "$HOME/.bashrc" ] && source "$HOME/.bashrc"\n${fn}${start}`);
     return { file: sh, args: ['--rcfile', rc, '-i'], env: {} };
   }
   start(id, { folder, kind, cols, rows, launch, language }, hooks, settings) {
     let st; try { st = fs.statSync(folder); } catch {}
     if (!st || !st.isDirectory()) return { ok: false, error: 'folderGone' };
-    try { this.writeHookLauncher(); } catch {} /* for every window: codex can be typed by hand anywhere */
-    let s; try { s = this.shell(kind, launch, language); } catch (e) { return { ok: false, error: 'invalid' }; }
+    try { this.writeHookLauncher(); } catch (e) { this.onProblem?.(e); } /* for every window: codex can be typed by hand anywhere */
+    let s; try { s = this.shell(kind, launch, language, id); } catch (e) { return { ok: false, error: 'invalid' }; }
     let p; try {
       p = pty.spawn(s.file, s.args, { name: 'xterm-256color', cols: cols, rows: rows, cwd: folder, env: { ...this.environment(id, hooks, settings), ...s.env }, useConpty: true });
     } catch (e) { return { ok: false, error: 'shell', detail: String(e.message).slice(0, 300) }; }

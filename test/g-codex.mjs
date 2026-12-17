@@ -36,7 +36,7 @@ await test('Codex window runs codex with the hooks of the app; the text is the s
   const want = configArgs().flatMap(s => ['-c', s]); equal(c[0].argv, want, 'arguments of window 1'); equal(c[1].argv, want, 'arguments of window 2');
   check(want.every(s => !/ |"/.test(s) || s === '-c'), 'no spaces or double quotes in the hook text'); check(!/w\d|127\.0|token/i.test(want.join('')), 'no window id, address or token in the text');
   check(c[0].pathHead.toLowerCase().endsWith('\\bin') && /shell/i.test(c[0].pathHead), 'launcher folder first on the PATH: ' + c[0].pathHead);
-  check(existsSync(c[0].pathHead + '\\codex-hook.cmd'), 'launcher exists');
+  check(existsSync(c[0].pathHead + '\\codex-hook.cmd'), 'launcher exists'); const l = readFileSync(c[0].pathHead + '\\codex-hook.cmd', 'utf8'); check(/^[\x00-\x7f]+$/.test(l) && !/[A-Za-z]:[\\/]/.test(l), 'no path in the file: cmd.exe would read an umlaut wrongly: ' + l);
 });
 await test('Subcommands and arguments reach codex unchanged (exec, login, resume)', async () => {
   const before = calls().length;

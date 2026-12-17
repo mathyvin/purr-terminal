@@ -4,7 +4,7 @@
    the language takes effect at once (that is its point), the tips are only switched on by a deliberate choice, and Skip or Esc leave everything as it is.
    Everything it shows about the programs comes from the main process as one of four words. Nothing here reads or writes a terminal. */
 const SETUP_STEPS = ['lang', 'conn', 'tips', 'final'], SETUP_PROGRAMS = ['claude', 'codex'], SETUP_STATES = ['missing', 'out', 'ready', 'unknown'];
-let setupStep = 0, setupResume = null, setupConn = null, setupChecking = false, setupOpening = false, setupBusy = false, setupAvail = { claude: false, codex: false }, setupTipsDraft = 'off';
+let setupStep = 0, setupResume = null, setupConn = null, setupChecking = false, setupOpening = false, setupBusy = false, setupAvail = { claude: false, codex: false }, setupTipsDraft = 'off', setupTipsTouched = false, setupRun = 0;
 const setupIsOpen = () => $('#setupDialog').open;
 /* The saved value: only exactly { done: true } counts, anything else (missing, damaged, a foreign shape) means "show it" */
 const setupFromState = v => v !== null && typeof v === 'object' && !Array.isArray(v) && v.done === true;
@@ -19,7 +19,7 @@ async function openSetup() {
   const d = $('#setupDialog'); if (d.open || setupOpening) return; setupOpening = true;
   try {
     $$('.menu:popover-open').forEach(x => x.hidePopover());
-    setupStep = setupResume ?? 0; setupResume = null; renderTopbar(); setupTipsDraft = tipsOn() ? tipsPrefs.provider : 'off'; /* what is on stays on: only a deliberate choice changes it */
+    setupStep = setupResume ?? 0; setupResume = null; renderTopbar(); setupTipsDraft = tipsOn() ? tipsPrefs.provider : 'off'; setupTipsTouched = false; setupRun++; /* what is on stays on: only a deliberate choice changes it */
     try { setupAvail = await bridge.tipsAvailable() || setupAvail; } catch {}
     if (d.open) return;
     setupRender(); d.showModal(); drawAvatars(); setupFocus();
@@ -75,22 +75,22 @@ async function setupCheck() {
 }
 /* Only a deliberate choice switches the tips on, and only on the way forward from their step. The same setting as in the observer. */
 async function setupCommitTips() {
-  const want = setupTipsDraft, have = tipsOn() ? tipsPrefs.provider : 'off'; if (want === have) return;
+  if (!setupTipsTouched) return; const run = setupRun, want = setupTipsDraft, have = tipsOn() ? tipsPrefs.provider : 'off'; if (want === have) return;
   if (want === 'off') { tipsPrefs = { ...tipsPrefs, on: false }; save(); return tipsApply(); }
-  const available = await bridge.tipsAvailable(); if (!TIPS_NAMES[want] || !available[want]) { setupTipsDraft = 'off'; return toast(tx('tips.notInstalled', { name: TIPS_NAMES[want] || want })); }
+  const available = await bridge.tipsAvailable(); if (run !== setupRun || !setupIsOpen()) return; /* skipped, closed or gone back in the meantime: the choice no longer counts */ if (!TIPS_NAMES[want] || !available[want]) { setupTipsDraft = 'off'; return toast(tx('tips.notInstalled', { name: TIPS_NAMES[want] || want })); }
   tipsPrefs = { on: true, provider: want }; save(); return tipsApply();
 }
-function setupGo(step) { setupStep = step; setupRender(); setupFocus(); if (SETUP_STEPS[step] === 'conn') setupCheck(); }
+function setupGo(step) { setupRun++; setupStep = step; setupRender(); setupFocus(); if (SETUP_STEPS[step] === 'conn') setupCheck(); }
 async function setupNext() {
   if (setupBusy) return; setupBusy = true;
   try {
-    if (SETUP_STEPS[setupStep] === 'tips') await setupCommitTips();
+    const run = setupRun; if (SETUP_STEPS[setupStep] === 'tips') await setupCommitTips(); if (run !== setupRun || !setupIsOpen()) return;
     if (SETUP_STEPS[setupStep] === 'final') { const first = !order.length; setupFinish(); if (first) COMMANDS.new.run(); return; }
     setupGo(setupStep + 1);
   } finally { setupBusy = false; }
 }
 /* Finished, skipped or left with Esc: all the same, nothing more is changed and it does not come again by itself */
-function setupFinish() { setupDone = true; setupResume = null; renderTopbar(); if (setupIsOpen()) $('#setupDialog').close(); saveNow(); }
+function setupFinish() { setupRun++; setupDone = true; setupResume = null; renderTopbar(); if (setupIsOpen()) $('#setupDialog').close(); saveNow(); }
 /* A sign-in window: the setup steps aside (a dialog would hold the terminal back), the window starts exactly the fixed command, and "Set up again" comes back to this step */
 async function setupSignIn(p) {
   if (!SETUP_PROGRAMS.includes(p) || !setupConn?.home) return;
@@ -105,7 +105,7 @@ $('#setupDialog').addEventListener('click', e => {
   if (act === 'skip') return setupFinish(); if (act === 'next') return setupNext(); if (act === 'back') return setupStep > 0 && setupGo(setupStep - 1);
   if (act === 'recheck') return setupCheck(); if (act === 'guide') return SETUP_PROGRAMS.includes(p) && bridge.setupGuide(p); if (act === 'signin') return setupSignIn(p);
   if (x = q('[data-setup-lang]')) { if (['en', 'de'].includes(x.dataset.setupLang) && x.dataset.setupLang !== settings.lang) updateSettings({ lang: x.dataset.setupLang }); return; }
-  if (x = q('[data-setup-tips]')) { if (!x.disabled && ['off', ...SETUP_PROGRAMS].includes(x.dataset.setupTips)) { setupTipsDraft = x.dataset.setupTips; setupRender(); } }
+  if (x = q('[data-setup-tips]')) { if (!x.disabled && ['off', ...SETUP_PROGRAMS].includes(x.dataset.setupTips)) { setupTipsDraft = x.dataset.setupTips; setupTipsTouched = true; setupRun++; setupRender(); } }
 });
 /* Arrow keys move through a choice and take it (like every group of radio buttons). Enter goes on to the next step and never takes a choice: a switch is only turned on by a click, a key arrow or the space bar.
    The Enter is consumed here, so that no key press reaches a terminal. */
