@@ -10,7 +10,7 @@ function applySettings() {
   const r = document.documentElement.style; r.setProperty('--s', settings.ui); r.setProperty('--fs-terminal', settings.fontSize + 'px');
   r.setProperty('--px-large', pixelSize(24) + 'px'); r.setProperty('--px-small', pixelSize(12) + 'px'); applyWidths(); measureFont();
   document.body.classList.toggle('icons-off', settings.pixelIcons === 'off'); document.body.classList.toggle('calm', settings.dimIdle); document.body.classList.toggle('mac', platform === 'darwin');
-  bridge.titleBarHeight(40 * settings.ui); applyOptions(); renderAll(); refreshCodex();
+  bridge.titleBarHeight(40 * settings.ui); applyOptions(); renderAll(); refreshCodex(); if (typeof rulesSync === 'function') rulesSync();
 }
 /* The time spent in a state keeps counting */
 setInterval(() => { for (const id of order) { const f = panes[id]; if (f.state === 'ready') continue; const e = el[id]?.querySelector('.duration'); if (e) e.textContent = ' · ' + durationOf(f); } if (observerOpen) renderObserver(); renderSidebar(); }, 15000);

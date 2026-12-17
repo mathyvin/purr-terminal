@@ -25,6 +25,7 @@ const COMMANDS = {
   layoutBack: { label: 'Vorheriges Layout', icon: 'undo-2', keys: 'C S z', run: restoreLayout },
   settings: { label: 'Einstellungen', icon: 'settings-2', keys: 'C ,', run: () => { const m = $('#settingsMenu'); m.matches(':popover-open') ? m.hidePopover() : m.showPopover(); } },
   changes: { label: 'Noch nicht committete Änderungen ansehen', icon: 'file-diff', run: () => openSheet(), available: () => active && panes[active]?.changes },
+  rules: { get label() { return tx('rules.command'); }, icon: 'search', run: () => { const f = panes[active]; if (f) rulesOpen(f.project || f.folder); } }, /* also the way back after "Nicht mehr erinnern" */
   diagnosis: { get label() { return tx('diag.command'); }, icon: 'search', run: () => { observerOpen = true; focusMode = false; observerView = 'diagnosis'; renderAll(); diagRefreshChoices(true); } },
   renameWindow: { get label() { return tx('rename.command'); }, icon: 'pencil', run: () => openRename(), available: () => active },
   changeIcon: { get label() { return tx('icon.change'); }, icon: 'shapes', run: () => openIconPicker(active, $(`.pane[data-id="${active}"] .head-icon`)), available: () => active },
@@ -158,6 +159,7 @@ const MENUS = {
     <div class="item"><span>${esc(tx('limits.setting'))}</span>${seg('limits', [['claude', tx('limits.claude')], ['codex', tx('limits.codex')], ['both', tx('limits.both')], ['off', tx('limits.off')]])}</div>
     <h3>Fußzeile im Claude-Fenster</h3>${checkItem('showBranch', 'Branch')}${checkItem('showChanges', 'Änderungen')}${checkItem('showModel', 'Modell')}${checkItem('showContext', 'Kontext')}<hr>
     <h3>${esc(tx('tips.heading'))}</h3><button class="item" data-tips-menu="toggle" role="menuitemcheckbox" aria-checked="${tipsOn()}"><span>${esc(tx('tips.name'))}</span>${tipsOn() ? ic('check') : ''}</button>${tipsOn() ? `<div class="item"><span>${esc(tx('tips.writer'))}</span><div class="seg" role="group">${Object.entries(TIPS_NAMES).map(([k, t]) => `<button data-tips-provider="${k}" aria-pressed="${tipsPrefs.provider === k}">${t}</button>`).join('')}</div></div>` : ''}<hr>
+    <h3>${esc(tx('rules.heading'))}</h3>${checkItem('rulesAuto', esc(tx('rules.auto')))}<hr>
     <h3>Pixelzeichen</h3><div class="item">${seg('pixelIcons', [['mono', 'Grau'], ['muted', 'Matt'], ['color', 'Farbig'], ['off', 'Aus']])}</div><hr>
     ${avatarPicker()}<hr>${checkItem('dimIdle', 'Ruhende Terminals abdunkeln')}${commandItem('focusMode', null, focusMode)}${commandItem('palette')}`,
   layoutMenu: layoutMenu

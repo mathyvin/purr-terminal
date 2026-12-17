@@ -60,7 +60,7 @@ function renderObserver() {
   const groupHtml = (title, z) => { const l = order.filter(id => panes[id].state === z); return l.length ? `<section><h3>${title}</h3><ol>${l.map(id => `<li><button class="row" data-goto="${id}">${pixelIcon(id)}<span class="name">${esc(panes[id].name)}${topicOf(panes[id]) ? `<span class="topic">${esc(topicOf(panes[id]))}</span>` : ''}</span>${glyph(z)}<span class="num">${esc(durationOf(panes[id]))}</span></button></li>`).join('')}</ol></section>` : ''; };
   const keep = tipsFocusKey(), r = $('#observer'), scroll = r.querySelector('.tips')?.scrollTop || 0, content = groupHtml('Braucht dich', 'waiting') + groupHtml('Fehler', 'error') + groupHtml('Limit', 'limit') + groupHtml('Fertig', 'done');
   r.innerHTML = `<div class="resizer"></div><header><h2>Beobachter</h2><span>${esc(avatarName())}</span>${iconButton('closeObserver', 'x', 'Schließen', 'small')}</header>
-    <div class="avatar-row">${avatarCanvas(48)}<p>${esc(observerSays())}</p></div>${diagTabs()}<div class="tips">${observerView === 'diagnosis' ? diagHtml() : tipsSectionHtml() + (content || '<p class="empty">Gerade gibt es nichts zu melden.</p>')}</div>`;
+    <div class="avatar-row">${avatarCanvas(48)}<p>${esc(observerSays())}</p></div>${diagTabs()}<div class="tips">${observerView === 'diagnosis' ? diagHtml() : rulesHintsHtml() + tipsSectionHtml() + (content || rulesVisible().length ? content : '<p class="empty">Gerade gibt es nichts zu melden.</p>')}</div>`;
   const list = r.querySelector('.tips'); if (list) list.scrollTop = scroll; /* the list stays where it was */
   drawIcons(); drawAvatars(); tipsRestoreFocus(keep); diagAfterRender(keep);
 }
