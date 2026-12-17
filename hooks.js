@@ -161,7 +161,7 @@ class HookServer {
         if (m[2] === 'SessionEnd' && sid) { this.markSessionEnded(m[1], data); const current = this.sessionOf.get(m[1]); if (current && current !== sid) return reply(200); } /* end of a session other than the current one: values and state stay */
         else if (sid && !this.endedSessions.get(m[1])?.has(sid)) this.sessionOf.set(m[1], sid); /* every event names the current session */
         if (prev) {
-          const next = transition(prev, m[2], data), calling = callsUser(m[2], data); this.states.set(m[1], next); if (m[2] === 'SessionEnd') { this.markSessionEnded(m[1], data); this.clearValues(m[1]); this.sessionOf.delete(m[1]); } this.onEvent?.(m[1], m[2]);
+          const next = transition(prev, m[2], data), calling = callsUser(m[2], data); this.states.set(m[1], next); if (m[2] === 'SessionEnd') { this.markSessionEnded(m[1], data); this.clearValues(m[1]); this.sessionOf.delete(m[1]); } this.onEvent?.(m[1], m[2], data);
           if (calling || next.state !== prev.state || next.agents.length !== prev.agents.length || next.pending.length !== prev.pending.length) this.onChange(m[1], next, { event: m[2], calling });
         }
       } catch {}

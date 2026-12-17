@@ -11,6 +11,10 @@ const { checkLink } = require('./links');
 const { Changes } = require('./changes');
 const { checkCwd, projectOf } = require('./cwd');
 const { migrate } = require('./migrate');
+const os = require('node:os');
+const { Tips } = require('./tips');
+const { Advisor } = require('./advisor');
+const { findSkills } = require('./skills');
 
 const MAC = process.platform === 'darwin';
 const BACKGROUND = '#080808', BAR = '#101010', SYMBOL = '#a3a3a3', BAR_PX = 40;
@@ -24,7 +28,8 @@ protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: t
 const TEST_CLIPBOARD = process.env.TERMINAL_TEST_CLIPBOARD === '1'; let fakeClipboard = '';
 const copyText = t => TEST_CLIPBOARD ? (fakeClipboard = t) : clipboard.writeText(t), readClipboard = () => TEST_CLIPBOARD ? fakeClipboard : clipboard.readText();
 const changes = new Changes(), folderOf = new Map(), changeTimers = new Map(); /* pane id -> folder, only the main process decides which folder is queried */
-let win = null, hooks = null, sessions = null, quitting = false;
+let win = null, hooks = null, sessions = null, quitting = false, tips = null, advisor = null;
+const typedAt = new Map(); /* pane id -> when the user typed last (only kept while the tips are on) */
 /* One number per pane, raised on folder change, session end and close. Answers to queries that started with an older number are dropped (STALE).
    If a query of the same kind with the same number is already running for a pane, no second one starts, both share the answer. */
 const CWD_DELAY = process.env.TERMINAL_TEST_CWD_DELAY === '1' ? 1500 : 0; /* switch for test runs only: delays finding the project */
@@ -32,10 +37,11 @@ const seqs = new Map(), inflight = new Map(), cwds = new Map(), STALE = Object.f
 const seqOf = id => seqs.get(id) || 0, bumpSeq = id => { seqs.set(id, seqOf(id) + 1); return seqOf(id); };
 function once(kind, id, fn) { const k = kind + id, l = inflight.get(k); if (l && l.n === seqOf(id)) return l.p; const p = fn().finally(() => { if (inflight.get(k)?.p === p) inflight.delete(k); }); inflight.set(k, { n: seqOf(id), p }); return p; }
 /* A pane is over (ended, session gone, interface reloaded): forget everything about it */
-function forget(id) { bumpSeq(id); folderOf.delete(id); cwds.delete(id); clearTimeout(changeTimers.get(id)); changeTimers.delete(id); changes.forget(id); }
+function forget(id) { tips?.forgetPane(id); typedAt.delete(id); bumpSeq(id); folderOf.delete(id); cwds.delete(id); clearTimeout(changeTimers.get(id)); changeTimers.delete(id); changes.forget(id); }
 const stateFile = () => path.join(app.getPath('userData'), 'state.json');
 const limitsFile = () => path.join(app.getPath('userData'), 'limits.json');
 const boundsFile = () => path.join(app.getPath('userData'), 'window.json');
+const tipsFile = () => path.join(app.getPath('userData'), 'tips.json');
 const readJson = (p, fallback) => { try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch { return fallback; } };
 function writeJson(p, obj) { const t = p + '.tmp'; fs.writeFileSync(t, JSON.stringify(obj)); fs.renameSync(t, p); }
 const send = (channel, ...a) => { try { if (win && !win.isDestroyed() && !win.webContents.isDestroyed()) win.webContents.send(channel, ...a); } catch {} };
@@ -93,7 +99,7 @@ function registerBridge() {
     if (!r.ok) hooks.remove(o.id); else { folderOf.set(o.id, o.folder); cwds.set(o.id, o.folder); }
     return r;
   });
-  handle('write', (id, d, byUser) => { if (isId(id) && typeof d === 'string' && d.length <= 1 << 20 && typeof byUser === 'boolean') sessions.input(id, d, byUser); });
+  handle('write', (id, d, byUser) => { if (isId(id) && typeof d === 'string' && d.length <= 1 << 20 && typeof byUser === 'boolean') { if (byUser && tips?.enabled) typedAt.set(id, Date.now()); sessions.input(id, d, byUser); } });
   handle('resize', (id, c, r) => { if (isId(id) && isInt(c, 1, 1000) && isInt(r, 1, 500)) sessions.resize(id, c, r); });
   handle('end', id => { if (!isId(id)) return; hooks.remove(id); forget(id); sessions.end(id); });
   /* The folder the shell reports, after checking the key. Answer: { folder, project } or null (invalid or outdated). A folder other than the last one raises the pane's number. */
@@ -129,6 +135,23 @@ function registerBridge() {
   handle('closeAnswer', yes => win?.closing?.answer(yes));
   handle('menuActive', () => Menu.getApplicationMenu() !== null);
   handle('platform', () => process.platform);
+  /* Tips: the interface only sets the switch and the provider and asks for actions. Prompts never go there, only finished tips. */
+  handle('tipsConfigure', o => {
+    if (!o || typeof o !== 'object') return tips.snapshot(); const before = tips.epoch; tips.configure({ enabled: o.enabled === true, provider: typeof o.provider === 'string' ? o.provider : '' });
+    if (tips.epoch !== before) advisor.cancel(); if (!tips.enabled) typedAt.clear(); return tips.snapshot();
+  });
+  handle('tipsAvailable', () => advisor.available());
+  handle('tipsState', () => tips.snapshot());
+  handle('tipsAction', async (action, arg) => {
+    const tipId = typeof arg === 'string' && /^t\d{1,9}$/.test(arg) ? arg : null;
+    switch (action) {
+      case 'read': return tipId ? tips.markRead(tipId) : null; case 'dismiss': return tipId ? tips.dismiss(tipId) : null;
+      case 'mute': return typeof arg === 'string' && arg.length < 100 ? tips.muteSkill(arg) : null;
+      case 'analyze': return isId(arg) ? tips.analyzeNow(arg) : { status: 'none' };
+      case 'draft': return tipId ? tips.draft(tipId) : { status: 'none' };
+    }
+    return null;
+  });
   handle('folderExists', o => { try { return typeof o === 'string' && fs.statSync(o).isDirectory(); } catch { return false; } });
 }
 
@@ -156,13 +179,24 @@ else {
     session.defaultSession.setPermissionRequestHandler((_w, _p, ok) => ok(false));
     session.defaultSession.webRequest.onHeadersReceived((d, ok) => ok({ responseHeaders: { ...d.responseHeaders, 'Content-Security-Policy': [CSP] } }));
     const ud = app.getPath('userData');
+    /* Tips: the stand-ins for the programs, the skill folder and the timings can only be changed by switches for test runs */
+    const testOptions = (() => { try { const o = JSON.parse(process.env.TERMINAL_TEST_TIPS_OPTIONS || '{}'); return Object.fromEntries(Object.entries(o).filter(([, v]) => Number.isFinite(v))); } catch { return {}; } })();
+    const skillHome = process.env.TERMINAL_TEST_SKILLS_HOME || os.homedir();
+    advisor = new Advisor({ folder: path.join(ud, 'tips-run'), overrides: Object.fromEntries([['claude', process.env.TERMINAL_TEST_CLAUDE], ['codex', process.env.TERMINAL_TEST_CODEX]].filter(([, v]) => v).map(([k, v]) => [k, v === 'none' ? false : v])) });
+    const accountLimit = () => { const now = Date.now(), l = ['fiveHour', 'week'].map(k => hooks?.limits[k]).filter(x => x && x.resets * 1000 > now).map(x => x.pct); return l.length ? Math.max(...l) : null; };
+    tips = new Tips({
+      language: 'de', userName: (() => { try { return os.userInfo().username; } catch { return ''; } })(), options: testOptions,
+      advise: (kind, { provider, prompt }) => advisor.run(provider, kind, prompt), skillsFor: project => findSkills({ program: 'claude', home: skillHome, project: project || null }),
+      projectOf: id => folderOf.get(id) || '', typedAt: id => typedAt.get(id) || 0, limitOf: provider => provider === 'claude' ? accountLimit() : null,
+      memory: { load: () => readJson(tipsFile(), null), save: o => writeJson(tipsFile(), o) }, onChange: s => send('tips', s)
+    });
     hooks = new HookServer(path.join(ud, 'hooks'), (id, st, info) => { if (info.calling) sessions?.approval(id); send('state', id, st); });
     /* Remember the account limits across restarts, with their age. They are checked on load just like on receipt. */
     const stored = readJson(limitsFile(), {}); for (const kind of ['fiveHour', 'week']) { const l = stored?.[kind]; if (l && typeof l.pct === 'number' && l.pct >= 0 && l.pct <= 100 && Number.isInteger(l.resets) && l.resets > 1e9 && l.resets < 4e9 && Number.isFinite(l.at) && l.at > 1e12 && l.at <= Date.now() + 60000) hooks.limits[kind] = { pct: l.pct, resets: l.resets, at: l.at }; }
-    hooks.onValues = (id, w) => send('values', id, w);
+    hooks.onValues = (id, w) => { send('values', id, w); tips.values(id, w); };
     /* Recount after tool runs and answers, bundled: several events in quick succession give one query */
-    hooks.onEvent = (id, e) => { if (e !== 'PostToolUse' && e !== 'Stop') return; clearTimeout(changeTimers.get(id)); changeTimers.set(id, setTimeout(async () => { changeTimers.delete(id); const o = folderOf.get(id), n = seqOf(id); if (!o) return; const r = await changes.get(o); if (!quitting && seqOf(id) === n) send('changes', id, changes.summary(r)); }, 500)); };
-    hooks.onLimits = l => { send('limits', l); try { writeJson(limitsFile(), l); } catch {} };
+    hooks.onEvent = (id, e, data) => { tips.hook(id, e, data); if (e !== 'PostToolUse' && e !== 'Stop') return; clearTimeout(changeTimers.get(id)); changeTimers.set(id, setTimeout(async () => { changeTimers.delete(id); const o = folderOf.get(id), n = seqOf(id); if (!o) return; const r = await changes.get(o); if (!quitting && seqOf(id) === n) send('changes', id, changes.summary(r)); }, 500)); };
+    hooks.onLimits = l => { send('limits', l); if (tips.enabled) tips.emit(); try { writeJson(limitsFile(), l); } catch {} };
     await hooks.start();
     sessions = new Sessions(path.join(ud, 'shell'), send, (id, code) => { hooks.remove(id); forget(id); send('ended', id, code); });
     sessions.onAnswer = id => hooks.answer(id);
@@ -174,6 +208,7 @@ else {
   const shutDown = () => quitPromise ||= (async () => {
     quitting = true; for (const u of changeTimers.values()) clearTimeout(u);
     try { if (win && !win.isDestroyed()) win.hide(); } catch {}
+    try { advisor?.cancel(); } catch {}
     try { hooks?.close(); } catch {}
     try { await Promise.race([sessions?.endAll(), new Promise(ok => setTimeout(ok, 10000))]); } catch {}
     if (relaunchWanted) { try { app.releaseSingleInstanceLock(); app.relaunch(); } catch {} }
@@ -181,5 +216,5 @@ else {
   })();
   app.on('before-quit', e => { if (!readyToQuit) { e.preventDefault(); shutDown().then(() => app.quit()); } });
   app.on('window-all-closed', () => { shutDown().then(() => app.quit()); });
-  process.on('exit', () => { try { sessions?.endRestSync(); } catch {} });
+  process.on('exit', () => { try { advisor?.cancel(true); } catch {} try { sessions?.endRestSync(); } catch {} });
 }

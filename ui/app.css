@@ -233,6 +233,9 @@ dialog::backdrop { background: rgb(0 0 0 / .5); }
 [data-mode="icons"] .usage { padding: var(--sp3) var(--sp2); }
 [data-mode="icons"] .usage div { display: block; }
 .pane.ended .body { opacity: .7; }
+/* Setting "Ruhende Terminals abdunkeln" (class calm on the body): panes that are not active, waiting, pointed at or hovered step back a little */
+.body { transition: opacity var(--medium); }
+.calm .pane:not(.active, .s-waiting, .highlighted, .ended, :hover) .body { opacity: .88; }
 #empty { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: var(--sp3); text-align: center; color: var(--text-2); }
 #empty h2 { color: var(--text-1); font-size: var(--fs-title); font-weight: 600; }
 #empty .btn { margin-top: var(--sp2); }
@@ -256,3 +259,40 @@ dialog::backdrop { background: rgb(0 0 0 / .5); }
 .tips h3 { font-size: var(--fs-small); font-weight: 400; color: var(--text-2); margin-bottom: var(--sp2); }
 .tips ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
 .tips .row { margin: 0 calc(-1 * var(--sp2)); width: calc(100% + 2 * var(--sp2)); }
+
+/* ---------- Tips in the observer and the question when switching on ---------- */
+.advice { display: grid; gap: var(--sp2); }
+.check-row { display: flex; align-items: center; gap: var(--sp2); width: calc(100% + 2 * var(--sp2)); margin: 0 calc(-1 * var(--sp2)); min-height: 2rem; padding: 0 var(--sp2); border-radius: var(--radius-small); text-align: left; color: var(--text-1); }
+.check-row:hover { background: var(--hover); }
+.check-box { width: 1rem; height: 1rem; flex: none; display: grid; place-items: center; border: 1px solid var(--line-focus); border-radius: 3px; }
+.check-row[aria-checked="true"] .check-box { background: var(--text-1); border-color: var(--text-1); color: var(--app); }
+.check-box .ic { width: .75rem; height: .75rem; stroke-width: 2.25; color: inherit; }
+.advice-meta { color: var(--text-2); font-size: var(--fs-small); line-height: 1.45; }
+.tips .advice-list { list-style: none; margin: var(--sp3) 0 0; padding: 0; display: grid; gap: var(--sp3); }
+.advice-item { display: grid; gap: 2px; min-width: 0; }
+.advice-item + .advice-item { border-top: 1px solid var(--line); padding-top: var(--sp3); }
+.where { display: inline-flex; align-items: center; gap: .375rem; justify-self: start; max-width: 100%; font-size: var(--fs-small); color: var(--text-2); border-radius: 2px; }
+.where span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .where em { font-style: normal; flex: none; color: var(--text-2); } .where em::before { content: "· "; }
+.where:hover { color: var(--text-1); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--text-3); }
+.advice-title { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--sp2); width: 100%; text-align: left; line-height: 1.45; color: var(--t-text); overflow-wrap: anywhere; }
+.advice-title .ic { margin-top: .1875rem; color: var(--text-3); transition: transform var(--fast); } .advice-title[aria-expanded="true"] .ic { transform: rotate(180deg); }
+.advice-title:hover { color: var(--text-1); }
+.advice-item.unread .advice-title { font-weight: 500; color: var(--text-1); } .advice-item.stale .advice-title { color: var(--text-2); }
+.advice-sentence { color: var(--text-2); line-height: 1.5; overflow-wrap: anywhere; }
+.advice-body { display: grid; gap: var(--sp2); margin-top: var(--sp1); }
+.advice-text { margin: 0; padding: var(--sp2) var(--sp3); max-height: 16rem; overflow: auto; border: 1px solid var(--line); border-radius: 6px; background: var(--terminal); color: var(--t-text); font: 400 var(--fs-text)/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.advice-actions { display: flex; flex-wrap: wrap; gap: var(--sp1); margin-left: calc(-1 * var(--sp2)); }
+.advice-actions .btn { height: 1.625rem; font-size: var(--fs-small); color: var(--text-2); } .advice-actions .btn:hover { color: var(--text-1); }
+.advice-foot { display: flex; margin-top: var(--sp1); } .advice-foot .btn { font-size: var(--fs-small); }
+.btn:disabled { color: var(--text-2); }
+.tips-count { display: inline-flex; align-items: center; gap: .25rem; color: var(--text-2); }
+.tips-count .ic { width: .75rem; height: .75rem; }
+#tipsDialog { width: min(27rem, calc(100vw - 2rem)); margin: 14vh auto 0; padding: var(--sp4); border-radius: 8px; box-shadow: 0 8px 24px rgb(0 0 0 / .45); }
+#tipsDialog header { display: flex; align-items: center; margin: calc(-1 * var(--sp2)) calc(-1 * var(--sp2)) var(--sp2) 0; }
+#tipsDialog header h2 { flex: 1; font-size: var(--fs-title); font-weight: 600; }
+.choices { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp2); margin-bottom: var(--sp3); }
+.choice { display: grid; gap: 2px; padding: var(--sp3); text-align: left; border: 1px solid var(--line); border-radius: var(--radius-small); }
+.choice:hover:not(:disabled), .choice:focus-visible { background: var(--hover); border-color: var(--line-focus); outline: none; }
+.choice:disabled { opacity: .55; }
+.choice-name { font-weight: 500; } .choice-note { color: var(--text-2); font-size: var(--fs-small); }
+.fine { color: var(--text-2); font-size: var(--fs-small); line-height: 1.5; margin-bottom: var(--sp4); }

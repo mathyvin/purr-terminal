@@ -17,10 +17,10 @@ Install once (only needed if `node_modules` is missing): `npm install`, then `no
 
 ## Tests
 
-- `npm test` runs all groups, `npm test -- cwd status` only the named ones.
+- `npm test` runs all groups (the full run is made once when all work is done), `npm test -- cwd status` only the named ones.
 - `TEST_ONLY=<regex>` picks single tests, `TEST_PARALLEL` sets how many groups run at the same time (default 4), `TEST_TIMEOUT_MIN` the limit per group (default 12).
 - `APP_TEST_DIR` sets the folder for test data (default: `terminal-app-test` in the temp folder).
-- Screenshots for visual inspection: `node test/screenshots.mjs`, `node test/screenshots-status.mjs`. With a real, short Claude session: `node test/claude-live.mjs`, `node test/claude-status.mjs`.
+- Screenshots for visual inspection: `node test/screenshots-tips.mjs [folder]`, `node test/screenshots.mjs`, `node test/screenshots-status.mjs`. With a real, short Claude session: `node test/claude-live.mjs`, `node test/claude-status.mjs`.
 
 ## Files
 
@@ -35,11 +35,16 @@ Install once (only needed if `node_modules` is missing): `npm install`, then `no
 | `changes.js` | Uncommitted changes per folder (without external diff, textconv, filter and fsmonitor programs, submodules only as pointers), patch of one file, snapshots of the open changes sheets (20 at most, three per pane) |
 | `cwd.js` | Checks the OSC report of the shell (a random value per pane, a local existing folder) and finds the Git root |
 | `links.js` | Decides which links from the terminal may be opened |
+| `tips.js` | The tips of the observer: fixed rules, limits and pauses, the list of tips, the daily counter. Main process only, everything in memory |
+| `redact.js` | Cleaning before anything leaves the app: keys, tokens, passwords, e-mail addresses, random strings, credentials in URLs, user name in paths, shortening |
+| `skills.js` | Finds skills (name and description from the first 8 KB of each `SKILL.md`, read only) and does the free preselection by comparing words |
+| `advice-prompt.js` | The instruction text for the model (how it judges a task, how it drafts a skill), on its own |
+| `advisor.js` | The calls to Claude (haiku) or Codex for the tips, strict schema and checks of the answer |
 | `migrate.js` | One-time takeover of data from versions with German file and field names. Only reads the old folder |
 | `ui/` | Interface without a bundler, global scripts in the order of `index.html` |
 | `test/` | Test runner `run.mjs`, shared helpers `shared.mjs`, app driver `driver.mjs`, one file per group `g-<name>.mjs` |
 
-In `ui/`: `state.js` (shared state and saving), `helpers.js`, `layout.js` (arrangement as a tree), `panes.js` (panes on the stage, splitting, footer), `terminal.js` (xterm, protective rules), `panels.js` (top bar, sidebar, observer), `menus.js` (commands, shortcuts, dialogs, palette), `changes-sheet.js`, `avatars.js`, `pixel-icons.js`, `icons.js` (Lucide), `app.js` (start). Colors and sizes are only in `tokens.css`.
+In `ui/`: `state.js` (shared state and saving), `helpers.js`, `layout.js` (arrangement as a tree), `panes.js` (panes on the stage, splitting, footer), `terminal.js` (xterm, protective rules), `panels.js` (top bar, sidebar, observer), `menus.js` (commands, shortcuts, dialogs, palette), `changes-sheet.js`, `tips.js` (switch, question, list of tips), `avatars.js`, `pixel-icons.js`, `icons.js` (Lucide), `app.js` (start). Colors and sizes are only in `tokens.css`.
 
 ## Words used in the code
 
@@ -52,12 +57,14 @@ In `ui/`: `state.js` (shared state and saving), `helpers.js`, `layout.js` (arran
 | typing guard | holds input back while an approval opens | "Eingabe kurz angehalten" |
 | changes sheet | list of uncommitted changes with patches | "Noch nicht committet" |
 | ticket | token with which a sheet gets patches for its snapshot | |
+| tip | advice of the observer (rule, better task, skill, new skill) | Tipp |
+| advisor | the program that writes the tips, Claude or Codex | "Wer schreibt die Tipps?" |
 
 States: `ready`, `working`, `waiting`, `done`, `error`, `limit` (StopFailure with `rate_limit`, ends with the next UserPromptSubmit; shows "bis HH:MM" only if an exhausted limit with a future end was reported). The mapping is in `transition()` in `hooks.js`.
 
 The hooks come from one settings file per pane in the app's data folder. A shell function `claude` calls the real executable with `--settings`, also for a `claude` typed by hand. Global settings are not touched.
 
-Data folder: `%APPDATA%\terminal-app` with `state.json`, `limits.json`, `window.json` and `error.log`. Earlier versions used `%APPDATA%\eigenes-terminal`. On the first start its data is converted, the old folder stays as it is.
+Data folder: `%APPDATA%\terminal-app` with `state.json`, `limits.json`, `window.json`, `tips.json` and `error.log` (and `tips-run` for the calls of the tips). Earlier versions used `%APPDATA%\eigenes-terminal`. On the first start its data is converted, the old folder stays as it is.
 
 ## Data from Claude Code
 
@@ -68,6 +75,17 @@ Data folder: `%APPDATA%\terminal-app` with `state.json`, `limits.json`, `window.
 - The shell reports its folder with every prompt (OSC 7777 with a random value known only to the shell, not passed on as an environment variable). Name, icon, branch and changes follow the Git root (project), the exact place is remembered for splitting and restarting. zsh and bash are written but untested.
 - "Neues Terminal" and splitting in all four directions ask: same or other project.
 - Shortcuts: Ctrl + / Ctrl - / Ctrl 0 (Mac: Cmd) for the terminal font. Splitting: Ctrl+Alt+arrow (all four directions), Ctrl+Shift+D/E (right), Ctrl+Shift+O (down). Mac like iTerm2 (Cmd+D, Cmd+Shift+D, Cmd+Ctrl+arrow, Cmd+Option+arrow, Cmd+[ ], Cmd+T, Cmd+W), only checked via a set platform, not on a real Mac. Ctrl+D and Ctrl+Shift+- stay with the shell.
+
+## Tips for prompts and skills
+
+Off by default (checkbox in the observer and in the settings, the switch and the writer are saved in `state.json` as `tips`). Off means: nothing is collected, nothing is read, nothing is called. Switching on the first time asks who writes the tips (Claude or Codex, only installed ones), cancelling leaves it off. Switching off throws away everything collected.
+
+- Source: the hook `UserPromptSubmit` (field `prompt`), only in the main process and only in memory, cleaned by `redact.js` first, the last 20 per pane. Never on disk, never in `error.log`. Slash commands and system texts are left out. Only counters (`tips.json`: calls of the day, skills muted by the user, skills suggested today) are saved.
+- Rules without a model: context from 80 % (goes away below 60 %), three short corrections in a row, a very short first task (at most two words), very many topics. At most once an hour per rule and pane, and a tip becomes "older" when the pane goes on with a new task.
+- One call per finished task (hook `Stop`) at most, only for tasks from 40 characters, not while the user types (8 s), at most one every 10 minutes overall, not at 90 % of the account limit (Claude), 30 minutes pause after an error (limit, not logged in, no answer). The button "Letzten Auftrag ansehen" asks at once (not during a call). The answer holds the better task and at most one skill from the free preselection of 8; a name that was not offered, broken JSON or too long fields discard everything. The instruction and all marks are English, the better task is always English, title and reason follow the language of the app.
+- Skills: `~/.claude/skills`, `.claude/skills` of the project and enabled plugins (Codex: `~/.codex/skills`, `~/.agents/skills`, `.agents/skills`), only read. Skills with `user-invocable: false` are left out, `/name` would do nothing for them. A skill used in this session (PreToolUse `Skill` or `/name`), muted ("Nicht mehr vorschlagen") or already suggested today in this project is not offered. "New skill": three very similar long instructions (at least 150 characters, 0.5 of common words), the draft is only written on a click, shown as text, and the app never writes a file into a skill folder.
+- The call: `claude -p --model haiku --tools "" --safe-mode ... --json-schema` or `codex exec --ephemeral --ignore-user-config ... --output-schema`, text over stdin, no shell, an empty working folder of our own (`tips-run/empty`), environment cleaned like in `sessions.js` plus `TERMINAL_*`, `ANTHROPIC_*`, `OPENAI_*` and `CODEX_API_KEY` (so a call always uses the subscription, never a key that is billed per use, and never another server), 60 s limit, one at a time, ended with the app. A `.cmd` (codex) is not started through a shell: the file it points to is found and run with the app's own Node.
+- Switches for test runs only: `TERMINAL_TEST_CLAUDE` / `TERMINAL_TEST_CODEX` (a stand-in script, `none` means not installed, see `test/fake-ai.cjs`), `TERMINAL_TEST_SKILLS_HOME` (replaces the home folder for the skill search), `TERMINAL_TEST_TIPS_OPTIONS` (JSON with times). Tests never read the real skill folders.
 
 ## Notes for further work
 
@@ -82,7 +100,10 @@ Data folder: `%APPDATA%\terminal-app` with `state.json`, `limits.json`, `window.
 
 ## Known gaps
 
-- Tips and drafts: no real source, therefore not shown.
+- Drafts: no real source, therefore not shown. Tips come only from the rules and calls above.
+- Tips: there are no Codex panes yet, so the skill folders of Codex are searched by `skills.js` (and tested) but not used by the interface. Codex only writes tips (`$name` for a skill is taken from the Codex sources, not tried in a Codex session). Removing secrets is by patterns, something unusual can get through (the question says so).
+- Tips: whoever uses Claude or Codex only with an API key, without a subscription login, gets "nicht angemeldet".
+- Tips: the usage counter counts calls of this app, not what the provider reports. The limit of Codex is not known to the app, so only Claude's account limit holds automatic calls back.
 - When counting changes, clean filters, external diff programs, textconv and fsmonitor are off. In repositories with such filters (Git LFS, for example) the number therefore differs.
 - If Claude Code's status line is suppressed by a management policy (`allowManagedHooksOnly`), context, model and limits stay empty.
 - SessionStart: Claude Code does not allow HTTP hooks for it.
@@ -92,7 +113,6 @@ Data folder: `%APPDATA%\terminal-app` with `state.json`, `limits.json`, `window.
 - macOS: child processes do not run in their own process group (ending via `kill(-pid)` unchecked), and the generated `.zshrc` is shared by all panes.
 - macOS: quitting via the app menu (Cmd+Q) does not ask, even if something is still running in terminals.
 - On purpose: a digit or Enter still counts as the answer to the oldest pending approval (the user is sitting in front of the pane), and when a subfolder is opened, the name of the starting folder is shown until the first prompt.
-- The setting "Ruhende Terminals abdunkeln" (`dimIdle`, class `calm` on the body) has no effect yet: the stylesheet has no rule for it.
 - No installer, no signing.
 
 ## Third-party parts
@@ -100,6 +120,8 @@ Data folder: `%APPDATA%\terminal-app` with `state.json`, `limits.json`, `window.
 - [xterm.js](https://github.com/xtermjs/xterm.js), [node-pty](https://github.com/microsoft/node-pty) and [Electron](https://www.electronjs.org): MIT
 - Icons from [Lucide](https://lucide.dev): ISC, text in `ui/icons-LICENSE.txt`
 - Fonts Geist and JetBrains Mono: SIL Open Font License, texts in `ui/fonts/`
+
+- The checklist in `advice-prompt.js` is a short version, in our own words, of `skills/claude-api/shared/prompt-audit.md` in [anthropics/skills](https://github.com/anthropics/skills) (Apache 2.0) and of the cost advice at code.claude.com/docs/en/costs.
 
 The avatars and pixel icons are drawn for this project.
 

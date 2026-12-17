@@ -1,5 +1,5 @@
 /* Test group: main run with two panes: input, splitting, hooks, states, menus, closing, restart. Runs alone with: npm test -- basics */
-import { launch, existsSync, pathToFileURL, createRequire, checkLink, T, FOLDER, FOLDER2, test, equal, check, TWO, processTree, alive, appAlive, closeWindow, quitApp, text, lines, ready, command, focusPane, termSize, PROBLEMS, visitViews, finish } from './shared.mjs';
+import { launch, existsSync, pathToFileURL, createRequire, checkLink, T, FOLDER, FOLDER2, test, equal, check, TWO, processTree, alive, appAlive, closeWindow, quitApp, text, lines, ready, command, focusPane, termSize, until, PROBLEMS, visitViews, finish } from './shared.mjs';
 /* ---------- Group 2: main run with two panes ---------- */
 const a = await launch({ dataDir: T + '/ud-main', state: TWO }); await a.wait(1500); await ready(a, 'w1'); await ready(a, 'w2');
 const root = a.proc.pid;
@@ -181,6 +181,17 @@ await test('New pane from the list of recent folders', async () => {
 });
 await test('Layout profile and dragging a divider are saved', async () => { const [x, y] = await a.js(`(()=>{const g=document.querySelector('.handle:not([hidden])');const r=g.getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]})()`); await a.drag([x, y], [x + 80, y]); await a.wait(600); check(existsSync(T + '/ud-main/state.json'), 'file'); });
 const stateBefore = JSON.parse(await a.js('JSON.stringify({tree,order})'));
+await test('"Ruhende Terminals abdunkeln": only panes that are not active, waiting, pointed at or hovered step back, and the setting switches it off', async () => {
+  const opacity = id => a.js(`+getComputedStyle(document.querySelector('.pane[data-id="${id}"] .body')).opacity`), others = await a.js('order');
+  const act = await a.js('active'), idle = others.find(x => x !== act), idle2 = others.find(x => x !== act && x !== idle) || idle;
+  await a.mouse('mouseMoved', 700, 12, { button: 'none' }); /* the mouse is over the top bar, no pane is hovered */
+  await a.js('updateSettings({dimIdle:true}); 0'); check(await a.js('document.body.classList.contains("calm")'), 'the setting puts the class on the body');
+  check(await until(a, async () => (await opacity(idle)) === .88), 'an idle pane steps back: ' + await opacity(idle)); equal(await opacity(act), 1, 'the active pane stays at full strength');
+  await a.js(`panes.${idle}.state='waiting'; updatePane('${idle}'); 0`); check(await until(a, async () => (await opacity(idle)) === 1), 'a waiting pane stays at full strength');
+  await a.js(`panes.${idle}.state='ready'; updatePane('${idle}'); highlightPane('${idle2}'); 0`); check(await until(a, async () => (await opacity(idle2)) === 1), 'a pane the observer points at stays at full strength'); await a.js('highlightPane(); 0');
+  await a.mouse('mouseMoved', ...(await a.center(`.pane[data-id="${idle}"] .head h2`)), { button: 'none' }); check(await until(a, async () => (await opacity(idle)) === 1), 'a hovered pane stays at full strength'); await a.mouse('mouseMoved', 700, 12, { button: 'none' });
+  await a.js('updateSettings({dimIdle:false}); 0'); check(await until(a, async () => (await opacity(idle2)) === 1), 'switched off: nothing is dimmed'); await a.js('updateSettings({dimIdle:true}); 0');
+});
 await test('Start child processes (one in the foreground, one with its own console)', async () => { await command(a, 'w2', 'Start-Process ping.exe -ArgumentList "-t","127.0.0.1" -WindowStyle Hidden', 1500); await command(a, 'w1', 'ping -t 127.0.0.1', 200); });
 const before = processTree(root); await a.wait(800); const processCount = before.length;
 await test('Our own processes are running (shells, children)', async () => check(processCount >= 6, 'only ' + processCount));

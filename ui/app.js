@@ -31,13 +31,14 @@ async function start() {
   if (z && z.v === 1) {
     settings = { ...DEFAULTS, ...z.settings }; recent = Array.isArray(z.recent) ? z.recent.filter(x => typeof x === 'string').slice(0, 8) : []; profiles = Array.isArray(z.profiles) ? z.profiles : [];
     counter = Number.isInteger(z.counter) ? z.counter : 0;
+    if (z.tips && typeof z.tips === 'object' && ['claude', 'codex'].includes(z.tips.provider)) tipsPrefs = { on: z.tips.on === true, provider: z.tips.provider };
     const ok = (z.order || []).filter(id => /^w\d+$/.test(id) && z.panes?.[id] && typeof z.panes[id].folder === 'string' && ['claude', 'terminal'].includes(z.panes[id].kind));
     ok.forEach(id => { const { folder, kind } = z.panes[id], project = typeof z.panes[id].project === 'string' ? z.panes[id].project : folder; panes[id] = { id, folder, project, kind, name: projectName(project), icon: iconFor(project), state: 'ready', since: Date.now(), agents: 0, branch: '', model: '', context: null, changes: null, alive: true }; });
     counter = Math.max(counter, ...ok.map(id => +id.slice(1))); /* never hand out a number that a pane already has */
     order = ok; tree = z.tree && isValidTree(z.tree, ok) && ids(z.tree).length === ok.length ? z.tree : ok.length ? buildLayout('grid', ok, ok[0], 1200, 800) : null; layout = z.layout || null;
     active = ok.includes(z.active) ? z.active : ok[0] || null;
   }
-  order.forEach(buildPane); applySettings(); loading = false; arrange(true);
+  order.forEach(buildPane); applySettings(); loading = false; arrange(true); tipsStart();
   await nextFrame(); arrange(true);
   /* Each start is guarded on its own: a closed or faulty pane does not hold up the others */
   for (const id of [...order]) { if (!panes[id]) continue; try { if (await startTerm(id) && panes[id]) loadBranch(id); } catch (e) { console.error('Start von ' + id + ' fehlgeschlagen', e); } }

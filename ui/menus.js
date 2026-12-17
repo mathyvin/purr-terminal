@@ -141,6 +141,7 @@ const MENUS = {
   settingsMenu: () => `${stepper('fontSize', 'Terminalschrift', settings.fontSize + ' px')}${stepper('ui', 'Oberfläche', Math.round(settings.ui * 100) + ' %')}<hr>
     <h3>Seitenleiste</h3><div class="item">${seg('sidebar', [['full', 'Breit'], ['icons', 'Schmal'], ['off', 'Aus']])}</div>
     <h3>Fußzeile im Claude-Fenster</h3>${checkItem('showBranch', 'Branch')}${checkItem('showChanges', 'Änderungen')}${checkItem('showModel', 'Modell')}${checkItem('showContext', 'Kontext')}<hr>
+    <h3>${esc(tx('tips.heading'))}</h3><button class="item" data-tips-menu="toggle" role="menuitemcheckbox" aria-checked="${tipsOn()}"><span>${esc(tx('tips.name'))}</span>${tipsOn() ? ic('check') : ''}</button>${tipsOn() ? `<div class="item"><span>${esc(tx('tips.writer'))}</span><div class="seg" role="group">${Object.entries(TIPS_NAMES).map(([k, t]) => `<button data-tips-provider="${k}" aria-pressed="${tipsPrefs.provider === k}">${t}</button>`).join('')}</div></div>` : ''}<hr>
     <h3>Pixelzeichen</h3><div class="item">${seg('pixelIcons', [['mono', 'Grau'], ['muted', 'Matt'], ['color', 'Farbig'], ['off', 'Aus']])}</div><hr>
     ${avatarPicker()}<hr>${checkItem('dimIdle', 'Ruhende Terminals abdunkeln')}${commandItem('focusMode', null, focusMode)}${commandItem('palette')}`,
   layoutMenu: layoutMenu
@@ -156,6 +157,7 @@ $$('.menu').forEach(m => {
       if (x = q('[data-load-profile]')) { m.hidePopover(); return loadProfile(x.dataset.loadProfile); } if (x = q('[data-delete-profile]')) { deleteProfile(x.dataset.deleteProfile); return renderMenu(m); }
       if (q('[data-new-profile]')) { addingProfile = true; renderMenu(m); const i = $('#profileName'); i.focus(); i.form.onsubmit = ev => { ev.preventDefault(); saveProfile(i.value); m.hidePopover(); }; return; }
     }
+    if (x = q('[data-tips-menu]')) { tipsToggle(); return; } if (x = q('[data-tips-provider]')) { tipsSetProvider(x.dataset.tipsProvider); return; }
     if (x = q('[data-pick-avatar]')) updateSettings({ avatar: x.dataset.pickAvatar });
     else if (x = q('[data-step]')) { const d = +x.dataset.delta; updateSettings(x.dataset.step === 'ui' ? { ui: UI_SCALES[clamp(UI_SCALES.indexOf(settings.ui) + d, 0, UI_SCALES.length - 1)] } : { fontSize: clamp(settings.fontSize + d, 11, 24) }); }
     else if (x = q('[data-setting]')) updateSettings({ [x.dataset.setting]: x.dataset.value });

@@ -9,7 +9,7 @@ const avatarName = () => AVATARS.list.find(a => a.id === settings.avatar)?.name 
 function avatarState() {
   const j = Date.now(), l = order.map(id => panes[id].state);
   if (!order.length) return 'asleep'; if (l.includes('waiting')) return 'decision'; if (successUntil > j) return 'success'; if (avatarHover) return 'hover';
-  if (l.includes('error')) return 'error'; return l.includes('working') ? 'watching' : 'idle';
+  if (l.includes('error')) return 'error'; if (tipsUnread().length) return 'suggestion'; return l.includes('working') ? 'watching' : 'idle';
 }
 function drawAvatars() {
   const z = avatarState(), still = reducedMotion || !settings.avatarMoves; if (z !== avatarClock.state) { avatarClock.state = z; avatarClock.since = avatarClock.elapsed; }
@@ -26,10 +26,10 @@ addEventListener('pointerover', e => { avatarHover = !!e.target.closest?.('[data
 /* ---------- Top bar ---------- */
 function renderTopbar() {
   const r = waitingPanes().length, important = order.filter(id => ['waiting', 'error', 'done'].includes(panes[id].state)).length, countBadge = n => n ? `<span class="num">${n}</span>` : '';
-  const k = (b, image, text, on, n = 0) => `<button class="icon-btn${n ? ' with-count' : ''}" data-cmd="${b}" data-tip="${text}" aria-label="${text}${n ? `, ${n} offen` : ''}" ${on !== undefined ? `aria-pressed="${on}"` : ''}>${image}${countBadge(n)}</button>`;
+  const unreadTips = tipsUnread().length, k = (b, image, text, on, n = 0, extra = '', note = '') => `<button class="icon-btn${n || extra ? ' with-count' : ''}" data-cmd="${b}" data-tip="${text}" aria-label="${text}${n ? `, ${n} offen` : ''}${note}" ${on !== undefined ? `aria-pressed="${on}"` : ''}>${image}${countBadge(n)}${extra}</button>`;
   $('#topbar').innerHTML = `${k('sidebar', ic('panel-left'), 'Seitenleiste', settings.sidebar !== 'off' && !focusMode)}<canvas class="pixel logo" width="12" height="12" data-icon="logo" aria-hidden="true"></canvas>
     <span class="count num">${plural(order.length, 'Terminal', 'Terminals')}</span>${r ? `<button class="call" data-cmd="nextCall" data-tip="Zur nächsten springen">${glyph('waiting')}<span>${r} ${r === 1 ? 'braucht' : 'brauchen'} dich</span></button>` : ''}<span class="spacer"></span>
-    ${k('observer', avatarCanvas(24), 'Beobachter', observerOpen && !focusMode, important)}${k('new', ic('plus'), 'Neues Terminal')}${k('layout', ic('layout-grid'), 'Layout')}${k('settings', ic('settings-2'), 'Einstellungen')}`;
+    ${k('observer', avatarCanvas(24), 'Beobachter', observerOpen && !focusMode, important, tipsBadge(), unreadTips ? `, ${tx(unreadTips === 1 ? 'tips.count.one' : 'tips.count.many', { n: unreadTips })}` : '')}${k('new', ic('plus'), 'Neues Terminal')}${k('layout', ic('layout-grid'), 'Layout')}${k('settings', ic('settings-2'), 'Einstellungen')}`;
   $('#topbar [data-cmd="layout"]').popoverTargetElement = $('#layoutMenu'); $('#topbar [data-cmd="settings"]').popoverTargetElement = $('#settingsMenu');
   drawIcons('logo'); drawAvatars(); document.title = r ? `(${r}) Terminal` : 'Terminal';
 }
@@ -71,15 +71,16 @@ function observerSays() {
   if (r) return r === 1 ? 'Eines wartet auf dich.' : `${r} warten auf dich.`;
   if (errorCount) return errorCount === 1 ? 'Ein Fehler ist aufgetreten.' : `${errorCount} Fehler sind aufgetreten.`;
   const limitCount = order.filter(id => panes[id].state === 'limit').length; if (limitCount) return limitCount === 1 ? 'Eines pausiert wegen des Limits.' : `${limitCount} pausieren wegen des Limits.`;
+  if (tipsUnread().length) return tipsSentence();
   if (doneCount) return doneCount === 1 ? 'Eines ist fertig.' : `${doneCount} sind fertig.`;
   return order.some(id => panes[id].state === 'working') ? 'Es läuft, nichts braucht dich.' : 'Alles ruhig.';
 }
 function renderObserver() {
   const groupHtml = (title, z) => { const l = order.filter(id => panes[id].state === z); return l.length ? `<section><h3>${title}</h3><ol>${l.map(id => `<li><button class="row" data-goto="${id}">${pixelIcon(id)}<span class="name">${esc(panes[id].name)}</span>${glyph(z)}<span class="num">${esc(durationOf(panes[id]))}</span></button></li>`).join('')}</ol></section>` : ''; };
-  const r = $('#observer'), content = groupHtml('Braucht dich', 'waiting') + groupHtml('Fehler', 'error') + groupHtml('Limit', 'limit') + groupHtml('Fertig', 'done');
+  const keep = tipsFocusKey(), r = $('#observer'), content = groupHtml('Braucht dich', 'waiting') + groupHtml('Fehler', 'error') + groupHtml('Limit', 'limit') + groupHtml('Fertig', 'done');
   r.innerHTML = `<div class="resizer"></div><header><h2>Beobachter</h2><span>${esc(avatarName())}</span>${iconButton('closeObserver', 'x', 'Schließen', 'small')}</header>
-    <div class="avatar-row">${avatarCanvas(48)}<p>${esc(observerSays())}</p></div><div class="tips">${content || '<p class="empty">Gerade gibt es nichts zu melden.</p>'}</div>`;
-  drawIcons(); drawAvatars();
+    <div class="avatar-row">${avatarCanvas(48)}<p>${esc(observerSays())}</p></div><div class="tips">${tipsSectionHtml()}${content || '<p class="empty">Gerade gibt es nichts zu melden.</p>'}</div>`;
+  drawIcons(); drawAvatars(); tipsRestoreFocus(keep);
 }
 function renderObserverPane() { const r = $('#observer'); r.hidden = !observerOpen; if (observerOpen) renderObserver(); }
 $('#observer').addEventListener('click', e => { const h = e.target.closest('[data-goto]')?.dataset.goto; if (h) return focusPane(h); if (e.target.closest('[data-cmd="closeObserver"]')) { observerOpen = false; renderAll(); if (active) focusTerminal(active); } });
