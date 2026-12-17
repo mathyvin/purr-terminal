@@ -1,5 +1,5 @@
 /* Test group: shortcuts for font size and splitting. Runs alone with: npm test -- shortcuts */
-import { launch, T, test, equal, check, makeState, appAlive, quitApp, text, ready, command, focusPane, PROBLEMS, finish } from './shared.mjs';
+import { say, launch, T, test, equal, check, makeState, appAlive, quitApp, text, ready, command, focusPane, PROBLEMS, finish } from './shared.mjs';
 /* ---------- Group 8: shortcuts for font size and splitting ---------- */
 {
   const k = await launch({ dataDir: T + '/ud-shortcuts', state: makeState(['w1'], { id: 'w1' }) }); await k.wait(2500); await ready(k, 'w1');
@@ -7,7 +7,7 @@ import { launch, T, test, equal, check, makeState, appAlive, quitApp, text, read
   const syn = (o, mac = false) => k.js(`(()=>{const v=platform; platform=${JSON.stringify(mac ? 'darwin' : 'win32')}; try { const e = new KeyboardEvent('keydown', ${JSON.stringify(o)}); const r = shortcutOf(e); return r ? (r.command || (r.neighbor && 'neighbor')) : null } finally { platform=v } })()`);
   await test('Shortcuts: terminal font with Ctrl + and Ctrl - in steps of 1 px, limits, Ctrl 0, numeric keypad, US keyboard, saved, terminals follow exactly once', async () => {
     await focusPane(k, 'w1'); await k.js('updateSettings({fontSize:14}); 0'); await k.js(`window.RS=0; TERM.w1.term.onResize(()=>RS++); window.UI0=JSON.stringify([document.querySelector('#topbar').getBoundingClientRect().height, document.querySelector('#sidebar').getBoundingClientRect().width]); 0`);
-    await key('+', 'Equal', 'C'); equal(await k.js('settings.fontSize'), 15, 'Ctrl + (German)'); check((await k.js('document.querySelector("#toast").innerText')).includes('Terminalschrift 15 px'), 'message');
+    await key('+', 'Equal', 'C'); equal(await k.js('settings.fontSize'), 15, 'Ctrl + (German)'); check((await k.js('document.querySelector("#toast").innerText')).includes(say('font.toast', { n: 15 })), 'message');
     await key('=', 'Equal', 'C'); equal(await k.js('settings.fontSize'), 16, 'Ctrl = (US)'); await key('+', 'Equal', 'CS'); equal(await k.js('settings.fontSize'), 17, 'Ctrl+Shift+= (US plus)'); await key('+', 'NumpadAdd', 'C'); equal(await k.js('settings.fontSize'), 18, 'keypad plus');
     await key('-', 'Minus', 'C'); equal(await k.js('settings.fontSize'), 17, 'Ctrl -'); await key('-', 'NumpadSubtract', 'C'); equal(await k.js('settings.fontSize'), 16, 'keypad minus'); await key('0', 'Digit0', 'C'); equal(await k.js('settings.fontSize'), 14, 'Ctrl 0');
     await k.js('updateSettings({fontSize:24}); 0'); await key('=', 'Equal', 'C'); equal(await k.js('settings.fontSize'), 24, 'upper limit'); await k.js('updateSettings({fontSize:11}); 0'); await key('-', 'Minus', 'C'); equal(await k.js('settings.fontSize'), 11, 'lower limit');

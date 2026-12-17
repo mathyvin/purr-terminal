@@ -1,7 +1,7 @@
 /* Test group: continuing the last session after a restart and the approval mode of a new window.
    Stand-ins for claude and codex that only write down their arguments (never the real programs). Runs alone with: npm test -- resume */
 import { rmSync, readdirSync, statSync } from 'node:fs';
-import { launch, mkdirSync, existsSync, readFileSync, writeFileSync, createRequire, T, FOLDER, test, equal, check, makeState, quitApp, ready, command, text, until, finish } from './shared.mjs';
+import { say, useLanguage, launch, mkdirSync, existsSync, readFileSync, writeFileSync, createRequire, T, FOLDER, test, equal, check, makeState, quitApp, ready, command, text, until, finish } from './shared.mjs';
 const rq = createRequire(import.meta.url), R = rq('../resume.js'), { HookServer } = rq('../hooks.js'), { configArgs } = rq('../codex-hook.js');
 const ROOT = T + '/resume', FAKE = ROOT + '/fake', HOME = ROOT + '/home', CLAUDE_OUT = FAKE + '/claude.jsonl', CODEX_OUT = FAKE + '/codex.jsonl';
 rmSync(ROOT, { recursive: true, force: true }); for (const d of [FAKE, HOME]) mkdirSync(d, { recursive: true });
@@ -57,7 +57,7 @@ let a = await launch({ dataDir: DATA, state: STATE, env: ENV }); await a.wait(25
 const UR = {}, TK = {};
 for (const id of ['w1', 'w2', 'w3', 'w4', 'w5']) { await command(a, id, '"U=[" + $env:TERMINAL_HOOK_URL + "] T=[" + $env:TERMINAL_HOOK_TOKEN + "]"'); const m = (await text(a, id)).match(/U=\[(\S+)\] T=\[(\w+)\]/g).at(-1).match(/U=\[(\S+)\] T=\[(\w+)\]/); UR[id] = m[1]; TK[id] = m[2]; }
 const post = (id, ev, body) => fetch(UR[id] + ev, { method: 'POST', headers: { 'X-Terminal-Token': TK[id] }, body: JSON.stringify(body) });
-const head = (c, id) => c.js(`(()=>{const m=document.querySelector('.pane[data-id="${id}"] .head .mode');return {hidden:m.hidden,text:m.innerText.trim(),free:m.classList.contains('free'),color:getComputedStyle(m).color,border:getComputedStyle(m).borderTopColor}})()`);
+const head = (c, id) => c.js(`(()=>{const m=document.querySelector('.pane[data-id="${id}"] .head .mode');return {hidden:m.hidden,text:m.textContent.trim(),free:m.classList.contains('free'),color:getComputedStyle(m).color,border:getComputedStyle(m).borderTopColor}})()`);
 const grey = rgb => { const v = rgb.match(/\d+/g).slice(0, 3).map(Number); return Math.max(...v) - Math.min(...v) <= 24; };
 
 await test('New Claude and Codex windows start as before: no resume, no mode argument', () => {
@@ -66,11 +66,17 @@ await test('New Claude and Codex windows start as before: no resume, no mode arg
 });
 await test('The real mode follows the reports: bypass shows a calm sign in head and sidebar, no amber, and goes away again', async () => {
   await post('w1', 'UserPromptSubmit', { session_id: U[0], prompt: SENT, permission_mode: 'bypassPermissions' }); await a.wait(400);
-  let h = await head(a, 'w1'); equal([h.hidden, h.text, h.free], [false, 'Ohne Nachfragen', true], 'head'); check(grey(h.color) && grey(h.border), 'neutral colors: ' + h.color + ' ' + h.border);
-  const side = await a.js(`document.querySelector('.session[data-id="w1"]').innerText`); check(side.includes('Ohne Nachfragen'), 'sidebar: ' + side); equal((await head(a, 'w2')).hidden, true, 'other windows show nothing');
-  await post('w1', 'PreToolUse', { session_id: U[0], permission_mode: 'acceptEdits', tool_name: 'Bash', tool_input: { command: 'ls' } }); await a.wait(300); h = await head(a, 'w1'); equal([h.hidden, h.text, h.free], [false, 'Änderungen erlaubt', false], 'edits'); check(!(await a.js(`document.querySelector('.session[data-id="w1"]').innerText`)).includes('Ohne Nachfragen'), 'sidebar sign gone');
+  let h = await head(a, 'w1'); equal([h.hidden, h.text, h.free], [false, say('mode.free'), true], 'head'); check(grey(h.color) && grey(h.border), 'neutral colors: ' + h.color + ' ' + h.border);
+  const side = await a.js(`document.querySelector('.session[data-id="w1"]').innerText`); check(side.includes(say('mode.free')), 'sidebar: ' + side); equal((await head(a, 'w2')).hidden, true, 'other windows show nothing');
+  await post('w1', 'PreToolUse', { session_id: U[0], permission_mode: 'acceptEdits', tool_name: 'Bash', tool_input: { command: 'ls' } }); await a.wait(300); h = await head(a, 'w1'); equal([h.hidden, h.text, h.free], [false, say('mode.edits'), false], 'edits'); check(!(await a.js(`document.querySelector('.session[data-id="w1"]').innerText`)).includes(say('mode.free')), 'sidebar sign gone');
   await post('w1', 'PostToolUse', { session_id: U[0], permission_mode: 'default', tool_name: 'Bash', tool_input: { command: 'ls' } }); await a.wait(300); equal((await head(a, 'w1')).hidden, true, 'default shows nothing');
   await post('w1', 'Stop', { session_id: U[0], permission_mode: 'bypassPermissions' }); await a.wait(300); equal((await head(a, 'w1')).free, true, 'bypass again, stays until the end of the session');
+});
+await test('Narrow window: the sign for a window that never asks keeps its symbol and its name, and never pushes the state out of sight', async () => {
+  await post('w1', 'PermissionRequest', { session_id: U[0], permission_mode: 'bypassPermissions', tool_name: 'Bash', tool_input: { command: 'x' } }); await a.wait(300);
+  const look = w => a.js(`(() => { const p = document.querySelector('.pane[data-id="w1"]'); p.style.maxWidth = '${w}'; const m = p.querySelector('.head .mode'), g = p.querySelector('.head .state svg, .head .state .glyph') || p.querySelector('.head .state').firstElementChild, r = g.getBoundingClientRect(), b = p.getBoundingClientRect(), s = m.querySelector('svg').getBoundingClientRect(); const out = [r.width > 0 && r.right <= b.right + .5, s.width > 0 && s.right <= b.right + .5, m.getAttribute('aria-label')]; p.style.maxWidth = ''; return out; })()`);
+  for (const w of ['9rem', '16rem', '28rem']) equal(await look(w), [true, true, say('mode.free')], w + ': state and sign are in sight');
+  await post('w1', 'Stop', { session_id: U[0], permission_mode: 'bypassPermissions' }); await a.wait(200);
 });
 await test('Sessions are noted from the reports; a bad id changes nothing', async () => {
   await post('w2', 'SessionStart', { session_id: U[1], model: 'gpt-x' }); await post('w3', 'SessionStart', { session_id: U[2] }); await post('w4', 'UserPromptSubmit', { session_id: U[3], prompt: SENT }); await post('w5', 'UserPromptSubmit', { session_id: U[4] });
@@ -94,10 +100,10 @@ const card = id => a.js(`document.querySelector('.pane[data-id="${id}"] .offer')
 await test('After a restart nothing starts by itself: every window with a remembered session waits for a click', async () => {
   await a.wait(4000); equal([claudeCalls().length, codexCalls().length], [before.c, before.x], 'no program was started');
   equal(await a.js('Object.keys(TERM)'), [], 'no terminal was started'); equal(await a.js('JSON.stringify(order.map(id=>!!panes[id].offer))'), JSON.stringify([true, true, true, true, true]), 'all five wait');
-  for (const id of ['w1', 'w2', 'w3', 'w5']) { const t = await card(id); check(t.includes('Letzte Sitzung fortsetzen') && t.includes('Neu beginnen') && /\d\d:\d\d/.test(t) && t.includes('Zuletzt benutzt'), id + ': ' + t); }
-  const g = await card('w4'); check(g.includes('gibt es nicht mehr') && g.includes('Neu beginnen') && !g.includes('Letzte Sitzung fortsetzen'), 'gone: ' + g);
-  check((await a.js('document.querySelector(\'.pane[data-id="w2"] .state\').textContent')).includes('Nicht gestartet'), 'state word'); equal(await a.js('document.querySelector(\'.pane[data-id="w2"] .hint\').hidden'), true, 'no hooks hint before the start');
-  check((await a.js('document.querySelector("#topbar").innerText')).includes('Alle fortsetzen'), 'continue all in the top bar');
+  for (const id of ['w1', 'w2', 'w3', 'w5']) { const t = await card(id); check(t.includes(say('resume.go')) && t.includes(say('resume.fresh')) && /\d\d:\d\d/.test(t) && t.includes(say('resume.when', { time: '@@' }).split('@@')[0].trim()), id + ': ' + t); }
+  const g = await card('w4'); check(g.includes(say('resume.gone')) && g.includes(say('resume.fresh')) && !g.includes(say('resume.go')), 'gone: ' + g);
+  check((await a.js('document.querySelector(\'.pane[data-id="w2"] .state\').textContent')).includes(say('resume.state')), 'state word'); equal(await a.js('document.querySelector(\'.pane[data-id="w2"] .hint\').hidden'), true, 'no hooks hint before the start');
+  check((await a.js('document.querySelector("#topbar").innerText')).includes(say('resume.all')), 'continue all in the top bar');
   equal(await a.js('document.activeElement.dataset.cmd + "|" + (document.activeElement.closest(".pane").dataset.id === active)'), 'resumeSession|true', 'continue is preselected in the active window');
   await a.screenshot(ROOT + '/offer.png');
 });
@@ -114,7 +120,7 @@ await test('Start new forgets the remembered session and starts without --resume
 await test('Continue all starts the others with codex resume <id> (hooks included), a gone one stays and offers a new start', async () => {
   const n = codexCalls().length; await a.click('#topbar [data-cmd="resumeAll"]'); check(await until(a, () => codexCalls().length >= n + 2, 20000), 'both started'); const k = codexCalls().slice(n);
   equal(k.map(x => x.argv.slice(-2)).sort(), [['resume', U[1]], ['resume', U[2]]], 'ids'); for (const x of k) equal(x.argv.slice(0, -2), hooksFlat, 'hooks');
-  equal(await a.js('JSON.stringify([panes.w2.offer, panes.w3.offer, !!panes.w4.offer?.gone])'), '[null,null,true]', 'w4 still waits, gone'); check(!(await a.js('document.querySelector("#topbar").innerText')).includes('Alle fortsetzen'), 'button gone');
+  equal(await a.js('JSON.stringify([panes.w2.offer, panes.w3.offer, !!panes.w4.offer?.gone])'), '[null,null,true]', 'w4 still waits, gone'); check(!(await a.js('document.querySelector("#topbar").innerText')).includes(say('resume.all')), 'button gone');
   const c = claudeCalls().length; await a.click('.pane[data-id="w4"] [data-cmd="freshSession"]'); check(await until(a, () => claudeCalls().length > c, 15000), 'w4 fresh'); equal(claudeCalls().at(-1).argv.length, 2, 'no resume');
 });
 await test('The interface cannot slip anything into the command: unknown session, odd modes, extra fields', async () => {
@@ -128,31 +134,37 @@ await test('The interface cannot slip anything into the command: unknown session
 await a.js("['w2','w3','w4','w5'].forEach(id=>closePane(id,true)); 0"); await a.wait(800); await a.js("focusPane('w1')");
 const dlg = () => a.js(`(()=>{const d=document.querySelector('#newDialog');return {open:d.open,modes:[...d.querySelectorAll('[data-approval]')].map(b=>b.innerText+(b.getAttribute('aria-pressed')==='true'?'*':'')),hint:d.querySelector('.mode-hint')?.innerText||'',kinds:[...d.querySelectorAll('[data-kind]')].map(b=>b.innerText+(b.getAttribute('aria-pressed')==='true'?'*':''))}})()`);
 const openDlg = async () => { await a.js('document.querySelector("#newDialog").open&&document.querySelector("#newDialog").close(); openNewDialog(active)'); await a.wait(300); };
-await test('Dialog: "Freigaben" row, Normal preselected, one sentence per choice, the last one warns; Codex has two, Terminal none', async () => {
-  await openDlg(); let d = await dlg(); equal(d.modes, ['Normal*', 'Änderungen erlaubt', 'Automatisch geprüft', 'Ohne Nachfragen'], 'claude row'); check(d.hint.includes('in deinen Claude-Einstellungen'), 'no switch is passed, so the settings decide, and the sentence must not promise questions: ' + d.hint);
-  await a.click('#newDialog [data-approval="free"]'); d = await dlg(); equal(d.modes[3], 'Ohne Nachfragen*', 'selected'); check(d.hint.includes('Claude darf fast alles sofort ausführen, auch löschen. Am besten nur in Projekten, die committet sind.'), d.hint);
-  await a.screenshot(ROOT + '/dialog.png');
-  await a.click('#newDialog [data-kind="codex"]'); d = await dlg(); equal(d.modes, ['Normal*', 'Automatisch geprüft'], 'codex row, back to normal'); await a.click('#newDialog [data-kind="terminal"]'); equal((await dlg()).modes, [], 'terminal has no row');
-  await a.click('#newDialog [data-kind="claude"]'); equal((await dlg()).modes[0], 'Normal*', 'normal after switching');
+await test('Dialog: the approvals row, Normal preselected, one sentence per choice, the last one warns; Codex has two, Terminal none', async () => {
+  /* the two sentences that matter are checked word for word, in both languages: "Normal" must not promise questions, "No questions" must warn */
+  const WORDING = { en: { normal: 'in your Claude settings', free: 'Claude may run almost anything right away, including deleting. Best used only in projects where everything is committed.' }, de: { normal: 'in deinen Claude-Einstellungen', free: 'Claude darf fast alles sofort ausführen, auch löschen. Am besten nur in Projekten, die committet sind.' } };
+  let d;
+  for (const lang of ['en', 'de']) {
+    await useLanguage(a, lang); await openDlg(); d = await dlg(); equal(d.modes, [say('mode.normal', {}, lang) + '*', say('mode.edits', {}, lang), say('mode.auto', {}, lang), say('mode.free', {}, lang)], lang + ': claude row'); check(d.hint.includes(WORDING[lang].normal), lang + ': no switch is passed, so the settings decide, and the sentence must not promise questions: ' + d.hint);
+    await a.click('#newDialog [data-approval="free"]'); d = await dlg(); equal(d.modes[3], say('mode.free', {}, lang) + '*', lang + ': selected'); check(d.hint.includes(WORDING[lang].free), lang + ': ' + d.hint);
+    if (lang === 'de') await a.screenshot(ROOT + '/dialog.png');
+  }
+  await useLanguage(a, 'en'); await a.js('document.querySelector("#newDialog").close(); 0'); await openDlg();
+  await a.click('#newDialog [data-kind="codex"]'); d = await dlg(); equal(d.modes, [say('mode.normal') + '*', say('mode.auto')], 'codex row, back to normal'); await a.click('#newDialog [data-kind="terminal"]'); equal((await dlg()).modes, [], 'terminal has no row');
+  await a.click('#newDialog [data-kind="claude"]'); equal((await dlg()).modes[0], say('mode.normal') + '*', 'normal after switching');
 });
 await test('Never remembered: after reopening, after splitting and after opening a window the choice is Normal again', async () => {
-  await a.click('#newDialog [data-approval="free"]'); await a.js('document.querySelector("#newDialog").close()'); await a.wait(200); await openDlg(); equal((await dlg()).modes[0], 'Normal*', 'reopened');
-  await a.click('#newDialog [data-approval="free"]'); await a.js('document.querySelector("#newDialog").close(); openNewDialog(active, "x")'); await a.wait(300); equal((await dlg()).modes[0], 'Normal*', 'split question');
+  await a.click('#newDialog [data-approval="free"]'); await a.js('document.querySelector("#newDialog").close()'); await a.wait(200); await openDlg(); equal((await dlg()).modes[0], say('mode.normal') + '*', 'reopened');
+  await a.click('#newDialog [data-approval="free"]'); await a.js('document.querySelector("#newDialog").close(); openNewDialog(active, "x")'); await a.wait(300); equal((await dlg()).modes[0], say('mode.normal') + '*', 'split question');
   await a.js('document.querySelector("#newDialog").close()');
 });
 const newClaude = async (mode) => { const n = claudeCalls().length, ids = await a.js('order.length'); await openDlg(); if (mode) await a.click(`#newDialog [data-approval="${mode}"]`); await a.click('#newDialog [data-same]'); check(await until(a, () => claudeCalls().length > n, 15000), 'started ' + mode); const k = claudeCalls().at(-1); await a.js('closePane(order.at(-1), true); 0'); await a.wait(500); return k.argv.slice(2); };
-await test('Enter on the freshly opened dialog opens a normal window, even after "Ohne Nachfragen" was chosen before', async () => {
+await test('Enter on the freshly opened dialog opens a normal window, even after "No questions" was chosen before', async () => {
   await openDlg(); await a.click('#newDialog [data-approval="free"]'); await a.js('document.querySelector("#newDialog").close()'); await a.wait(200);
   const n = claudeCalls().length; await openDlg(); await a.press('Enter'); check(await until(a, () => claudeCalls().length > n, 15000), 'started'); equal(claudeCalls().at(-1).argv.slice(2), [], 'no mode argument'); await a.js('closePane(order.at(-1), true); 0'); await a.wait(500);
 });
 await test('Each Claude mode gives exactly its arguments', async () => {
   equal(await newClaude(null), [], 'normal'); equal(await newClaude('edits'), ['--permission-mode', 'acceptEdits'], 'edits'); equal(await newClaude('auto'), ['--permission-mode', 'auto'], 'auto'); equal(await newClaude('free'), ['--permission-mode', 'bypassPermissions'], 'free');
 });
-await test('Codex: Normal gives the hooks only, "Automatisch geprüft" adds --approve-for-me', async () => {
+await test('Codex: Normal gives the hooks only, "Checked automatically" adds --approve-for-me', async () => {
   const run = async mode => { const n = codexCalls().length; await openDlg(); await a.click('#newDialog [data-kind="codex"]'); if (mode) await a.click(`#newDialog [data-approval="${mode}"]`); await a.click('#newDialog [data-same]'); check(await until(a, () => codexCalls().length > n, 15000), 'started'); const k = codexCalls().at(-1); await a.js('closePane(order.at(-1), true); 0'); await a.wait(500); return k.argv; };
   equal(await run(null), hooksFlat, 'normal'); equal(await run('auto'), [...hooksFlat, '--approve-for-me'], 'auto');
 });
-await test('After the window with "Ohne Nachfragen" was opened and the app quit, nothing of it is saved and the window starts normal', async () => {
+await test('After the window with "No questions" was opened and the app quit, nothing of it is saved and the window starts normal', async () => {
   const n = claudeCalls().length; await openDlg(); await a.click('#newDialog [data-approval="free"]'); await a.click('#newDialog [data-same]'); check(await until(a, () => claudeCalls().length > n, 15000), 'started'); await a.wait(800);
   await quitApp(a); for (const f of ['state.json', 'resume.json']) { const s = existsSync(DATA + '/' + f) ? readFileSync(DATA + '/' + f, 'utf8') : ''; check(!/bypass|free|permission/i.test(s), f + ' mentions the mode'); }
   const m = claudeCalls().length; a = await launch({ dataDir: DATA, clean: false, env: ENV }); await a.wait(3000); check(await until(a, () => claudeCalls().length >= m + 1, 20000), 'the window without a memory starts'); await a.wait(1000); equal(claudeCalls().slice(m).map(k => k.argv.length), [2], 'one start, no mode argument after the restart'); equal(await a.js('!!panes.w1.offer'), true, 'the window with a memory waits');
@@ -168,8 +180,12 @@ const m0 = claudeCalls().length;
 a = await launch({ dataDir: T + '/ud-resume-foreign', state: FSTATE, env: ENV, prepare: d => writeFileSync(d + '/resume.json', JSON.stringify({ v: 1, panes: { w1: e(BAD), w2: e(U[0], { mode: 'free', launch: ['--evil'] }), w3: e(U[0], { at: now + 3600000 }), w4: e(U[0] + '\n'), 'w5; x': e(U[0]) } })) });
 await test('The time on the card: today only the time, in the last days the weekday, before that the date', async () => {
   check(await until(a, () => a.js('typeof pastText === "function"')), 'the page is loaded');
-  const t = await a.js(`[0, 2, 20].map(d => { const x = new Date(); x.setDate(x.getDate() - d); x.setHours(0, 0, 5, 0); return [pastText(x.getTime() / 1000), x.toLocaleDateString('de-DE', { weekday: 'long' }), x.getDate() + '. ' + x.toLocaleDateString('de-DE', { month: 'long' })]; })`);
-  equal([t[0][0], t[1][0], t[2][0]], ['00:00', t[1][1] + ' 00:00', t[2][2] + ' 00:00'], 'times');
+  for (const [lang, locale, join] of [['en', 'en-GB', ' '], ['de', 'de-DE', '. ']]) { /* the format follows the language: the 24-hour clock in both, the day before the month in both */
+    await useLanguage(a, lang);
+    const t = await a.js(`[0, 2, 20].map(d => { const x = new Date(); x.setDate(x.getDate() - d); x.setHours(0, 0, 5, 0); return [pastText(x.getTime() / 1000), x.toLocaleDateString('${locale}', { weekday: 'long' }), x.getDate() + '${join}' + x.toLocaleDateString('${locale}', { month: 'long' })]; })`);
+    equal([t[0][0], t[1][0], t[2][0]], ['00:00', t[1][1] + ' 00:00', t[2][2] + ' 00:00'], lang + ': times');
+  }
+  await useLanguage(a, 'en');
 });
 await test('A foreign resume.json: bad ids and times are dropped, a good entry offers, extra fields never reach the command', async () => {
   check(await until(a, () => claudeCalls().length >= m0 + 3, 20000), 'three windows started'); await a.wait(1500); equal(claudeCalls().length, m0 + 3, 'exactly three'); for (const k of claudeCalls().slice(m0)) equal(k.argv.length, 2, 'normal start');

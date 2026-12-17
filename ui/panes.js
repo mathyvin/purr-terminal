@@ -1,12 +1,17 @@
 'use strict';
 /* Panes on the stage: building, arranging, dividers, reordering, splitting, closing. */
 const iconButton = (command, icon, text, extra = '') => `<button class="icon-btn ${extra}" data-cmd="${command}" data-tip="${esc(text)}" aria-label="${esc(text)}">${ic(icon)}</button>`;
+/* The texts of a pane's header buttons, set on every update so that they follow the language */
+function paneTexts(e) {
+  const set = (sel, key) => { const b = e.querySelector(sel); if (!b) return; const t = tx(key); b.dataset.tip = t; b.setAttribute('aria-label', t); };
+  set('.head-icon', 'icon.change'); set('[data-cmd="splitRight"]', 'pane.splitRight'); set('[data-cmd="splitDown"]', 'pane.splitDown'); set('[data-cmd="close"]', 'common.close');
+}
 const pixelIcon = id => `<canvas class="pixel" width="12" height="12" data-icon="${id}" aria-hidden="true"></canvas>`;
 
 function buildPane(id) {
   const e = document.createElement('section'); e.className = 'pane'; e.dataset.id = id;
-  e.innerHTML = `<header class="head"><button class="head-icon" data-cmd="pickIcon" data-tip="${esc(tx('icon.change'))}" aria-label="${esc(tx('icon.change'))}" aria-haspopup="dialog">${pixelIcon(id)}</button><h2></h2><span class="meta kind" hidden></span><span class="topic" hidden></span><span class="meta branch" hidden></span><span class="mode" hidden></span><div class="state"></div><button class="chip num" data-tip="Subagents laufen" hidden></button>
-    <div class="tools">${iconButton('splitRight', 'square-split-horizontal', 'Nach rechts teilen', 'small')}${iconButton('splitDown', 'square-split-vertical', 'Nach unten teilen', 'small')}${iconButton('maximize', 'maximize-2', 'Maximieren', 'small')}${iconButton('close', 'x', 'Schließen', 'small')}</div></header>
+  e.innerHTML = `<header class="head"><button class="head-icon" data-cmd="pickIcon" aria-haspopup="dialog">${pixelIcon(id)}</button><h2></h2><span class="meta kind" hidden></span><span class="topic" hidden></span><span class="meta branch" hidden></span><span class="mode" hidden></span><div class="state"></div><button class="chip num" hidden></button>
+    <div class="tools">${iconButton('splitRight', 'square-split-horizontal', '', 'small')}${iconButton('splitDown', 'square-split-vertical', '', 'small')}${iconButton('maximize', 'maximize-2', '', 'small')}${iconButton('close', 'x', '', 'small')}</div></header>
     <div class="body"><div class="offer" hidden></div><div class="term"></div></div>
     <footer class="foot" hidden><span class="hint" role="status" hidden></span><span class="spacer"></span><button class="meta changes" data-cmd="changes" hidden></button><span class="meta model" hidden></span><span class="context" hidden></span></footer>`;
   /* A click that only fetches the pane should trigger nothing in the terminal */
@@ -22,13 +27,13 @@ function updatePane(id) {
   e.className = `pane s-${f.state}${id === active ? ' active' : ''}${maximized === id ? ' maximized' : ''}${concealed ? ' gone' : ''}${f.alive === false ? ' ended' : ''}`;
   const kd = e.querySelector('.kind'); kd.hidden = !(f.kind === 'codex' || f.kind === 'claude' && order.some(o => panes[o]?.kind === 'codex')); /* only where it tells something apart: without a Codex window nothing is labelled */ kd.textContent = f.kind === 'codex' ? tx('kind.codex') : tx('kind.claude');
   const topic = topicOf(f); e.setAttribute('aria-label', `${f.name}${topic ? ', ' + topic : ''}, ${stateText(f)}`);
-  const h2 = e.querySelector('h2'); h2.textContent = f.name; h2.dataset.tip = f.folder;
-  const md = e.querySelector('.mode'), mt = modeText(f.mode); md.hidden = !mt; md.className = 'mode'; md.classList.toggle('free', f.mode === 'bypassPermissions'); md.innerHTML = mt ? (f.mode === 'bypassPermissions' ? ic('triangle-alert', 'sm') : '') + `<span>${esc(mt)}</span>` : ''; md.dataset.tip = f.mode === 'bypassPermissions' ? tx('mode.free.tip') : mt;
+  const h2 = e.querySelector('h2'); h2.textContent = f.name; h2.dataset.tip = f.folder; paneTexts(e);
+  const md = e.querySelector('.mode'), mt = modeText(f.mode); md.hidden = !mt; md.className = 'mode'; md.classList.toggle('free', f.mode === 'bypassPermissions'); md.innerHTML = mt ? (f.mode === 'bypassPermissions' ? ic('triangle-alert', 'sm') : '') + `<span>${esc(mt)}</span>` : ''; md.dataset.tip = f.mode === 'bypassPermissions' ? tx('mode.free.tip') : mt; if (mt) { md.setAttribute('role', 'img'); md.setAttribute('aria-label', mt); }
   renderOffer(e, f);
   const tp = e.querySelector('.topic'); tp.hidden = !topic; tp.textContent = topic; tp.dataset.tip = topic;
   e.querySelector('.state').innerHTML = `${glyph(f.state)}<span class="word num">${f.offer ? esc(tx('resume.state')) : STATES[f.state].word}${quiet(f.state) || f.offer ? '' : `<span class="duration"> · ${esc(durationOf(f))}</span>`}</span>`;
-  const ch = e.querySelector('.chip'); ch.hidden = !f.agents; ch.innerHTML = `${ic('bot', 'sm')}<span>${f.agents}</span>`; ch.dataset.tip2 = plural(f.agents, 'Subagent läuft', 'Subagents laufen'); ch.setAttribute('aria-label', ch.dataset.tip2);
-  const g = e.querySelector('[data-cmd="maximize"]'); g.innerHTML = ic(maximized === id ? 'minimize-2' : 'maximize-2'); g.dataset.tip = maximized === id ? 'Zurück zum Layout' : 'Maximieren'; g.setAttribute('aria-label', g.dataset.tip);
+  const ch = e.querySelector('.chip'); ch.hidden = !f.agents; ch.innerHTML = `${ic('bot', 'sm')}<span>${f.agents}</span>`; ch.dataset.tip = tx('pane.agents'); ch.dataset.tip2 = plural(f.agents, 'pane.agents'); ch.setAttribute('aria-label', ch.dataset.tip2);
+  const g = e.querySelector('[data-cmd="maximize"]'); g.innerHTML = ic(maximized === id ? 'minimize-2' : 'maximize-2'); g.dataset.tip = tx(maximized === id ? 'pane.restore' : 'pane.maximize'); g.setAttribute('aria-label', g.dataset.tip);
   renderFooter(e, f);
   drawIcons(id);
 }
@@ -38,7 +43,7 @@ const modeText = m => m && m !== 'default' ? tx('mode.real.' + m) : '';
 /* After a restart: a calm card instead of a terminal. Nothing is started before a click, the keys of the card never reach a shell. */
 function renderOffer(e, f) {
   const box = e.querySelector('.offer'), o = f.offer; box.hidden = !o; e.querySelector('.term').hidden = !!o;
-  const sig = o ? JSON.stringify([o.at, !!o.gone, f.label]) : ''; if (box._sig === sig) return; box._sig = sig;
+  const sig = o ? JSON.stringify([o.at, !!o.gone, f.label, textLanguage()]) : ''; if (box._sig === sig) return; box._sig = sig;
   if (!o) { box.innerHTML = ''; return; }
   box.innerHTML = o.gone
     ? `<p class="offer-text">${esc(tx('resume.gone'))}</p><div class="actions"><button class="btn main" data-cmd="freshSession">${esc(tx('resume.fresh'))}</button></div>`
@@ -61,23 +66,23 @@ async function continueAll() { for (const id of offerIds()) { if (panes[id]?.off
 /* ---------- Footer: only for panes with Claude data, at most one terminal line high ---------- */
 /* Context as a ring. Stays neutral, gets lighter and stronger from 80 %. */
 const ring = p => `<svg class="ring${p >= 80 ? ' full' : ''}" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6"/><circle cx="8" cy="8" r="6" pathLength="100" stroke-dasharray="${p} 100" transform="rotate(-90 8 8)"/></svg>`;
-const formatNumber = n => Math.round(n).toLocaleString('de-DE');
+const formatNumber = n => Math.round(n).toLocaleString(textLocale());
 function contextTexts(k) {
   const p = Math.round(k.pct), tokens = k.tokens ?? (k.size ? k.size * k.pct / 100 : null);
-  const detail = k.size && tokens !== null ? `Rund ${formatNumber(Math.round(tokens / 1000) * 1000)} von ${formatNumber(k.size)} Token. Gilt nur für diese Session.` : 'Gilt nur für diese Session.';
-  return { p, tip: `Kontext zu ${p} % belegt`, detail };
+  const detail = k.size && tokens !== null ? tx('foot.context.detail', { used: formatNumber(Math.round(tokens / 1000) * 1000), size: formatNumber(k.size) }) : tx('foot.context.only');
+  return { p, tip: tx('foot.context.tip', { p }), detail };
 }
 function renderFooter(e, f) {
   const claude = !!(f.model || f.context), foot = e.querySelector('.foot'), wasHidden = foot.hidden;
   const withBranch = settings.showBranch && !!f.branch, withModel = settings.showModel && !!f.model, withContext = settings.showContext && !!f.context, unknownHooks = f.kind === 'codex' && f.state === 'unknown' && f.alive !== false && !f.offer, withHint = !!(f.guard || f.alive === false || unknownHooks);
-  const z = e.querySelector('.branch'); z.hidden = !withBranch; z.innerHTML = withBranch ? `${ic('git-branch', 'sm')}<span>${esc(f.branch)}</span>` : ''; z.dataset.tip = 'Git-Branch';
+  const z = e.querySelector('.branch'); z.hidden = !withBranch; z.innerHTML = withBranch ? `${ic('git-branch', 'sm')}<span>${esc(f.branch)}</span>` : ''; z.dataset.tip = tx('foot.branch');
   const withChanges = claude && settings.showChanges && !!f.changes, chg = e.querySelector('.changes'); chg.hidden = !withChanges;
-  if (withChanges && f.changes.error) { chg.textContent = '?'; chg.dataset.tip = 'Änderungen: Konnte nicht gelesen werden'; chg.dataset.tip2 = 'Git hat nicht rechtzeitig oder gar nicht geantwortet.'; chg.setAttribute('aria-label', chg.dataset.tip); }
-  else if (withChanges) { const atLeast = f.changes.atLeast; chg.textContent = `${atLeast ? 'mind. ' : ''}+${f.changes.plus}${f.changes.minus ? ` −${f.changes.minus}` : ''}`; chg.dataset.tip = `Noch nicht committet: ${atLeast ? 'mindestens ' : ''}${plural(f.changes.fileCount, 'Datei', 'Dateien')}`; chg.dataset.tip2 = atLeast ? 'Eine Grenze wurde erreicht, es sind mindestens so viele.' : 'Zählt auch deine eigenen Änderungen.'; chg.setAttribute('aria-label', `${chg.dataset.tip}, ${atLeast ? 'mindestens ' : ''}${f.changes.plus} Zeilen neu, ${f.changes.minus} entfernt`); }
-  const m = e.querySelector('.model'); m.hidden = !withModel; m.textContent = withModel ? f.model : ''; m.dataset.tip = 'Modell';
+  if (withChanges && f.changes.error) { chg.textContent = '?'; chg.dataset.tip = tx('foot.changes.err'); chg.dataset.tip2 = tx('foot.changes.err2'); chg.setAttribute('aria-label', chg.dataset.tip); }
+  else if (withChanges) { const atLeast = f.changes.atLeast; chg.textContent = `${atLeast ? tx('foot.atLeast') : ''}+${f.changes.plus}${f.changes.minus ? ` −${f.changes.minus}` : ''}`; chg.dataset.tip = tx(atLeast ? 'foot.changes.tip.atLeast' : 'foot.changes.tip', { files: plural(f.changes.fileCount, 'count.files') }); chg.dataset.tip2 = tx(atLeast ? 'foot.changes.limit' : 'foot.changes.own'); chg.setAttribute('aria-label', tx(atLeast ? 'foot.changes.aria.atLeast' : 'foot.changes.aria', { tip: chg.dataset.tip, plus: f.changes.plus, minus: f.changes.minus })); }
+  const m = e.querySelector('.model'); m.hidden = !withModel; m.textContent = withModel ? f.model : ''; m.dataset.tip = tx('foot.model');
   const k = e.querySelector('.context'); k.hidden = !withContext;
   if (withContext) { const t = contextTexts(f.context); k.innerHTML = `${ring(t.p)}<span class="meta">${t.p} %</span>`; k.dataset.tip = t.tip; k.dataset.tip2 = t.detail; k.setAttribute('role', 'img'); k.setAttribute('aria-label', `${t.tip}. ${t.detail}`); } else k.innerHTML = '';
-  const h = e.querySelector('.hint'); h.hidden = !withHint; h.textContent = f.alive === false ? 'Sitzung beendet' : f.guard ? 'Freigabe wartet, Eingabe kurz angehalten' : tx('codex.hint.hooks');
+  const h = e.querySelector('.hint'); h.hidden = !withHint; h.textContent = f.alive === false ? tx('foot.ended') : f.guard ? tx('foot.guard') : tx('codex.hint.hooks');
   foot.hidden = !(withChanges || withModel || withContext || withHint); if (wasHidden !== foot.hidden) fitSoon(f.id); /* the footer changes the height of the terminal */
 }
 
@@ -104,11 +109,11 @@ function arrange(instant) {
   if (maximized && el[maximized]) rects[maximized] = { x: 0, y: 0, w: W, h: H };
   for (const [id, r] of Object.entries(rects)) if (el[id]) Object.assign(el[id].style, { left: r.x + 'px', top: r.y + 'px', width: r.w + 'px', height: r.h + 'px' });
   const prev = $$('.handle');
-  handles.forEach((g, i) => { const d = prev[i] || newHandle(); d._g = g; d.className = `handle ${g.n.dir}${d._active ? ' active' : ''}`; d.hidden = !!maximized; d.setAttribute('aria-orientation', g.n.dir === 'x' ? 'vertical' : 'horizontal'); d.setAttribute('aria-valuenow', Math.round(g.n.r * 100)); Object.assign(d.style, { left: g.x + 'px', top: g.y + 'px', width: g.w + 'px', height: g.h + 'px' }); });
+  handles.forEach((g, i) => { const d = prev[i] || newHandle(); d._g = g; d.className = `handle ${g.n.dir}${d._active ? ' active' : ''}`; d.hidden = !!maximized; d.setAttribute('aria-label', tx('pane.resize')); d.setAttribute('aria-orientation', g.n.dir === 'x' ? 'vertical' : 'horizontal'); d.setAttribute('aria-valuenow', Math.round(g.n.r * 100)); Object.assign(d.style, { left: g.x + 'px', top: g.y + 'px', width: g.w + 'px', height: g.h + 'px' }); });
   prev.slice(handles.length).forEach(d => d.remove()); fitAllSoon(); /* sizes have changed: do not wait for the ResizeObserver */
 }
 function newHandle() {
-  const d = document.createElement('div'); d.tabIndex = 0; d.setAttribute('role', 'separator'); d.setAttribute('aria-label', 'Größe ändern'); $('#stage').append(d);
+  const d = document.createElement('div'); d.tabIndex = 0; d.setAttribute('role', 'separator'); $('#stage').append(d);
   const setRatio = v => { d._g.n.r = clamp(v, .12, .88); layout = null; arrange(true); };
   d.onpointerdown = e => {
     d.setPointerCapture(e.pointerId); d._active = true; $('#stage')._dragging = true; d.classList.add('active'); const q = $('#stage').getBoundingClientRect();
@@ -132,7 +137,7 @@ function splitSpot(target, dir) {
   return null;
 }
 async function openPane(folder, kind, target = null, dir = null, id = 'w' + (counter + 1), before = false, mode = 'normal') {
-  let spot = null; if (tree) { spot = splitSpot(target, dir); if (!spot) { toast('Zu wenig Platz für ein weiteres Terminal'); return null; } }
+  let spot = null; if (tree) { spot = splitSpot(target, dir); if (!spot) { toast(tx('pane.noRoom')); return null; } }
   counter++; rememberFolder(folder); rememberLayout(); ensureIcon(folder);
   panes[id] = { id, folder, project: folder, kind, name: projectName(folder), icon: iconOfProject(folder), label: '', topic: '', state: kind === 'codex' ? 'unknown' : 'ready', since: Date.now(), agents: 0, branch: '', model: '', context: null, changes: null, alive: true };
   order.push(id); maximized = null;
@@ -143,7 +148,7 @@ async function openPane(folder, kind, target = null, dir = null, id = 'w' + (cou
 const splitPane = (id, dir) => panes[id] && openPane(panes[id].folder, panes[id].kind, id, dir);
 async function closePane(id, force) {
   const f = panes[id]; if (!f) return;
-  if (!force && f.alive !== false && (await bridge.isRunning(id)) !== false) { if (!await ask({ title: `${f.name}${topicOf(f) ? ` (${topicOf(f)})` : ''} schließen?`, text: f.kind === 'claude' ? 'In diesem Fenster läuft noch Claude oder ein anderer Befehl. Beim Schließen wird alles darin beendet.' : f.kind === 'codex' ? tx('codex.close') : 'In diesem Fenster läuft noch ein Befehl. Beim Schließen wird er beendet.', yes: 'Schließen', no: 'Abbrechen' })) return focusTerminal(id); }
+  if (!force && f.alive !== false && (await bridge.isRunning(id)) !== false) { if (!await ask({ title: tx('pane.close.title', { name: `${f.name}${topicOf(f) ? ` (${topicOf(f)})` : ''}` }), text: f.kind === 'claude' ? tx('pane.close.claude') : f.kind === 'codex' ? tx('codex.close') : tx('pane.close.shell'), yes: tx('common.close'), no: tx('common.cancel') })) return focusTerminal(id); }
   rememberLayout(); bridge.end(id); TERM[id]?.term.dispose(); delete TERM[id];
   tree = replaceNode(tree, id, () => null); order = order.filter(x => x !== id); layout = null; if (maximized === id) maximized = null;
   el[id]?.remove(); delete el[id]; delete panes[id]; clearTimeout(animations[id]);

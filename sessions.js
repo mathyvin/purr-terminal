@@ -7,6 +7,7 @@ const { execFile, execFileSync } = require('node:child_process');
 const { branchOf } = require('./git');
 const { configArgs, PLAIN_COMMANDS } = require('./codex-hook');
 const { SAFE_ARG } = require('./resume');
+const { textIn } = require('./ui/texts.js');
 
 const WIN = process.platform === 'win32';
 /* inherited from a surrounding Claude session: must not reach the new shell */
@@ -25,10 +26,10 @@ function windowsShell() {
 }
 /* The function claude calls the real executable with our settings file. That way a claude typed by hand reports too. */
 const PS_CWD = `$global:__tk = $env:TERMINAL_OSC; Remove-Item Env:TERMINAL_OSC -ErrorAction SilentlyContinue; function global:__tReport { try { $p = $ExecutionContext.SessionState.Path.CurrentFileSystemLocation.ProviderPath; if ($p -and $global:__tk) { [Console]::Out.Write("$([char]27)]7777;$($global:__tk);$([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($p)))$([char]7)") } } catch {} }; $global:__tOrig = $function:prompt; function global:prompt { $r = & $global:__tOrig; __tReport; $r }; `;
-const PS_FUNCTION = PS_CWD + `function claude { __tReport; $c = Get-Command claude -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1; if (-not $c) { Write-Host 'claude wurde nicht gefunden.'; return }; & $c.Source --settings $env:TERMINAL_SETTINGS @args }`;
+const PS_FUNCTION = PS_CWD + `function claude { __tReport; $c = Get-Command claude -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1; if (-not $c) { Write-Host '@@NOT_FOUND_claude@@'; return }; & $c.Source --settings $env:TERMINAL_SETTINGS @args }`;
 /* codex does the same with its hooks (-c, nothing is written to ~/.codex). Subcommands such as exec or login stay as typed. The folder with codex-hook is only on the PATH of this one call.
    NoDefaultCurrentDirectoryInExePath is a security matter: without it cmd.exe looks in the current folder first, and a foreign project with a file codex-hook.cmd in it would get it executed. */
-const PS_CODEX = `function codex { __tReport; $c = Get-Command codex -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1; if (-not $c) { Write-Host 'codex wurde nicht gefunden.'; return }; if ($args.Count -gt 0 -and @(${PLAIN_COMMANDS.map(x => `'${x}'`).join(',')}) -contains [string]$args[0]) { & $c.Source @args; return }; $h = @(${configArgs().map(a => `'-c', "${a}"`).join(', ')}); $p = $env:PATH; $n = $env:NoDefaultCurrentDirectoryInExePath; $env:PATH = $env:TERMINAL_HOOK_BIN + ';' + $p; $env:NoDefaultCurrentDirectoryInExePath = '1'; try { & $c.Source @h @args } finally { $env:PATH = $p; $env:NoDefaultCurrentDirectoryInExePath = $n } }`;
+const PS_CODEX = `function codex { __tReport; $c = Get-Command codex -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1; if (-not $c) { Write-Host '@@NOT_FOUND_codex@@'; return }; if ($args.Count -gt 0 -and @(${PLAIN_COMMANDS.map(x => `'${x}'`).join(',')}) -contains [string]$args[0]) { & $c.Source @args; return }; $h = @(${configArgs().map(a => `'-c', "${a}"`).join(', ')}); $p = $env:PATH; $n = $env:NoDefaultCurrentDirectoryInExePath; $env:PATH = $env:TERMINAL_HOOK_BIN + ';' + $p; $env:NoDefaultCurrentDirectoryInExePath = '1'; try { & $c.Source @h @args } finally { $env:PATH = $p; $env:NoDefaultCurrentDirectoryInExePath = $n } }`;
 const SH_CODEX = `codex() { __t_report; case "$1" in ${PLAIN_COMMANDS.join('|')}) command codex "$@";; *) PATH="$TERMINAL_HOOK_BIN:$PATH" command codex ${configArgs().map(a => `-c "${a}"`).join(' ')} "$@";; esac; }`;
 
 class Sessions {
@@ -74,11 +75,13 @@ class Sessions {
   }
   /* Executable and arguments of the shell. Untested on macOS.
      launch: the arguments the program is started with (continuing or approval mode). They come from resume.js and are checked again here: letters, digits and hyphens only, each one in single quotes. The start goes through the same functions claude and codex, so hooks and status line apply. */
-  shell(kind, launch = []) {
+  shell(kind, launch = [], language = 'en') {
     if (!Array.isArray(launch) || launch.length > 6 || !launch.every(a => typeof a === 'string' && SAFE_ARG.test(a))) throw new Error('unsafe launch arguments');
     const tail = launch.map(a => " '" + a + "'").join('');
     if (WIN) {
-      const script = PS_FUNCTION + PS_CODEX + (kind === 'claude' ? '; claude' + tail : kind === 'codex' ? '; codex' + tail : '');
+      /* the message "not found" is in the language of the window at its start (the text of the Codex hooks does not depend on it) */
+      const notFound = name => textIn(language === 'de' ? 'de' : 'en', 'shell.notFound', { name }).replace(/'/g, "''");
+      const script = (PS_FUNCTION + PS_CODEX).replace('@@NOT_FOUND_claude@@', notFound('claude')).replace('@@NOT_FOUND_codex@@', notFound('codex')) + (kind === 'claude' ? '; claude' + tail : kind === 'codex' ? '; codex' + tail : '');
       return { file: windowsShell(), args: ['-NoLogo', '-NoExit', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], env: {} };
     }
     const sh = process.env.SHELL || '/bin/zsh', cwdHook = '__t_key="$TERMINAL_OSC"; unset TERMINAL_OSC; __t_report() { printf \'\\033]7777;%s;%s\\007\' "$__t_key" "$(printf %s "$PWD" | base64 | tr -d \'\\n\')"; }; ' + (/zsh$/.test(process.env.SHELL || '/bin/zsh') ? 'precmd_functions+=(__t_report); ' : 'PROMPT_COMMAND="__t_report${PROMPT_COMMAND:+;$PROMPT_COMMAND}"; '), /* macOS and Linux: untested */
@@ -91,14 +94,14 @@ class Sessions {
     const rc = path.join(this.shellDir, 'bashrc'); fs.writeFileSync(rc, `[ -f "$HOME/.bashrc" ] && source "$HOME/.bashrc"\n${fn}${start}`);
     return { file: sh, args: ['--rcfile', rc, '-i'], env: {} };
   }
-  start(id, { folder, kind, cols, rows, launch }, hooks, settings) {
+  start(id, { folder, kind, cols, rows, launch, language }, hooks, settings) {
     let st; try { st = fs.statSync(folder); } catch {}
-    if (!st || !st.isDirectory()) return { ok: false, error: 'Der Ordner ist nicht mehr da.' };
+    if (!st || !st.isDirectory()) return { ok: false, error: 'folderGone' };
     try { this.writeHookLauncher(); } catch {} /* for every window: codex can be typed by hand anywhere */
-    let s; try { s = this.shell(kind, launch); } catch (e) { return { ok: false, error: 'Ungültige Angaben.' }; }
+    let s; try { s = this.shell(kind, launch, language); } catch (e) { return { ok: false, error: 'invalid' }; }
     let p; try {
       p = pty.spawn(s.file, s.args, { name: 'xterm-256color', cols: cols, rows: rows, cwd: folder, env: { ...this.environment(id, hooks, settings), ...s.env }, useConpty: true });
-    } catch (e) { return { ok: false, error: 'Die Shell ließ sich nicht starten: ' + e.message }; }
+    } catch (e) { return { ok: false, error: 'shell', detail: String(e.message).slice(0, 300) }; }
     let markEnded; const e = { ended: new Promise(ok => { markEnded = ok; }), markEnded: () => markEnded(), done: false, pty: p, buffer: '', timer: null, closed: false, pending: 0, paused: false, lastInput: 0, lastAttempt: 0, guard: false, hint: false };
     const flush = () => { e.timer = null; if (e.buffer) { const d = e.buffer; e.buffer = ''; e.pending += d.length; this.send('data', id, d); if (e.pending > HIGH_WATER && !e.paused) { e.paused = true; try { p.pause(); } catch {} } } };
     p.onData(d => { e.buffer += d; if (!e.timer) e.timer = setTimeout(flush, FLUSH_MS); });

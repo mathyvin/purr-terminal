@@ -13,7 +13,7 @@ const observerIs = v => observerView === v;
 
 /* A key with a variant for a count of 1: "name.one" if it exists */
 function diagTx(key, params = {}) { return params.n === 1 && TEXTS[key + '.one'] ? tx(key + '.one', params) : tx(key, params); }
-const diagNum = n => Number(n).toLocaleString('de-DE');
+const diagNum = n => Number(n).toLocaleString(textLocale());
 const diagTime = at => clockTime(Math.ceil(at / 1000));
 function diagDuration(minutes) { const h = Math.floor(minutes / 60), m = minutes % 60; return h ? `${h} ${tx('diag.unit.h')} ${m} ${tx('diag.unit.min')}` : `${m} ${tx('diag.unit.min')}`; }
 

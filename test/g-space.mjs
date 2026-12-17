@@ -1,12 +1,12 @@
 /* Test group: space, saving on close, window position. Runs alone with: npm test -- space */
-import { launch, mkdirSync, readFileSync, writeFileSync, createRequire, T, FOLDER, FOLDER2, test, equal, check, makeState, TWO, appAlive, closeWindow, quitApp, ready, finish } from './shared.mjs';
+import { say, launch, mkdirSync, readFileSync, writeFileSync, createRequire, T, FOLDER, FOLDER2, test, equal, check, makeState, TWO, appAlive, closeWindow, quitApp, ready, finish } from './shared.mjs';
 /* ---------- Group 4: space, saving on close, window position ---------- */
 {
   const ONE = makeState(['w1'], { id: 'w1' });
   const b = await launch({ dataDir: T + '/ud-space', state: ONE }); await b.wait(2500); await ready(b, 'w1');
   await test('Split as often as you like: no pane gets smaller than 240 x 120, then a short message (B8)', async () => {
     let n = 0, no = false; for (let i = 0; i < 40 && !no; i++) { const r = await b.js(`openPane(${JSON.stringify(FOLDER)}, 'terminal')`); if (r) n++; else no = true; }
-    check(no && n >= 4 && n < 40, `n=${n}, refused=${no}`); equal(await b.js('Object.values(rects).every(r=>r.w>=240&&r.h>=120)'), true, 'minimum size'); check((await b.js('document.querySelector("#toast").innerText')).includes('Zu wenig Platz'), 'message');
+    check(no && n >= 4 && n < 40, `n=${n}, refused=${no}`); equal(await b.js('Object.values(rects).every(r=>r.w>=240&&r.h>=120)'), true, 'minimum size'); check((await b.js('document.querySelector("#toast").innerText')).includes(say('pane.noRoom')), 'message');
   });
   await quitApp(b);
   const c = await launch({ dataDir: T + '/ud-save', state: ONE }); await c.wait(2500); await ready(c, 'w1');
@@ -27,7 +27,7 @@ import { launch, mkdirSync, readFileSync, writeFileSync, createRequire, T, FOLDE
     equal(migrate(OLD, NEW), ['state.json', 'limits.json', 'window.json'], 'written'); equal(JSON.parse(readFileSync(OLD + '/zustand.json', 'utf8')), old, 'the old file is unchanged'); equal(migrate(OLD, NEW), [], 'a second time does nothing');
     const m = await launch({ dataDir: NEW, clean: false }); await m.wait(2500); await ready(m, 'w3'); await ready(m, 'w7');
     equal(await m.js('[order, active, counter, layout, tree.r]'), [['w3', 'w7'], 'w7', 9, 'columns', .3], 'arrangement'); equal((await m.js('[panes.w3.folder, panes.w7.folder]')).map(x => x.replace(/\\/g, '/').toLowerCase()), [FOLDER, FOLDER2].map(x => x.toLowerCase()), 'folders');
-    equal(await m.js('settings'), { fontSize: 17, ui: 1.1, pixelIcons: 'color', sidebar: 'icons', dimIdle: false, avatar: 'nib', avatarColored: true, avatarMoves: false, showBranch: false, showChanges: true, showModel: true, showContext: true, sidebarWidth: 250, observerWidth: 330, sidebarSort: 'project', limits: 'both', rulesAuto: true }, 'settings');
+    equal(await m.js('settings'), { fontSize: 17, ui: 1.1, pixelIcons: 'color', sidebar: 'icons', dimIdle: false, avatar: 'nib', avatarColored: true, avatarMoves: false, showBranch: false, showChanges: true, showModel: true, showContext: true, sidebarWidth: 250, observerWidth: 330, sidebarSort: 'project', limits: 'both', rulesAuto: true, lang: 'en' }, 'settings (an old state has no language: English)');
     await m.js("loadProfile('Mine'); 0"); await m.wait(300); equal(await m.js('tree.dir'), 'y', 'a saved profile still works'); equal(await m.js('[limits.fiveHour.pct, limits.week.pct]'), [61, 22], 'limits'); equal([m.errors, m.mainErrors], [[], []], 'errors'); await quitApp(m);
   });
   const d = await launch({ dataDir: T + '/ud-position', state: ONE, prepare: dir => writeFileSync(dir + '/window.json', JSON.stringify({ x: -30000, y: -30000, width: 800, height: 600 })) }); await d.wait(1500);

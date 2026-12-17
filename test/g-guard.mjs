@@ -1,5 +1,5 @@
 /* Test group: time-critical: typing guard, minimum lock, back pressure (runs alone at the end). Runs alone with: npm test -- guard */
-import { launch, T, test, equal, check, TWO, quitApp, text, lines, ready, command, focusPane, finish } from './shared.mjs';
+import { say, launch, T, test, equal, check, TWO, quitApp, text, lines, ready, command, focusPane, finish } from './shared.mjs';
 const a = await launch({ dataDir: T + '/ud-guard', state: TWO }); await a.wait(1500); await ready(a, 'w1'); await ready(a, 'w2');
 /* Hooks */
 let URL, TOKEN; const TOK = {};
@@ -20,7 +20,7 @@ const there = async w => (await lines(a, 'w1')).includes(w);
 await test('The typing guard holds Enter back and lets it through afterwards', async () => {
   await post('Interrupt'); await focusPane(a, 'w1'); await a.type('echo SCHUTZ1', 10); await post('PermissionRequest', B('s1')); await a.press('Enter');
   await a.wait(500); check(!await there('SCHUTZ1'), 'Enter got through'); equal(await a.js('panes.w1.guard'), true, 'hint active');
-  check((await a.js('document.querySelector(\'.pane[data-id="w1"] .hint\').innerText')).includes('Freigabe wartet, Eingabe kurz angehalten'), 'hint missing');
+  check((await a.js('document.querySelector(\'.pane[data-id="w1"] .hint\').innerText')).includes(say('foot.guard')), 'hint missing');
   await a.wait(1500); equal(await a.js('panes.w1.guard'), false, 'guard over'); await a.press('Enter'); await a.wait(700); check(await there('SCHUTZ1'), 'Enter after the quiet period was not let through');
 });
 await test('Typing guard: Enter right after the HTTP answer, 20 times, none gets through', async () => {

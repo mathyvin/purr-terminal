@@ -4,7 +4,8 @@ const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAl
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const ic = (n, k = '') => `<svg class="ic ${k}" viewBox="0 0 24 24" aria-hidden="true">${LUCIDE[n]}</svg>`;
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
-const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+/* A count with its noun: key.one or key.many in texts.js */
+const plural = (n, key) => tx(`${key}.${n === 1 ? 'one' : 'many'}`, { n });
 const wait = ms => new Promise(r => setTimeout(r, ms));
 /* Waits for the next frame, but at most 100 ms: a hidden or minimized window gets no frames, and opening a terminal must not depend on them. */
 const nextFrame = () => Promise.race([new Promise(r => requestAnimationFrame(r)), wait(100)]);
@@ -20,7 +21,7 @@ for (const e of ['pointerup', 'pointercancel', 'dragend']) addEventListener(e, r
 addEventListener('blur', e => { if (e.target === window) releaseRenders(); }); /* the app loses the focus. Not the blur of an element: pressing a button takes the focus from the terminal */
 
 /* The states from the hooks. Every shape is readable without color. */
-const STATES = { ready: { word: 'Bereit' }, working: { word: 'Arbeitet' }, waiting: { word: 'Braucht dich' }, done: { word: 'Fertig' }, error: { word: 'Fehler' }, limit: { word: 'Limit' }, unknown: { get word() { return tx('state.unknown'); } } };
+const STATES = Object.fromEntries(['ready', 'working', 'waiting', 'done', 'error', 'limit', 'unknown'].map(k => [k, { get word() { return tx('state.' + k); } }]));
 /* ready and unknown (Codex without a report yet) show no duration */
 const quiet = z => z === 'ready' || z === 'unknown';
 const GLYPHS = {
@@ -39,21 +40,21 @@ function durationText(since) {
 }
 /* Usage limits of the account as the main process reports them: { fiveHour, week }, each { pct, resets (seconds), at (ms) } */
 let limits = {};
-const clockTime = s => new Date(s * 1000).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
-const dayName = s => new Date(s * 1000).toLocaleDateString('de-DE', { weekday: 'long' });
+const clockTime = s => new Date(s * 1000).toLocaleTimeString(textLocale(), { hour: '2-digit', minute: '2-digit' });
+const dayName = s => new Date(s * 1000).toLocaleDateString(textLocale(), { weekday: 'long' });
 const sameDay = s => new Date(s * 1000).toDateString() === new Date().toDateString();
 const clockText = (s, withDay) => (withDay || !sameDay(s) ? dayName(s) + ' ' : '') + clockTime(s);
 /* A time in the past: today only the time, in the last six days the weekday, before that the date (a weekday alone would be ambiguous) */
-const pastText = s => sameDay(s) ? clockTime(s) : (Date.now() / 1000 - s < 6 * 86400 ? dayName(s) : new Date(s * 1000).toLocaleDateString('de-DE', { day: 'numeric', month: 'long' })) + ' ' + clockTime(s);
-const resetText = (s, withDay) => (withDay || !sameDay(s) ? dayName(s) + ' ' : '') + 'um ' + clockTime(s);
+const pastText = s => sameDay(s) ? clockTime(s) : (Date.now() / 1000 - s < 6 * 86400 ? dayName(s) : new Date(s * 1000).toLocaleDateString(textLocale(), { day: 'numeric', month: 'long' })) + ' ' + clockTime(s);
+const resetText = (s, withDay) => withDay || !sameDay(s) ? tx('time.dayAt', { day: dayName(s), time: clockTime(s) }) : tx('time.at', { time: clockTime(s) });
 const hasExpired = (l, now = Date.now()) => l.resets * 1000 <= now;
-function ageText(at, now = Date.now()) { const m = Math.floor((now - at) / 60000); return m < 1 ? 'gerade eben' : m < 60 ? `vor ${m} min` : m < 1440 ? `vor ${Math.floor(m / 60)} h ${m % 60} min` : `vor ${Math.floor(m / 1440)} Tagen`; }
+function ageText(at, now = Date.now()) { const m = Math.floor((now - at) / 60000); return m < 1 ? tx('age.now') : m < 60 ? tx('age.min', { n: m }) : m < 1440 ? tx('age.hm', { h: Math.floor(m / 60), m: m % 60 }) : plural(Math.floor(m / 1440), 'age.days'); }
 /* Until when does a reached limit last? Only if an exhausted window with a future end is known. */
 function limitUntil(now = Date.now()) {
   const l = ['fiveHour', 'week'].map(k => limits[k]).filter(x => x && x.pct >= 100 && !hasExpired(x, now)).map(x => x.resets);
   return l.length ? Math.max(...l) : null;
 }
-const untilText = f => { const s = limitUntil(); return s ? 'bis ' + clockText(s) : ''; };
+const untilText = f => { const s = limitUntil(); return s ? tx('limit.until', { time: clockText(s) }) : ''; };
 /* Duration or, for a limit, the time it ends */
 const durationOf = f => (f.state === 'limit' && untilText(f)) || durationText(f.since);
 const stateText = f => [STATES[f.state].word, quiet(f.state) ? '' : durationOf(f)].filter(Boolean).join(' · ');

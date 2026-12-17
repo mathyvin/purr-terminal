@@ -1,9 +1,9 @@
 /* Test group: empty state. Runs alone with: npm test -- empty */
-import { launch, mkdirSync, T, test, equal, check, appAlive, closeWindow, until, minimize, finish } from './shared.mjs';
+import { say, launch, mkdirSync, T, test, equal, check, appAlive, closeWindow, until, minimize, finish } from './shared.mjs';
 /* ---------- Group 1: empty state ---------- */
 {
   const a = await launch({ dataDir: T + '/ud-empty' }); await a.wait(1500);
-  await test('Empty state shows "Ordner wählen"', async () => { check((await a.js('document.body.innerText')).includes('Ordner wählen'), 'text missing'); });
+  await test('Empty state shows the button to choose a folder (empty.choose)', async () => { check((await a.js('document.body.innerText')).includes(say('empty.choose')), 'text missing'); });
   await test('Every class the interface sets has a style or is known to be used without one, and no German class name is left', async () => {
     const { readdirSync, readFileSync } = await import('node:fs'), ui = new URL('../ui/', import.meta.url), read = f => readFileSync(new URL(f, ui), 'utf8'), css = new Set([...read('app.css').matchAll(/\.([a-z][\w-]*)/g)].map(m => m[1])), used = new Set();
     for (const f of readdirSync(ui).filter(f => /\.(js|html)$/.test(f))) { const code = read(f); for (const m of code.matchAll(/class="([^"]*)"/g)) for (const x of m[1].replace(/\$\{[^}]*\}?/g, e => ' ' + [...e.matchAll(/' ?([a-z][\w-]*)'/g)].map(y => y[1]).join(' ') + ' ').split(/\s+/)) used.add(x); for (const m of code.matchAll(/className = [`'"]([^;]*)/g)) for (const y of m[1].matchAll(/(?:^|[' ])([a-z][\w-]{2,})(?=['` $]|$)/g)) used.add(y[1]); for (const m of code.matchAll(/classList\.(?:add|toggle)\('([\w-]+)'/g)) used.add(m[1]); }

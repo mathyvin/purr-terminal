@@ -23,7 +23,7 @@ function shortLink(text) {
 const linkHandler = {
   allowNonHttpProtocols: true, /* only for file:, the main process drops everything except http, https and local files */
   activate(e, text) { if (isMac() ? e.metaKey : e.ctrlKey) openLink(text); },
-  hover(e, text) { const k = shortLink(text), t = $('#tip'); t.classList.remove('long'); t.innerHTML = `<div><span>${esc(k || 'Wird nicht geöffnet')}</span>${k ? `<kbd>${isMac() ? 'Cmd' : 'Strg'}+Klick öffnet</kbd>` : ''}</div>`; t.showPopover(); const q = t.getBoundingClientRect(); t.style.left = clamp(e.clientX + 8, 6, innerWidth - q.width - 6) + 'px'; t.style.top = (e.clientY + 22 + q.height > innerHeight ? e.clientY - q.height - 10 : e.clientY + 22) + 'px'; },
+  hover(e, text) { const k = shortLink(text), t = $('#tip'); t.classList.remove('long'); t.innerHTML = `<div><span>${esc(k || tx('link.none'))}</span>${k ? `<kbd>${esc(tx(isMac() ? 'link.click.mac' : 'link.click.win'))}</kbd>` : ''}</div>`; t.showPopover(); const q = t.getBoundingClientRect(); t.style.left = clamp(e.clientX + 8, 6, innerWidth - q.width - 6) + 'px'; t.style.top = (e.clientY + 22 + q.height > innerHeight ? e.clientY - q.height - 10 : e.clientY + 22) + 'px'; },
   leave() { hideTip(); }
 };
 
@@ -75,12 +75,12 @@ async function startTerm(id, opts = {}) {
   term.attachCustomKeyEventHandler(e => keyFilter(id, e));
   host.addEventListener('paste', e => { e.preventDefault(); e.stopPropagation(); pasteText(id, e.clipboardData?.getData('text/plain') || ''); }, true);
   fitPane(id, true);
-  const r = await bridge.start({ id, folder: f.folder, kind: f.kind, cols: term.cols, rows: term.rows, resume: opts.resume === true, fresh: opts.fresh === true, mode: typeof opts.mode === 'string' ? opts.mode : 'normal' });
+  const r = await bridge.start({ id, folder: f.folder, kind: f.kind, cols: term.cols, rows: term.rows, resume: opts.resume === true, fresh: opts.fresh === true, mode: typeof opts.mode === 'string' ? opts.mode : 'normal', language: textLanguage() });
   if (!panes[id] || TERM[id] !== t) { if (r.ok) bridge.end(id); return false; } /* closed in the meantime: end the late PTY at once */
   if (r.gone) { term.dispose(); delete TERM[id]; f.offer = { ...(f.offer || { at: Date.now() }), gone: true }; updatePane(id); renderSidebar(); return false; } /* the session is gone: say so and offer a new start */
   if (r.ok && r.folder) f.folder = r.folder; /* continuing starts in the folder of the session */
   if (r.ok && f.offer) { f.offer = null; renderSidebar(); renderTopbar(); }
-  if (!r.ok) { f.alive = false; term.write(`\r\n\x1b[2m${r.error}\x1b[0m\r\n`); updatePane(id); return false; }
+  if (!r.ok) { f.alive = false; term.write(`\r\n\x1b[2m${tx('err.' + (TEXTS['err.' + r.error] ? r.error : 'invalid'), { detail: typeof r.detail === 'string' ? r.detail : '' })}\x1b[0m\r\n`); updatePane(id); return false; }
   t.started = true; f.alive = true; updatePane(id); return true;
 }
 /* Follow the size in bundles (about 50 ms). The ResizeObserver is part of painting and does not fire in a hidden or minimized window: when the app itself changes a size, it calls this directly. */
@@ -117,7 +117,7 @@ bridge.onGuard((id, on) => { if (panes[id]) { panes[id].guard = on; updatePane(i
 
 bridge.onData((id, d) => { const t = TERM[id]; if (t) t.term.write(d, () => bridge.ack(id, d.length)); else bridge.ack(id, d.length); });
 const bumpSeq = f => { f.seq = (f.seq || 0) + 1; }; /* one number per pane: answers that started with an older one are dropped */
-bridge.onEnd(id => { const f = panes[id]; if (!f) return; bumpSeq(f); f.alive = false; f.state = 'ready'; f.agents = 0; f.mode = null; f.model = ''; f.context = null; f.changes = null; f.topic = ''; TERM[id]?.term.write('\r\n\x1b[2m[Sitzung beendet]\x1b[0m\r\n'); if (panes[id]) panes[id].guard = false; updatePane(id); renderSidebar(); renderTopbar(); });
+bridge.onEnd(id => { const f = panes[id]; if (!f) return; bumpSeq(f); f.alive = false; f.state = 'ready'; f.agents = 0; f.mode = null; f.model = ''; f.context = null; f.changes = null; f.topic = ''; TERM[id]?.term.write(`\r\n\x1b[2m${tx('term.ended')}\x1b[0m\r\n`); if (panes[id]) panes[id].guard = false; updatePane(id); renderSidebar(); renderTopbar(); });
 bridge.onState((id, st) => {
   const f = panes[id]; if (!f) return; const before = f.state, isNew = st.state !== before;
   Object.assign(f, { state: st.state, since: st.since, agents: st.agents.length, mode: st.mode || null });

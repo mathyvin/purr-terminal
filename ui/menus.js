@@ -1,37 +1,37 @@
 'use strict';
 /* Commands, menus, palette, dialogs, hints and tooltips. */
 const COMMANDS = {
-  palette: { label: 'Befehle und Terminals', icon: 'search', keys: 'C S p', run: () => openPalette(), silent: true },
-  nextCall: { label: 'Zum nächsten Terminal, das dich braucht', icon: 'arrow-right', keys: 'C S a', run: focusNextCall, available: () => waitingPanes().length },
-  new: { label: 'Neues Terminal', icon: 'plus', keys: 'C S s', macKeys: ['C t', 'C S s'], run: () => openNewDialog() },
-  splitRight: { label: 'Nach rechts teilen', icon: 'square-split-horizontal', keys: ['C S e', 'C S d', 'A C ArrowRight'], macKeys: ['C d', 'C S e', 'C K ArrowRight'], run: () => active && openNewDialog(active, 'x'), available: () => active },
-  splitLeft: { label: 'Nach links teilen', icon: 'square-split-horizontal', keys: 'A C ArrowLeft', macKeys: 'C K ArrowLeft', run: () => active && openNewDialog(active, 'x', true), available: () => active },
-  splitDown: { label: 'Nach unten teilen', icon: 'square-split-vertical', keys: ['C S o', 'A C ArrowDown'], macKeys: ['C S d', 'C S o', 'C K ArrowDown'], run: () => active && openNewDialog(active, 'y'), available: () => active },
-  splitUp: { label: 'Nach oben teilen', icon: 'square-split-vertical', keys: 'A C ArrowUp', macKeys: 'C K ArrowUp', run: () => active && openNewDialog(active, 'y', true), available: () => active },
-  maximize: { label: 'Maximieren oder zurück', icon: 'maximize-2', keys: 'C S Enter', run: () => toggleMaximize(), available: () => active },
-  close: { label: 'Terminal schließen', icon: 'x', keys: 'C S x', macKeys: ['C w', 'C S x'], run: () => active && closePane(active), available: () => active },
-  previous: { label: 'Zum vorherigen Terminal', icon: 'arrow-left', macKeys: 'C [', run: () => cyclePane(-1), available: () => order.length > 1 },
-  next: { label: 'Zum nächsten Terminal', icon: 'arrow-right', macKeys: 'C ]', run: () => cyclePane(1), available: () => order.length > 1 },
-  fontLarger: { label: 'Terminalschrift größer', icon: 'plus', keys: ['C =', 'C +', 'C S +'], run: () => stepFont(1) },
-  fontSmaller: { label: 'Terminalschrift kleiner', icon: 'minus', keys: 'C -', run: () => stepFont(-1) },
-  fontReset: { label: 'Terminalschrift auf 14 px', icon: 'minus', keys: 'C 0', run: () => stepFont(0) },
-  sidebar: { label: 'Seitenleiste ein- oder ausblenden', icon: 'panel-left', keys: 'C S b', run: () => { if (focusMode) { focusMode = false; if (settings.sidebar !== 'off') return renderAll(); } if (settings.sidebar === 'off') return updateSettings({ sidebar: sidebarBefore }); sidebarBefore = settings.sidebar; updateSettings({ sidebar: 'off' }); } },
-  focusMode: { label: 'Fokusmodus', icon: 'focus', keys: 'C S f', run: () => { focusMode = !focusMode; renderAll(); focusTerminal(active); } },
-  observer: { label: 'Beobachter', icon: 'eye', keys: 'C S l', run: () => { observerOpen = focusMode ? true : !observerOpen; focusMode = false; renderAll(); if (!observerOpen) focusTerminal(active); } },
-  layoutGrid: { label: 'Layout: Raster, passend zur Breite', icon: 'layout-grid', run: () => setLayout('grid'), available: () => order.length },
-  layoutColumns: { label: 'Layout: Spalten', icon: 'columns-3', run: () => setLayout('columns'), available: () => order.length },
-  layoutRows: { label: 'Layout: Zeilen', icon: 'rows-2', run: () => setLayout('rows'), available: () => order.length },
-  layoutMain: { label: 'Layout: Aktives groß, andere daneben', icon: 'layout-panel-left', run: () => setLayout('main'), available: () => order.length },
-  layoutBack: { label: 'Vorheriges Layout', icon: 'undo-2', keys: 'C S z', run: restoreLayout },
-  settings: { label: 'Einstellungen', icon: 'settings-2', keys: 'C ,', run: () => { const m = $('#settingsMenu'); m.matches(':popover-open') ? m.hidePopover() : m.showPopover(); } },
-  changes: { label: 'Noch nicht committete Änderungen ansehen', icon: 'file-diff', run: () => openSheet(), available: () => active && panes[active]?.changes },
+  palette: { get label() { return tx('cmd.palette'); }, icon: 'search', keys: 'C S p', run: () => openPalette(), silent: true },
+  nextCall: { get label() { return tx('cmd.nextCall'); }, icon: 'arrow-right', keys: 'C S a', run: focusNextCall, available: () => waitingPanes().length },
+  new: { get label() { return tx('cmd.new'); }, icon: 'plus', keys: 'C S s', macKeys: ['C t', 'C S s'], run: () => openNewDialog() },
+  splitRight: { get label() { return tx('cmd.splitRight'); }, icon: 'square-split-horizontal', keys: ['C S e', 'C S d', 'A C ArrowRight'], macKeys: ['C d', 'C S e', 'C K ArrowRight'], run: () => active && openNewDialog(active, 'x'), available: () => active },
+  splitLeft: { get label() { return tx('cmd.splitLeft'); }, icon: 'square-split-horizontal', keys: 'A C ArrowLeft', macKeys: 'C K ArrowLeft', run: () => active && openNewDialog(active, 'x', true), available: () => active },
+  splitDown: { get label() { return tx('cmd.splitDown'); }, icon: 'square-split-vertical', keys: ['C S o', 'A C ArrowDown'], macKeys: ['C S d', 'C S o', 'C K ArrowDown'], run: () => active && openNewDialog(active, 'y'), available: () => active },
+  splitUp: { get label() { return tx('cmd.splitUp'); }, icon: 'square-split-vertical', keys: 'A C ArrowUp', macKeys: 'C K ArrowUp', run: () => active && openNewDialog(active, 'y', true), available: () => active },
+  maximize: { get label() { return tx('cmd.maximize'); }, icon: 'maximize-2', keys: 'C S Enter', run: () => toggleMaximize(), available: () => active },
+  close: { get label() { return tx('cmd.close'); }, icon: 'x', keys: 'C S x', macKeys: ['C w', 'C S x'], run: () => active && closePane(active), available: () => active },
+  previous: { get label() { return tx('cmd.previous'); }, icon: 'arrow-left', macKeys: 'C [', run: () => cyclePane(-1), available: () => order.length > 1 },
+  next: { get label() { return tx('cmd.next'); }, icon: 'arrow-right', macKeys: 'C ]', run: () => cyclePane(1), available: () => order.length > 1 },
+  fontLarger: { get label() { return tx('cmd.fontLarger'); }, icon: 'plus', keys: ['C =', 'C +', 'C S +'], run: () => stepFont(1) },
+  fontSmaller: { get label() { return tx('cmd.fontSmaller'); }, icon: 'minus', keys: 'C -', run: () => stepFont(-1) },
+  fontReset: { get label() { return tx('cmd.fontReset'); }, icon: 'minus', keys: 'C 0', run: () => stepFont(0) },
+  sidebar: { get label() { return tx('cmd.sidebar'); }, icon: 'panel-left', keys: 'C S b', run: () => { if (focusMode) { focusMode = false; if (settings.sidebar !== 'off') return renderAll(); } if (settings.sidebar === 'off') return updateSettings({ sidebar: sidebarBefore }); sidebarBefore = settings.sidebar; updateSettings({ sidebar: 'off' }); } },
+  focusMode: { get label() { return tx('cmd.focusMode'); }, icon: 'focus', keys: 'C S f', run: () => { focusMode = !focusMode; renderAll(); focusTerminal(active); } },
+  observer: { get label() { return tx('cmd.observer'); }, icon: 'eye', keys: 'C S l', run: () => { observerOpen = focusMode ? true : !observerOpen; focusMode = false; renderAll(); if (!observerOpen) focusTerminal(active); } },
+  layoutGrid: { get label() { return tx('cmd.layoutGrid'); }, icon: 'layout-grid', run: () => setLayout('grid'), available: () => order.length },
+  layoutColumns: { get label() { return tx('cmd.layoutColumns'); }, icon: 'columns-3', run: () => setLayout('columns'), available: () => order.length },
+  layoutRows: { get label() { return tx('cmd.layoutRows'); }, icon: 'rows-2', run: () => setLayout('rows'), available: () => order.length },
+  layoutMain: { get label() { return tx('cmd.layoutMain'); }, icon: 'layout-panel-left', run: () => setLayout('main'), available: () => order.length },
+  layoutBack: { get label() { return tx('cmd.layoutBack'); }, icon: 'undo-2', keys: 'C S z', run: restoreLayout },
+  settings: { get label() { return tx('cmd.settings'); }, icon: 'settings-2', keys: 'C ,', run: () => { const m = $('#settingsMenu'); m.matches(':popover-open') ? m.hidePopover() : m.showPopover(); } },
+  changes: { get label() { return tx('cmd.changes'); }, icon: 'file-diff', run: () => openSheet(), available: () => active && panes[active]?.changes },
   rules: { get label() { return tx('rules.command'); }, icon: 'search', run: () => { const f = panes[active]; if (f) rulesOpen(f.project || f.folder); } }, /* also the way back after "Nicht mehr erinnern" */
   diagnosis: { get label() { return tx('diag.command'); }, icon: 'search', run: () => { observerOpen = true; focusMode = false; observerView = 'diagnosis'; renderAll(); diagRefreshChoices(true); } },
   renameWindow: { get label() { return tx('rename.command'); }, icon: 'pencil', run: () => openRename(), available: () => active },
   changeIcon: { get label() { return tx('icon.change'); }, icon: 'shapes', run: () => openIconPicker(active, $(`.pane[data-id="${active}"] .head-icon`)), available: () => active },
   resumeAll: { get label() { return tx('resume.command.all'); }, icon: 'history', run: () => continueAll(), available: () => offerIds().some(id => !panes[id].offer.gone) },
   resumeActive: { get label() { return tx('resume.command'); }, icon: 'history', run: () => continuePane(active, true), available: () => active && panes[active]?.offer && !panes[active].offer.gone },
-  layout: { label: 'Layout', icon: 'layout-grid', run: () => {}, silent: true }
+  layout: { get label() { return tx('cmd.layout'); }, icon: 'layout-grid', run: () => {}, silent: true }
 };
 const isMac = () => platform === 'darwin';
 /* Shortcuts in a placeholder notation: C = Ctrl (Mac: Cmd), S = Shift, A = Alt (Mac: Option), K = Ctrl on the Mac. In a list the first one is displayed.
@@ -72,7 +72,7 @@ $('#ask').addEventListener('close', () => { if (!$('#ask').open) answerDialog(fa
 
 const cyclePane = d => { if (order.length > 1) focusPane(order[(order.indexOf(active) + d + order.length) % order.length]); };
 /* Terminal font in steps of 1 px, same setting and same limits as in the menu */
-function stepFont(d) { const g = d === 0 ? 14 : clamp(settings.fontSize + d, 11, 24); if (g !== settings.fontSize) updateSettings({ fontSize: g }); toast(`Terminalschrift ${g} px`); }
+function stepFont(d) { const g = d === 0 ? 14 : clamp(settings.fontSize + d, 11, 24); if (g !== settings.fontSize) updateSettings({ fontSize: g }); toast(tx('font.toast', { n: g })); }
 let newAvailable = {}; /* which programs are installed (only Codex can be missing here) */
 let newKind = 'claude', newTarget = { id: null, dir: null, before: false };
 /* The approval mode of the window to be opened: always "normal" when the question opens and when the kind changes, never remembered. The list is the same as in resume.js (the main process decides). */
@@ -96,17 +96,17 @@ async function loadSuggestions() {
 }
 function renderNewDialog() {
   const d = $('#newDialog'), f = panes[newTarget.id], project = f ? f.project || f.folder : null, others = recent.filter(o => !project || normPath(o) !== normPath(project));
-  d.innerHTML = `<header><h2>Neues Terminal</h2>${iconButton('close', 'x', 'Schließen', 'small')}</header>
-    <div class="item"><span>Art</span><div class="seg" role="group">${[['claude', 'Claude'], ['codex', 'Codex'], ['terminal', 'Terminal']].map(([k, t]) => { const off = k === 'codex' && newAvailable.codex === false; return `<button data-kind="${k}" aria-pressed="${newKind === k}"${off ? ` disabled data-tip="${esc(tx('new.kind.missing', { name: t }))}"` : ''}>${t}</button>`; }).join('')}</div></div>
+  d.innerHTML = `<header><h2>${esc(tx('new.title'))}</h2>${iconButton('close', 'x', tx('common.close'), 'small')}</header>
+    <div class="item"><span>${esc(tx('kind.type'))}</span><div class="seg" role="group">${[['claude', tx('kind.claude')], ['codex', tx('kind.codex')], ['terminal', tx('kind.terminal')]].map(([k, t]) => { const off = k === 'codex' && newAvailable.codex === false; return `<button data-kind="${k}" aria-pressed="${newKind === k}"${off ? ` disabled data-tip="${esc(tx('new.kind.missing', { name: t }))}"` : ''}>${t}</button>`; }).join('')}</div></div>
     ${modeRowHtml()}
-    ${f ? `<h3>Gleiches Projekt</h3><button class="item" data-same data-folder="${esc(f.folder)}" data-tip="${esc(f.folder)}">${pixelIcon(newTarget.id)}<span>${esc(f.name)}</span><kbd>${esc(f.folder.length > 38 ? '…' + f.folder.slice(-36) : f.folder)}</kbd></button>` : ''}
-    <h3>Anderes Projekt</h3>${others.map(o => `<button class="item" data-folder="${esc(o)}" data-tip="${esc(o)}">${ic('folder')}<span>${esc(projectName(o))}</span><kbd>${esc(o.length > 38 ? '…' + o.slice(-36) : o)}</kbd></button>`).join('')}
+    ${f ? `<h3>${esc(tx('new.same'))}</h3><button class="item" data-same data-folder="${esc(f.folder)}" data-tip="${esc(f.folder)}">${pixelIcon(newTarget.id)}<span>${esc(f.name)}</span><kbd>${esc(f.folder.length > 38 ? '…' + f.folder.slice(-36) : f.folder)}</kbd></button>` : ''}
+    <h3>${esc(tx('new.other'))}</h3>${others.map(o => `<button class="item" data-folder="${esc(o)}" data-tip="${esc(o)}">${ic('folder')}<span>${esc(projectName(o))}</span><kbd>${esc(o.length > 38 ? '…' + o.slice(-36) : o)}</kbd></button>`).join('')}
     <div class="suggested" aria-live="polite">${suggestedHtml()}</div>
-    <div class="dialog-foot"><button class="btn" data-cmd="choose">${ic('folder', 'sm')}Anderen Ordner wählen</button></div>`;
+    <div class="dialog-foot"><button class="btn" data-cmd="choose">${ic('folder', 'sm')}${esc(tx('new.choose'))}</button></div>`;
   drawIcons();
 }
 async function openWith(folder, kind = newKind, z = newTarget, mode = newMode) { /* kind and target are fixed at the click, even if there is waiting before it */
-  $('#newDialog').close(); if (!await bridge.folderExists(folder)) { recent = recent.filter(x => x !== folder); save(); return toast('Der Ordner ist nicht mehr da'); }
+  $('#newDialog').close(); if (!await bridge.folderExists(folder)) { recent = recent.filter(x => x !== folder); save(); return toast(tx('new.gone')); }
   newMode = 'normal'; await openPane(folder, kind, z.id && panes[z.id] ? z.id : active, z.dir, undefined, z.before, kind !== 'terminal' && NEW_MODES[kind].includes(mode) ? mode : 'normal');
 }
 $('#newDialog').addEventListener('click', async e => {
@@ -130,17 +130,17 @@ $('#newDialog').addEventListener('close', () => setTimeout(() => { if (!$('dialo
 let hits = [], selected = 0;
 function openPalette() {
   if ($('#ask').open) return; const p = $('#palette'); if (p.open) return p.close(); $$('.menu:popover-open').forEach(x => x.hidePopover());
-  p.innerHTML = `<label>${ic('search')}<input id="search" placeholder="Terminal oder Befehl" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="true" aria-controls="hits"></label><div id="hits" role="listbox"></div>`;
+  p.innerHTML = `<label>${ic('search')}<input id="search" placeholder="${esc(tx('palette.placeholder'))}" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="true" aria-controls="hits"></label><div id="hits" role="listbox"></div>`;
   selected = 0; search(''); p.showModal(); const i = $('#search'); i.oninput = () => { selected = 0; search(i.value); };
   i.onkeydown = e => { const d = { ArrowDown: 1, ArrowUp: -1 }[e.key]; if (d && hits.length) { e.preventDefault(); selected = (selected + d + hits.length) % hits.length; search(i.value); } if (e.key === 'Enter') { e.preventDefault(); pick(selected); } };
 }
 function search(q) {
   const w = q.toLowerCase().split(/\s+/).filter(Boolean), matches = t => w.every(x => t.toLowerCase().includes(x));
-  const s = [...waitingPanes(), ...order.filter(id => panes[id].state !== 'waiting')].filter(id => matches(panes[id].name + ' ' + topicOf(panes[id]) + ' ' + stateText(panes[id]))).map(id => ({ group: 'Terminals', html: `${pixelIcon(id)}<span>${esc(panes[id].name)}${topicOf(panes[id]) ? `<span class="topic">${esc(topicOf(panes[id]))}</span>` : ''}</span>${glyph(panes[id].state)}<kbd class="num">${esc(stateText(panes[id]))}</kbd>`, run: () => focusPane(id) }));
-  const b = Object.entries(COMMANDS).filter(([, x]) => !x.silent && (!x.available || x.available()) && matches(x.label)).map(([k, x]) => ({ group: 'Befehle', html: `${ic(x.icon)}<span>${x.label}</span><kbd>${keysLabel(k)}</kbd>`, run: x.run }));
-  const p = profiles.filter(x => matches('Profil ' + x.name)).map(x => ({ group: 'Profile', html: `${ic('layout-panel-left')}<span>${esc(x.name)}</span><kbd>Layout</kbd>`, run: () => loadProfile(x.name) }));
+  const s = [...waitingPanes(), ...order.filter(id => panes[id].state !== 'waiting')].filter(id => matches(panes[id].name + ' ' + topicOf(panes[id]) + ' ' + stateText(panes[id]))).map(id => ({ group: tx('palette.terminals'), html: `${pixelIcon(id)}<span>${esc(panes[id].name)}${topicOf(panes[id]) ? `<span class="topic">${esc(topicOf(panes[id]))}</span>` : ''}</span>${glyph(panes[id].state)}<kbd class="num">${esc(stateText(panes[id]))}</kbd>`, run: () => focusPane(id) }));
+  const b = Object.entries(COMMANDS).filter(([, x]) => !x.silent && (!x.available || x.available()) && matches(x.label)).map(([k, x]) => ({ group: tx('palette.commands'), html: `${ic(x.icon)}<span>${esc(x.label)}</span><kbd>${keysLabel(k)}</kbd>`, run: x.run }));
+  const p = profiles.filter(x => matches(tx('palette.profile') + ' ' + x.name)).map(x => ({ group: tx('palette.profiles'), html: `${ic('layout-panel-left')}<span>${esc(x.name)}</span><kbd>${esc(tx('palette.layout'))}</kbd>`, run: () => loadProfile(x.name) }));
   hits = [...s, ...p, ...b]; let g = '';
-  $('#hits').innerHTML = hits.map((t, i) => `${t.group !== g ? `<h3>${g = t.group}</h3>` : ''}<button class="item" role="option" tabindex="-1" data-index="${i}" aria-selected="${i === selected}">${t.html}</button>`).join('') || '<p class="empty">Nichts gefunden</p>';
+  $('#hits').innerHTML = hits.map((t, i) => `${t.group !== g ? `<h3>${g = t.group}</h3>` : ''}<button class="item" role="option" tabindex="-1" data-index="${i}" aria-selected="${i === selected}">${t.html}</button>`).join('') || `<p class="empty">${esc(tx('palette.none'))}</p>`;
   drawIcons(); $('#hits [aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
 }
 function pick(i) { const t = hits[i]; $('#palette').close(); t?.run(); }
@@ -150,27 +150,28 @@ $('#palette').addEventListener('close', () => focusTerminal(active));
 
 /* ---------- Menus ---------- */
 const seg = (k, l) => `<div class="seg" role="group">${l.map(([v, t]) => `<button data-setting="${k}" data-value="${v}" aria-pressed="${String(settings[k]) === String(v)}">${t}</button>`).join('')}</div>`;
-const stepper = (k, text, value) => `<div class="item"><span>${text}</span><div class="seg"><button data-step="${k}" data-delta="-1" aria-label="${text} kleiner">${ic('minus', 'sm')}</button><output class="num">${value}</output><button data-step="${k}" data-delta="1" aria-label="${text} größer">${ic('plus', 'sm')}</button></div></div>`;
+const stepper = (k, text, value) => `<div class="item"><span>${text}</span><div class="seg"><button data-step="${k}" data-delta="-1" aria-label="${esc(tx('set.smaller', { text }))}">${ic('minus', 'sm')}</button><output class="num">${value}</output><button data-step="${k}" data-delta="1" aria-label="${esc(tx('set.larger', { text }))}">${ic('plus', 'sm')}</button></div></div>`;
 const checkItem = (k, t) => `<button class="item" data-toggle="${k}" role="menuitemcheckbox" aria-checked="${settings[k]}"><span>${t}</span>${settings[k] ? ic('check') : ''}</button>`;
 const commandItem = (b, t, on) => `<button class="item" data-cmd="${b}">${ic(COMMANDS[b].icon)}<span>${t || COMMANDS[b].label}</span>${on ? ic('check') : `<kbd>${keysLabel(b)}</kbd>`}</button>`;
-const avatarPicker = () => `<h3>Beobachter-Katze und Freunde<span>${avatarName()}</span></h3><div class="avatars" role="radiogroup" aria-label="Avatar">${AVATARS.list.map(a => `<button role="radio" data-pick-avatar="${a.id}" aria-checked="${a.id === settings.avatar}" aria-label="${a.name}, ${a.kind}" data-tip="${a.name}" data-tip2="${a.motto}">${avatarCanvas(24, a.id)}</button>`).join('')}</div>${checkItem('avatarColored', 'Dezent farbig')}${checkItem('avatarMoves', 'Bewegt sich')}`;
+const avatarPicker = () => `<h3>${esc(tx('set.avatar'))}<span>${esc(avatarName())}</span></h3><div class="avatars" role="radiogroup" aria-label="${esc(tx('set.avatar.aria'))}">${AVATARS.list.map(a => `<button role="radio" data-pick-avatar="${a.id}" aria-checked="${a.id === settings.avatar}" aria-label="${esc(a.name)}, ${esc(tx(`avatar.${a.id}.kind`))}" data-tip="${esc(a.name)}" data-tip2="${esc(tx(`avatar.${a.id}.motto`))}">${avatarCanvas(24, a.id)}</button>`).join('')}</div>${checkItem('avatarColored', esc(tx('set.avatar.colored')))}${checkItem('avatarMoves', esc(tx('set.avatar.moves')))}`;
 let addingProfile = false;
 function layoutMenu() {
   const z = (b, t, kind) => `<button class="item" data-cmd="${b}">${ic(COMMANDS[b].icon)}<span>${t}</span><kbd class="num">${order.length ? sizeTextFor(kind) : ''}</kbd>${layout === kind ? ic('check') : '<i class="slot"></i>'}</button>`;
-  return `<h3>Aufteilung<em>Zeichen × Zeilen</em></h3>${z('layoutGrid', 'Raster', 'grid')}${z('layoutMain', 'Aktives groß', 'main')}${z('layoutColumns', 'Spalten', 'columns')}${z('layoutRows', 'Zeilen', 'rows')}<hr>${commandItem('maximize', maximized ? 'Zurück zum Layout' : 'Aktives maximieren')}${commandItem('layoutBack')}<hr>
-    <h3>Eigene Profile</h3>${profiles.map(p => `<div class="item profile"><button data-load-profile="${esc(p.name)}">${esc(p.name)}</button><button class="icon-btn small" data-delete-profile="${esc(p.name)}" data-tip="Profil löschen" aria-label="Profil ${esc(p.name)} löschen">${ic('x', 'sm')}</button></div>`).join('')}
-    ${addingProfile ? `<form class="item profile-form"><input id="profileName" maxlength="40" placeholder="Name, dann Enter" aria-label="Name des Profils" autocomplete="off"></form>` : `<button class="item" data-new-profile>${ic('plus')}<span>Dieses Layout speichern</span></button>`}`;
+  return `<h3>${esc(tx('lay.title'))}<em>${esc(tx('lay.hint'))}</em></h3>${z('layoutGrid', esc(tx('lay.grid')), 'grid')}${z('layoutMain', esc(tx('lay.main')), 'main')}${z('layoutColumns', esc(tx('lay.columns')), 'columns')}${z('layoutRows', esc(tx('lay.rows')), 'rows')}<hr>${commandItem('maximize', esc(tx(maximized ? 'pane.restore' : 'lay.maximize')))}${commandItem('layoutBack')}<hr>
+    <h3>${esc(tx('lay.profiles'))}</h3>${profiles.map(p => `<div class="item profile"><button data-load-profile="${esc(p.name)}">${esc(p.name)}</button><button class="icon-btn small" data-delete-profile="${esc(p.name)}" data-tip="${esc(tx('lay.delete'))}" aria-label="${esc(tx('lay.delete.aria', { name: p.name }))}">${ic('x', 'sm')}</button></div>`).join('')}
+    ${addingProfile ? `<form class="item profile-form"><input id="profileName" maxlength="40" placeholder="${esc(tx('lay.placeholder'))}" aria-label="${esc(tx('lay.name.aria'))}" autocomplete="off"></form>` : `<button class="item" data-new-profile>${ic('plus')}<span>${esc(tx('lay.save'))}</span></button>`}`;
 }
 const MENUS = {
-  settingsMenu: () => `${stepper('fontSize', 'Terminalschrift', settings.fontSize + ' px')}${stepper('ui', 'Oberfläche', Math.round(settings.ui * 100) + ' %')}<hr>
-    <h3>Seitenleiste</h3><div class="item">${seg('sidebar', [['full', 'Breit'], ['icons', 'Schmal'], ['off', 'Aus']])}</div>
+  settingsMenu: () => `${stepper('fontSize', tx('set.font'), settings.fontSize + ' px')}${stepper('ui', tx('set.ui'), Math.round(settings.ui * 100) + ' %')}<hr>
+    <div class="item"><span>${esc(tx('lang.label'))}</span>${seg('lang', [['en', esc(tx('lang.en'))], ['de', esc(tx('lang.de'))]])}</div><hr>
+    <h3>${esc(tx('set.sidebar'))}</h3><div class="item">${seg('sidebar', [['full', esc(tx('set.wide'))], ['icons', esc(tx('set.narrow'))], ['off', esc(tx('set.off'))]])}</div>
     <div class="item"><span>${esc(tx('side.sort.label'))}</span>${seg('sidebarSort', [['project', tx('side.sort.project')], ['importance', tx('side.sort.importance')]])}</div>
     <div class="item"><span>${esc(tx('limits.setting'))}</span>${seg('limits', [['claude', tx('limits.claude')], ['codex', tx('limits.codex')], ['both', tx('limits.both')], ['off', tx('limits.off')]])}</div>
-    <h3>Fußzeile im Claude-Fenster</h3>${checkItem('showBranch', 'Branch')}${checkItem('showChanges', 'Änderungen')}${checkItem('showModel', 'Modell')}${checkItem('showContext', 'Kontext')}<hr>
+    <h3>${esc(tx('set.footer'))}</h3>${checkItem('showBranch', esc(tx('set.branch')))}${checkItem('showChanges', esc(tx('set.changes')))}${checkItem('showModel', esc(tx('set.model')))}${checkItem('showContext', esc(tx('set.context')))}<hr>
     <h3>${esc(tx('tips.heading'))}</h3><button class="item" data-tips-menu="toggle" role="menuitemcheckbox" aria-checked="${tipsOn()}"><span>${esc(tx('tips.name'))}</span>${tipsOn() ? ic('check') : ''}</button>${tipsOn() ? `<div class="item"><span>${esc(tx('tips.writer'))}</span><div class="seg" role="group">${Object.entries(TIPS_NAMES).map(([k, t]) => `<button data-tips-provider="${k}" aria-pressed="${tipsPrefs.provider === k}">${t}</button>`).join('')}</div></div>` : ''}<hr>
     <h3>${esc(tx('rules.heading'))}</h3>${checkItem('rulesAuto', esc(tx('rules.auto')))}<hr>
-    <h3>Pixelzeichen</h3><div class="item">${seg('pixelIcons', [['mono', 'Grau'], ['muted', 'Matt'], ['color', 'Farbig'], ['off', 'Aus']])}</div><hr>
-    ${avatarPicker()}<hr>${checkItem('dimIdle', 'Ruhende Terminals abdunkeln')}${commandItem('focusMode', null, focusMode)}${commandItem('palette')}`,
+    <h3>${esc(tx('set.pixel'))}</h3><div class="item">${seg('pixelIcons', [['mono', esc(tx('set.gray'))], ['muted', esc(tx('set.muted'))], ['color', esc(tx('set.color'))], ['off', esc(tx('set.off'))]])}</div><hr>
+    ${avatarPicker()}<hr>${checkItem('dimIdle', esc(tx('set.dim')))}${commandItem('focusMode', null, focusMode)}${commandItem('palette')}`,
   layoutMenu: layoutMenu
 };
 function renderMenu(m) { const o = m.scrollTop; m.innerHTML = MENUS[m.id](); m.scrollTop = o; drawAvatars(); }

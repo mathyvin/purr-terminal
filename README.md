@@ -6,7 +6,7 @@ A quiet terminal for Claude Code and Codex. It purrs along while your agents wor
 
 Several real terminals side by side, a state per pane taken from real Claude Code hooks, safe approvals. Tested on Windows 11, macOS is planned and untested.
 
-The code, the comments and this file are in English. The interface itself is German.
+The code, the comments and this file are in English. The interface is English by default and can be switched to German (Settings, "Language / Sprache"). The words in quotation marks in this file are the German interface words, the English ones are in `ui/texts.js`.
 
 ## Start
 
@@ -19,10 +19,11 @@ Install once (only needed if `node_modules` is missing): `npm install`, then `no
 
 ## Tests
 
+- `test/shared.mjs` reads `ui/texts.js` and `ui/rules-texts.js`: a test compares with `say(key)` (English, what a fresh window shows) or `say(key, values, 'de')`, not with a word. `useLanguage(app, 'de')` switches a test app. Sentences that protect the meaning of an approval (`mode.hint.*`) are still checked word for word, in both languages.
 - `npm test` runs all groups (the full run is made once when all work is done), `npm test -- cwd status` only the named ones.
 - `TEST_ONLY=<regex>` picks single tests, `TEST_PARALLEL` sets how many groups run at the same time (default 4), `TEST_TIMEOUT_MIN` the limit per group (default 12).
 - `APP_TEST_DIR` sets the folder for test data (default: `purr-test` in the temp folder).
-- Screenshots for visual inspection: `node test/screenshots-sidebar.mjs [folder]`, `node test/screenshots-tips.mjs [folder]`, `node test/screenshots-diagnosis.mjs [folder]`, `node test/screenshots-pictures.mjs [folder]`, `node test/screenshots.mjs`, `node test/screenshots-status.mjs`. With a real, short Claude session: `node test/claude-live.mjs`, `node test/claude-status.mjs`.
+- Screenshots for visual inspection: `node test/screenshots-sidebar.mjs [folder]`, `node test/screenshots-tips.mjs [folder]`, `node test/screenshots-language.mjs [folder]` (main view, new window, settings and observer in both languages, also at the narrowest width), `node test/screenshots-diagnosis.mjs [folder]`, `node test/screenshots-pictures.mjs [folder]`, `node test/screenshots.mjs`, `node test/screenshots-status.mjs`. With a real, short Claude session: `node test/claude-live.mjs`, `node test/claude-status.mjs`.
 
 ## Files
 
@@ -59,6 +60,7 @@ Install once (only needed if `node_modules` is missing): `npm install`, then `no
 | `ui/rules.js`, `ui/rules.css`, `ui/rules-texts.js` | Hint in the observer, sheet to compare and sync, toast with undo, texts (English and German) |
 | `assets/`, `tools/make-icon.mjs` | Picture of the app (Sumi) and the script that makes it from the drawing. While the app runs, the window shows the chosen figure (`ui/app-icon.js`) |
 | `migrate.js` | One-time takeover of data from versions with German file and field names. Only reads the old folder |
+| `ui/texts.js` | Every visible text, each key in English and German, `tx(key, values)` for the current language, `textIn(lang, key, values)`, the language and its formats (`textLocale()`). The main process reads it too for the texts the operating system needs (folder dialog, "not found" in the shell) |
 | `ui/` | Interface without a bundler, global scripts in the order of `index.html` |
 | `test/` | Test runner `run.mjs`, shared helpers `shared.mjs`, app driver `driver.mjs`, one file per group `g-<name>.mjs` |
 
@@ -213,3 +215,11 @@ Copyright (C) 2026 mathyvin
 This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. It comes without any warranty. The full text is in `LICENSE`.
 
 In short: you may use, change and pass it on, but whoever passes it on, also in a changed form, has to provide the source code under the same license. The third-party parts above keep their own licenses.
+
+## Language
+
+- Setting "Language / Sprache" (English, Deutsch), `settings.lang` in `state.json`. English is the default, also for a `state.json` from before the setting. The switch works at once without a restart: `applyLanguage()` in `ui/app.js` sets `lang` of the document, the labels of the fixed dialogs (`data-aria` in `index.html`) and tells the main process (`bridge.setLanguage`); then `renderAll()` draws everything again. Open dialogs and short notes (question, sheet, toast, tooltip) are closed by a switch, as they cannot be redrawn without loss; terminals, typed text, processes and the focus are not touched. Lines already written into a terminal (such as "[Session ended]") stay as they were.
+- Every visible text is a key in `ui/texts.js` (rules: `ui/rules-texts.js`). Shown with `tx('key', { name })`, counts with `plural(n, 'key')` (keys `key.one` and `key.many`), clock, weekday, date and numbers with `textLocale()` (`en-GB`, so a 24-hour clock, and `de-DE`). Commands and states are getters, so they follow the language. Nothing visible is fixed in the code (`g-language` scans for it).
+- Main process: the interface sends its language at the start and on every switch. It decides the language of titles and reasons of the tips and the diagnosis (`Tips.setLanguage`, `Diagnosis.setLanguage`); the suggested requests stay English. The start of a window passes the language for the one text of the shell (`claude was not found.`). Errors of the start are codes (`folderGone`, `invalid`, `running`, `sessionGone`, `shell`), the interface says them in its language. The text of the Codex hooks does not depend on the language.
+- The rules of the tips (`tips.js`: short corrections, filler words, greetings) know German and English words at the same time, whatever language the app shows.
+- Not translated: names of own pictures (the model writes them in English), the headings "Nur für Codex" and "Nur für Claude" that `rules.js` writes into the user's `AGENTS.md` (file content, existing files use them), text of the user (window names, topics, file names).

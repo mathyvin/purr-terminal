@@ -6,8 +6,19 @@ function renderAll() {
 }
 /* One pixel of an icon always covers whole device pixels, otherwise they come out unevenly wide */
 const pixelSize = size => { const d = devicePixelRatio || 1; return Math.max(1, Math.round(size * settings.ui * d / 12)) * 12 / d; };
+/* The language: texts, document, the labels of the fixed dialogs, the main process. After a switch, what cannot be redrawn without loss is closed:
+   open dialogs and short-lived notes (a switch is made in the settings menu, so normally none is open). Everything else is drawn again by renderAll(). */
+let appliedLanguage = '';
+function applyLanguage() {
+  const lang = setTextLanguage(settings.lang); settings.lang = lang; if (appliedLanguage === lang) return;
+  const first = !appliedLanguage; appliedLanguage = lang; document.documentElement.lang = lang;
+  $$('[data-aria]').forEach(e => e.setAttribute('aria-label', tx(e.dataset.aria))); bridge.setLanguage(lang);
+  if (first) return;
+  for (const p of ['#tip', '#toast', '#iconPicker']) if ($(p).matches(':popover-open')) $(p).hidePopover();
+  for (const d of $$('dialog[open]')) { if (d.id === 'ask') answerDialog(false); else d.close(); }
+}
 function applySettings() {
-  const r = document.documentElement.style; r.setProperty('--s', settings.ui); r.setProperty('--fs-terminal', settings.fontSize + 'px');
+  applyLanguage(); const r = document.documentElement.style; r.setProperty('--s', settings.ui); r.setProperty('--fs-terminal', settings.fontSize + 'px');
   r.setProperty('--px-large', pixelSize(24) + 'px'); r.setProperty('--px-small', pixelSize(12) + 'px'); applyWidths(); measureFont();
   document.body.classList.toggle('icons-off', settings.pixelIcons === 'off'); document.body.classList.toggle('calm', settings.dimIdle); document.body.classList.toggle('mac', platform === 'darwin');
   bridge.titleBarHeight(40 * settings.ui); applyOptions(); renderAll(); refreshCodex(); if (typeof rulesSync === 'function') rulesSync(); syncAppIcon();
@@ -21,7 +32,7 @@ document.fonts.ready.then(() => { measureFont(); applyOptions(); });
 bridge.onCloseRequest(async () => {
   bridge.closeAlive(); saveNow(); if ($('#ask').open) return; /* save right away: the check below takes time, and every change should already be on disk */
   const l = await Promise.all(order.map(id => panes[id]?.alive === false ? false : bridge.isRunning(id))), n = l.filter(x => x !== false).length; let ok = true;
-  if (n) ok = await ask({ title: 'Purr beenden?', text: `${n === 1 ? 'In einem Terminal läuft' : `In ${n} Terminals läuft`} noch etwas. Beim Beenden wird alles darin geschlossen.`, yes: 'Beenden', no: 'Abbrechen' });
+  if (n) ok = await ask({ title: tx('quit.title'), text: plural(n, 'quit'), yes: tx('quit.yes'), no: tx('common.cancel') });
   if (ok) await saveNow(); bridge.closeAnswer(ok);
 });
 
@@ -48,7 +59,7 @@ async function start() {
   await nextFrame(); arrange(true);
   /* Each start is guarded on its own: a closed or faulty pane does not hold up the others */
   /* A Claude or Codex window with a remembered session does not start by itself: it waits for a click (resume.js, the main process keeps the id) */
-  for (const id of [...order]) { if (!panes[id]) continue; try { if (await startOrOffer(id) && panes[id]) loadBranch(id); } catch (e) { console.error('Start von ' + id + ' fehlgeschlagen', e); } }
+  for (const id of [...order]) { if (!panes[id]) continue; try { if (await startOrOffer(id) && panes[id]) loadBranch(id); } catch (e) { console.error('Start of ' + id + ' failed', e); } }
   if (active && panes[active] && !$('dialog[open]')) focusTerminal(active); save();
 }
 start();

@@ -1,6 +1,6 @@
 /* Test group: Codex as the third kind of window (hooks per window through -c, states, typing guard, hook script). Runs alone with: npm test -- codex */
 import { rmSync } from 'node:fs';
-import { launch, mkdirSync, existsSync, readFileSync, writeFileSync, createRequire, T, FOLDER, test, equal, check, makeState, quitApp, text, lines, ready, command, focusPane, until, finish } from './shared.mjs';
+import { say, launch, mkdirSync, existsSync, readFileSync, writeFileSync, createRequire, T, FOLDER, test, equal, check, makeState, quitApp, text, lines, ready, command, focusPane, until, finish } from './shared.mjs';
 const rq = createRequire(import.meta.url), { transition, initialState, HookServer } = rq('../hooks.js'), { pickFields, configArgs, PLAIN_COMMANDS } = rq('../codex-hook.js');
 const { electronExe } = await import('./driver.mjs'), { spawnSync, spawn } = await import('node:child_process'), http = await import('node:http');
 const HOOK = new URL('../codex-hook.js', import.meta.url).pathname.replace(/^\/(\w:)/, '$1');
@@ -24,12 +24,12 @@ const field = (id, f) => a.js(`panes.${id}.${f}`);
 const settle = async id => { await a.wait(250); return field(id, 'state'); };
 const B = c => ({ tool_name: 'Bash', tool_input: { command: c } });
 
-await test('Codex window: starts with "Zustand unbekannt" and a hint, never "Bereit"', async () => {
+await test('Codex window: starts with the unknown state and a hint, never ready', async () => {
   equal(await field('w1', 'state'), 'unknown', 'state');
-  const head = await a.js('document.querySelector(\'.pane[data-id="w1"] .state\').innerText'); check(/Zustand unbekannt/.test(head) && !/Bereit/.test(head), 'head: ' + head);
-  equal(await a.js('document.querySelector(\'.pane[data-id="w1"] .hint\').innerText'), 'In Codex /hooks öffnen und erlauben', 'hint');
+  const head = await a.js('document.querySelector(\'.pane[data-id="w1"] .state\').innerText'); check(head.includes(say('state.unknown')) && !head.includes(say('state.ready')), 'head: ' + head);
+  equal(await a.js('document.querySelector(\'.pane[data-id="w1"] .hint\').innerText'), say('codex.hint.hooks'), 'hint');
   equal(await a.js('document.querySelector(\'.pane[data-id="w1"] .kind\').innerText'), 'Codex', 'kind mark'); check(!(await a.js('document.querySelector(\'.pane[data-id="w3"] .kind\').hidden')) === false, 'terminal window has no mark');
-  check(!/Bereit/.test(await a.js('document.querySelector("#sidebar").innerText + document.querySelector(\'.pane[data-id="w1"]\').getAttribute("aria-label")')), 'sidebar or label says Bereit');
+  check(!(await a.js('document.querySelector("#sidebar").innerText + document.querySelector(\'.pane[data-id="w1"]\').getAttribute("aria-label")')).includes(say('state.ready')), 'sidebar or label says ready');
 });
 await test('Codex window runs codex with the hooks of the app; the text is the same for every window and start', async () => {
   const c = calls().filter(x => x.argv.some(s => s.startsWith('hooks.'))); check(c.length >= 2, 'each Codex window starts codex: ' + c.length);
@@ -48,7 +48,7 @@ await test('Subcommands and arguments reach codex unchanged (exec, login, resume
 });
 await test('Every event gives the state of the Claude mapping; the first report ends "unknown"', async () => {
   let r = run('w1', 'SessionStart', { model: 'gpt-5.5', source: 'startup' }); equal([r.code, r.out], [0, ''], 'script'); equal(await settle('w1'), 'ready', 'SessionStart'); equal(await a.js('document.querySelector(\'.pane[data-id="w1"] .hint\').hidden'), true, 'hint gone');
-  equal(await a.js('document.querySelector(\'.pane[data-id="w1"] .state\').innerText.includes("Bereit")'), true, 'now Bereit');
+  equal(await a.js('document.querySelector(\'.pane[data-id="w1"] .state\').innerText.includes("' + say('state.ready') + '")'), true, 'now ready');
   const steps = [['UserPromptSubmit', { prompt: 'mach etwas' }, 'working'], ['PreToolUse', B('ls'), 'working'], ['PermissionRequest', B('rm x'), 'waiting'], ['PostToolUse', B('rm x'), 'working'], ['Stop', {}, 'done'], ['UserPromptSubmit', { prompt: 'weiter' }, 'working'], ['Interrupt', {}, 'ready'], ['UserPromptSubmit', { prompt: 'nochmal' }, 'working'], ['SubagentStart', { agent_id: 'x1' }, 'working'], ['Stop', {}, 'done'], ['SessionEnd', { reason: 'other' }, 'ready']];
   for (const [e, body, want] of steps) { r = run('w1', e, body); equal([r.code, r.out], [0, ''], e + ' script'); equal(await settle('w1'), want, e); }
 });
@@ -115,7 +115,7 @@ await test('A file codex-hook.cmd in a foreign project is never run instead of o
 await test('Not installed: the choice "Codex" in the dialog is grayed out with a hint; a restart keeps the kind', async () => {
   const b = await launch({ dataDir: T + '/ud-codex-none', state: STATE, env: { PATH: FAKE.replace(/\//g, '\\') + ';' + process.env.PATH, FAKE_CODEX_OUT: OUT, TERMINAL_TEST_CODEX: 'none' } }); await b.wait(2000); /* the stand-in on the PATH: the windows of this app start codex, and that must never be the real one */
   await b.js('openNewDialog(null); 0'); await b.wait(700);
-  equal(await b.js('(()=>{const e=document.querySelector(\'#newDialog [data-kind="codex"]\');return [e.disabled,e.dataset.tip]})()'), [true, 'Codex ist nicht installiert'], 'disabled with hint');
+  equal(await b.js('(()=>{const e=document.querySelector(\'#newDialog [data-kind="codex"]\');return [e.disabled,e.dataset.tip]})()'), [true, say('new.kind.missing', { name: 'Codex' })], 'disabled with hint');
   await b.js('document.querySelector("#newDialog").close(); 0'); equal(await b.js('[panes.w1.kind, panes.w1.state]'), ['codex', 'unknown'], 'kind and state after the start'); await quitApp(b);
   equal(await a.js('(()=>{const e=document.querySelector(\'#newDialog [data-kind="codex"]\');return e?e.disabled:null})()'), null, 'the other app is untouched');
   await a.js('openNewDialog(null); 0'); await a.wait(700); equal(await a.js('document.querySelector(\'#newDialog [data-kind="codex"]\').disabled'), false, 'installed: usable');

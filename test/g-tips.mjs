@@ -1,6 +1,6 @@
 /* Test group: tips of the observer (cleaning, rules, skills, the calls, the display). Runs alone with: npm test -- tips
    The programs claude and codex are stand-ins (fake-ai.cjs), the skill folders are our own test folders. The real ones are never read or started. */
-import { launch, mkdirSync, existsSync, readFileSync, writeFileSync, createRequire, T, FOLDER, test, equal, check, makeState, quitApp, text, ready, command, until, alive, FONT_SIZES, finish } from './shared.mjs';
+import { say, useLanguage, launch, mkdirSync, existsSync, readFileSync, writeFileSync, createRequire, T, FOLDER, test, equal, check, makeState, quitApp, text, ready, command, until, alive, FONT_SIZES, finish } from './shared.mjs';
 import { rmSync, readdirSync, statSync } from 'node:fs'; import { join } from 'node:path'; import { createHash } from 'node:crypto'; import { userInfo } from 'node:os'; import { fileURLToPath } from 'node:url';
 const rq = createRequire(import.meta.url), { redact, prepareTask, slashName, MAX_TASK, MARK, USER } = rq('../redact.js'), SK = rq('../skills.js'), AD = rq('../advisor.js'), TP = rq('../tips.js');
 const FAKE_JS = fileURLToPath(new URL('./fake-ai.cjs', import.meta.url)), ROOT = T + '/tips', FAKE = ROOT + '/fake', HOME = ROOT + '/home';
@@ -120,6 +120,16 @@ await test('Rules: three short corrections in a row give a tip, at most once an 
   x.prompt('w1', 'falsch'); x.prompt('w1', 'nein'); x.prompt('w1', 'schon wieder'); equal(x.tips().map(t => t.id), [first], 'not again within the hour'); x.min(61); x.prompt('w1', 'falsch'); x.prompt('w1', 'nein'); x.prompt('w1', 'schon wieder'); check(x.tips()[0].id !== first && x.tips().length === 1, 'after an hour again, and it replaces the old one');
   const y = mk(); y.on(); for (const w of ['w1', 'w2']) { y.prompt(w, 'nein'); y.prompt(w, 'nein'); y.prompt(w, 'nein'); } equal(y.tips().map(t => t.paneId).sort(), ['w1', 'w2'], 'per window');
 });
+await test('Rules in English: short corrections, filler words and greetings count like the German ones, whatever language the app shows', async () => {
+  const x = mk(), phrases = ['no', "that's wrong", "doesn't work", 'still broken', 'try again', 'still not working', 'not right']; x.on();
+  for (const p of phrases) { const y = mk(); y.on(); for (let k = 0; k < 3; k++) y.prompt('w1', p); equal(y.tips().map(t => t.kind), ['corrections'], 'three in a row of "' + p + '" give the tip'); }
+  x.prompt('w31', 'no'); x.prompt('w31', "that's wrong"); x.prompt('w31', 'still broken'); check(x.tips().some(t => t.paneId === 'w31' && t.kind === 'corrections'), 'different phrases in a row');
+  for (const p of ['no thanks', 'nein danke', 'No problem, go on', 'no need']) { const y = mk(); y.on(); for (let k = 0; k < 3; k++) y.prompt('w1', p); equal(y.tips().filter(t => t.kind === 'corrections').length, 0, 'a polite "' + p + '" is no correction'); }
+  for (let k = 0; k < 3; k++) x.prompt('w41', 'Please also fix the login page for me'); equal(x.tips().filter(t => t.paneId === 'w41').length, 0, 'a longer request that merely contains a word is no correction');
+  for (const [i, g] of ['thank you', 'sounds good', 'looks good', 'lgtm', 'thanks', 'great', 'continue'].entries()) x.prompt('w5' + i, g); equal(x.tips().filter(t => t.kind === 'short').length, 0, 'greetings are no too short task'); x.prompt('w61', 'fix it'); equal(x.tips().filter(t => t.paneId === 'w61').map(t => t.kind), ['short'], 'control: a real too short task still counts');
+  x.prompt('w71', 'First fix the header, and then the footer, also the menu, and then the sidebar, also the links.'); equal(x.tips().filter(t => t.paneId === 'w71').map(t => t.kind), ['many'], 'four filler words give the tip about many topics');
+  x.prompt('w72', 'First fix the header, and then the footer, also the menu.'); equal(x.tips().filter(t => t.paneId === 'w72').length, 0, 'three are not enough');
+});
 await test('Rules: context from 80 % (once an hour, goes away after /compact), too short first task, many topics', async () => {
   const x = mk(); x.on(); x.t.values('w1', { context: { pct: 79 } }); equal(x.tips().length, 0, '79 %'); x.t.values('w1', { context: { pct: 85 } }); x.t.values('w1', { context: { pct: 86 } }); equal(x.tips().map(t => [t.kind, t.params?.pct, t.stale]), [['context', 85, false]], 'one tip'); x.t.values('w1', { context: { pct: 70 } }); equal(x.tips().length, 1, 'between 60 and 80 it stays'); x.t.values('w1', { context: { pct: 20 } }); equal(x.tips().length, 0, 'after /compact it goes');
   x.prompt('w2', 'mach das'); equal(x.tips().map(t => t.kind), ['short'], 'too short start'); x.prompt('w3', LONG_TASK); x.prompt('w3', 'mach das'); equal(x.tips().filter(t => t.paneId === 'w3').length, 0, 'only the first task of a session counts');
@@ -238,17 +248,17 @@ const dialogOpen = c => c.js('document.querySelector("#tipsDialog").open');
 const checkbox = c => c.js('document.querySelector("#observer [data-tips=toggle]")?.getAttribute("aria-checked")');
 let A = await setUp('ud-tips'), c = A.c; 
 await test('Off by default: the observer shows the switch, prompts and a finished task start nothing and collect nothing', async () => {
-  resetCalls(); await observerOpen(c); equal(await checkbox(c), 'false', 'switch off'); check((await c.js('document.querySelector("#observer .advice").innerText')).includes('Tipps zu Prompts und Skills'), 'label');
+  resetCalls(); await observerOpen(c); equal(await checkbox(c), 'false', 'switch off'); check((await c.js('document.querySelector("#observer .advice").innerText')).includes(say('tips.name')), 'label');
   await A.post('w1', 'UserPromptSubmit', { prompt: SECRET_TASK }); await A.post('w1', 'Stop'); for (let i = 0; i < 3; i++) await A.post('w2', 'UserPromptSubmit', { prompt: 'nein' }); const s = await A.snap(); equal([s.enabled, s.tips.length, s.busy, s.usage.claude], [false, 0, false, 0], 'nothing'); equal(calls().length, 0, 'no call');
 });
-await test('First switching on asks who writes the tips, with the honest text, "nicht installiert" for Codex, Esc and Enter on "Abbrechen" leave it off and nothing reaches the terminal, even with a held key', async () => {
+await test('First switching on asks who writes the tips, with the honest text, "not installed" for Codex, Esc and Enter on cancel leave it off and nothing reaches the terminal, even with a held key', async () => {
   await c.click('#observer [data-tips="toggle"]'); check(await until(c, () => dialogOpen(c)), 'the question opens'); const t = await c.js('document.querySelector("#tipsDialog").innerText');
-  for (const part of ['Wer schreibt die Tipps?', 'nutzt dein Claude-Limit', 'nicht installiert', 'Gelesen wird, was du selbst an Claude schreibst, und die Namen und Kurzbeschreibungen deiner Skills. Dein Code und die Ausgaben nicht.', 'erkannte Schlüssel und Passwörter werden vorher entfernt', 'Abbrechen']) check(t.includes(part), 'missing: ' + part);
+  for (const part of [say('tips.question'), say('tips.uses', { name: 'Claude' }), say('tips.notInstalled.short'), say('tips.fine'), say('tips.cancel')]) check(t.includes(part), 'missing: ' + part);
   equal(await c.js('document.querySelector("#tipsDialog [data-provider=codex]").disabled'), true, 'Codex cannot be chosen'); equal(await c.js('document.activeElement.hasAttribute("data-tips-cancel")'), true, 'the safe answer has the focus');
   await c.press('Escape'); check(await until(c, async () => !(await dialogOpen(c))), 'Esc closes it'); equal([await checkbox(c), await c.js('tipsPrefs.on'), (await A.snap()).enabled], ['false', false, false], 'still off');
   await c.click('#observer [data-tips="toggle"]'); check(await until(c, () => dialogOpen(c)), 'again'); /* Enter held down: the first key press takes "Abbrechen", the repeats must not reach the terminal */
   const key = (type, repeat) => c.send('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, ...(type === 'keyDown' ? { text: '\r' } : {}), autoRepeat: repeat }); await key('keyDown', false); for (let i = 0; i < 5; i++) { await key('keyDown', true); await c.wait(30); } await key('keyUp', false); await c.wait(300);
-  equal([await dialogOpen(c), await checkbox(c), (await A.written()).length], [false, 'false', 0], 'Enter on "Abbrechen", repeats, nothing written to a terminal');
+  equal([await dialogOpen(c), await checkbox(c), (await A.written()).length], [false, 'false', 0], 'Enter on cancel, repeats, nothing written to a terminal');
 });
 await test('Choosing Claude switches it on and remembers it, the question does not come a second time', async () => {
   await c.click('#observer [data-tips="toggle"]'); check(await until(c, () => dialogOpen(c)), 'question'); await c.press('ArrowLeft'); equal(await c.js('document.activeElement.dataset.provider'), 'claude', 'arrow keys choose'); await c.press('Enter'); check(await until(c, async () => (await checkbox(c)) === 'true'), 'on');
@@ -264,13 +274,13 @@ await test('One finished task gives one call: the program gets the cleaned text 
 });
 await test('The answer is shown as plain text: HTML in it creates no element, window name and one sentence are there', async () => {
   await observerOpen(c); const t = await c.js('document.querySelector("#observer .advice").innerText'); check(t.includes('<img src=x onerror=alert(1)>Titel') && t.includes('Weil <b>fett</b> nicht geht.'), 'text: ' + t); equal(await c.js('document.querySelectorAll("#observer .advice img, #observer .advice b, #observer .advice script").length'), 0, 'no element');
-  check(t.includes('Dafür gibt es schon einen Skill: formulierungs-helfer') && t.includes('Heute 1 Aufruf über Claude'), 'skill tip and usage: ' + t); equal(await c.js('document.querySelector("#observer .advice-item .where span").textContent'), 'project-a', 'window');
+  check(t.includes(say('tip.skill.title', { name: 'formulierungs-helfer' })) && t.includes(say('tips.usage.one', { n: 1, name: 'Claude' })), 'skill tip and usage: ' + t); equal(await c.js('document.querySelector("#observer .advice-item .where span").textContent'), 'project-a', 'window');
 });
 await test('Only the three font sizes are used (12, 13, 16 px): in the observer with tips, folded out, and in the question', async () => {
   const seen = new Set(await c.js(FONT_SIZES)); await c.js('openTipsDialog(); 0'); check(await until(c, () => dialogOpen(c)), 'question open'); (await c.js(FONT_SIZES)).forEach(x => seen.add(x)); await c.js('document.querySelector("#tipsDialog").close(); 0');
   check(seen.size > 0 && [...seen].every(x => ['12px', '13px', '16px'].includes(x)), 'sizes: ' + [...seen].join(' '));
 });
-await test('Folding out shows the text with "Kopieren", the skill has "Aufruf kopieren" (copies the call), nothing here writes into a terminal', async () => {
+await test('Folding out shows the text with the copy button, the skill has "copy call" (copies the call), nothing here writes into a terminal', async () => {
   await c.click('#observer .advice-title[aria-expanded]'); await c.wait(200); equal(await c.js('document.querySelector("#observer .advice-text").textContent'), 'Besser <script>alert(1)</script> [Ziel]', 'improved text'); await c.click('#observer [data-tips="copy"]'); equal(await c.js('bridge.clipboard()'), 'Besser <script>alert(1)</script> [Ziel]', 'copied');
   await c.click('#observer [data-tips="copy-call"]'); equal(await c.js('bridge.clipboard()'), '/formulierungs-helfer ', 'the call, with the space'); equal((await A.written()).length, 0, 'nothing written to a terminal');
 });
@@ -280,21 +290,29 @@ await test('The avatar says it with "suggestion" while a tip is unread, a waitin
   const n = await c.js('(document.querySelector("#topbar [data-cmd=observer] .tips-count")||{}).textContent'); check(+n >= 1, 'quiet number: ' + n);
   await A.post('w2', 'PermissionRequest', { tool_name: 'Bash', tool_input: { command: 'x' } }); check(await until(c, async () => (await c.js('avatarState()')) === 'decision'), 'a waiting window goes first'); await A.post('w2', 'Stop'); check(await until(c, async () => (await c.js('avatarState()')) !== 'decision'), 'and then it goes back');
 });
-await test('Window name jumps to the window, "Nicht mehr vorschlagen" removes the skill and the next call does not offer it, "Ausblenden" removes a tip', async () => {
+await test('Window name jumps to the window, "do not suggest again" removes the skill and the next call does not offer it, "hide" removes a tip', async () => {
   await observerOpen(c); await c.js('focusPane("w2"); 0'); await c.click('#observer .where'); equal(await c.js('active'), 'w1', 'jump');
   await c.click('#observer [data-tips="mute"]'); check(await until(c, async () => !(await A.snap()).tips.some(t => t.kind === 'skill')), 'skill tip gone'); const mem = JSON.parse(readFileSync(T + '/ud-tips/tips.json', 'utf8')); equal(mem.muted, ['formulierungs-helfer'], 'remembered');
   const n0 = (await A.snap()).tips.length; await c.click('#observer [data-tips="dismiss"]'); check(await until(c, async () => (await A.snap()).tips.length === n0 - 1), 'tip gone');
 });
-await test('The button "Letzten Auftrag ansehen" asks at once (also within the 10 minutes), a skill muted before is not in the list of the call, bad answers show nothing', async () => {
+await test('The button "look at last task" asks at once (also within the 10 minutes), a skill muted before is not in the list of the call, bad answers show nothing', async () => {
   const before = calls().length; await c.click('#observer [data-tips="analyze"]'); check(await until(c, () => calls().length === before + 1), 'one call'); const k = calls().at(-1); check(!k.stdin.includes('- formulierungs-helfer:'), 'muted skill is not offered');
   await c.wait(400); const ids0 = (await A.snap()).tips.map(t => t.id).join(), bad = [{ answer: { verdict: 'improve', problem: 1, title: 'x', why: 'y', better: 'z', skill: 'geheim', skillWhy: 'a' } }, { raw: 'das ist kein JSON {' }, { answer: { verdict: 'improve', problem: 1, title: 'x'.repeat(200), why: 'y', better: 'z', skill: '', skillWhy: '' } }];
   for (const m of bad) { setMode(m); const n = calls().length; await c.js("bridge.tipsAction('analyze', 'w1')"); check(await until(c, () => calls().length === n + 1), 'call'); equal((await A.snap()).tips.map(t => t.id).join(), ids0, 'nothing shown for ' + JSON.stringify(m).slice(0, 40)); }
-  await c.js('document.querySelector("#toast").textContent = ""; 0'); await c.click('#observer [data-tips="analyze"]'); check(await until(c, async () => (await c.js('document.querySelector("#toast").textContent')).includes('nicht brauchbar')), 'after a click an unusable answer is said');
-  setMode({ answer: { verdict: 'fine', problem: 0, title: '', why: '', better: '', skill: '', skillWhy: '' } }); await c.js("bridge.tipsAction('analyze', 'w1')"); check(await until(c, async () => (await c.js('document.querySelector("#observer .advice-meta")?.innerText || ""')).includes('war gut so')), 'an already good task is said so after a click: ' + JSON.stringify(await c.js('document.querySelector("#observer .advice").innerText')) + JSON.stringify((await A.snap()).note));
+  await c.js('document.querySelector("#toast").textContent = ""; 0'); await c.click('#observer [data-tips="analyze"]'); check(await until(c, async () => (await c.js('document.querySelector("#toast").textContent')).includes(say('tips.bad'))), 'after a click an unusable answer is said');
+  setMode({ answer: { verdict: 'fine', problem: 0, title: '', why: '', better: '', skill: '', skillWhy: '' } }); await c.js("bridge.tipsAction('analyze', 'w1')"); check(await until(c, async () => (await c.js('document.querySelector("#observer .advice-meta")?.innerText || ""')).includes(say('tips.good'))), 'an already good task is said so after a click: ' + JSON.stringify(await c.js('document.querySelector("#observer .advice").innerText')) + JSON.stringify((await A.snap()).note));
+});
+await test('The language of the app is the language of title and reason in the call (the better task stays English), and a switch applies to the next call without a restart', async () => {
+  setMode({ answer: GOOD_CLAUDE });
+  try { for (const [lang, expected] of [['de', 'German'], ['en', 'English']]) {
+    await useLanguage(c, lang); await until(c, async () => !(await A.snap()).busy); const n = calls().length; await c.click('#observer [data-tips="analyze"]'); check(await until(c, () => calls().length === n + 1), lang + ': one call'); const k = calls().at(-1).stdin;
+    equal([/"why" \(one sentence\) are in (\w+),/.exec(k)?.[1], k.includes('"better" is the complete, ready-to-use better request in English')], [expected, true], lang + ': the call names the language of the app for title and reason, and English for the task');
+    await until(c, async () => !(await A.snap()).busy);
+  } } finally { await useLanguage(c, 'en'); }
 });
 await test('The settings menu has the same switch and the provider; Codex is not installed and cannot be chosen; switching off drops everything', async () => {
   await c.click('#topbar [data-cmd="settings"]'); await c.wait(300); equal(await c.js('document.querySelector("#settingsMenu [data-tips-menu]").getAttribute("aria-checked")'), 'true', 'same state'); equal(await c.js('document.querySelector("#settingsMenu [data-tips-provider=claude]").getAttribute("aria-pressed")'), 'true', 'provider');
-  await c.click('#settingsMenu [data-tips-provider="codex"]'); await c.wait(300); equal((await A.snap()).provider, 'claude', 'Codex was not taken'); check((await c.js('document.querySelector("#toast").innerText')).includes('Codex ist nicht installiert'), 'toast');
+  await c.click('#settingsMenu [data-tips-provider="codex"]'); await c.wait(300); equal((await A.snap()).provider, 'claude', 'Codex was not taken'); check((await c.js('document.querySelector("#toast").innerText')).includes(say('tips.notInstalled', { name: 'Codex' })), 'toast');
   for (let i = 0; i < 3; i++) await A.post('w2', 'UserPromptSubmit', { prompt: 'nein' }); check(await until(c, async () => (await A.snap()).tips.some(t => t.paneId === 'w2' && t.art === 'rule')), 'a rule tip is there');
   await c.click('#settingsMenu [data-tips-menu="toggle"]'); await c.wait(400); const s = await A.snap(); equal([s.enabled, s.tips.length, await c.js('tipsPrefs.on'), await c.js('document.querySelector("#observer [data-tips=toggle]").getAttribute("aria-checked")')], [false, 0, false, 'false'], 'off: everything gone'); await c.js('document.querySelector("#settingsMenu").hidePopover()');
   const n = calls().length; await A.post('w1', 'UserPromptSubmit', { prompt: SECRET_TASK }); await A.post('w1', 'Stop'); equal([calls().length, (await A.snap()).tips.length], [n, 0], 'off: no call, nothing collected');
@@ -321,10 +339,10 @@ await test('At 90 % of the limit only on click; after an error a pause for autom
   const nowSec = Math.floor(Date.now() / 1000); await A.post('w1', 'UserPromptSubmit', { prompt: LONG_TASK + ' Eins.' }); await A.post('w1', 'Stop'); check(await until(c, async () => !(await A.snap()).busy), 'the call is over');
   const status = (pct, resets) => fetch(A.U.w1 + 'StatusLine', { method: 'POST', headers: { 'X-Terminal-Token': A.TK.w1, 'Content-Type': 'application/json' }, body: JSON.stringify({ model: 'Haiku 4.5', context: { pct: 10, tokens: 1000, size: 200000 }, fiveHour: { pct, resets }, sessionId: 's1' }) });
   await status(95, nowSec + 3600); check(await until(c, async () => (await A.snap()).limitHold), 'limit hold known'); await c.wait(100); const n = await A.usage(); await A.post('w1', 'UserPromptSubmit', { prompt: LONG_TASK + ' Zwei.' }); await A.post('w1', 'Stop'); equal(await A.usage(), n, 'no automatic call at 95 %');
-  check((await c.js('document.querySelector("#observer .advice-meta").innerText')).includes('nur auf Klick'), 'said in the bar'); await c.click('#observer [data-tips="analyze"]'); check(await until(c, async () => (await A.usage()) === n + 1), 'the click works');
+  check((await c.js('document.querySelector("#observer .advice-meta").innerText')).includes(say('tips.limitHold')), 'said in the bar'); await c.click('#observer [data-tips="analyze"]'); check(await until(c, async () => (await A.usage()) === n + 1), 'the click works');
   await status(10, nowSec + 7200); check(await until(c, async () => !(await A.snap()).limitHold), 'new period, below 90 %'); setMode({ claudeError: 'Claude AI usage limit reached' }); await A.post('w1', 'UserPromptSubmit', { prompt: LONG_TASK + ' Drei.' }); await A.post('w1', 'Stop');
   check(await until(c, async () => (await A.snap()).pauseReason === 'limit'), 'pause after the error'); const s = await A.snap(); check(s.pausedUntil - Date.now() > 1700000 && s.pausedUntil - Date.now() <= 1800000, 'about 30 minutes'); const m = await A.usage();
-  await A.post('w1', 'UserPromptSubmit', { prompt: LONG_TASK + ' Vier.' }); await A.post('w1', 'Stop'); equal(await A.usage(), m, 'no automatic call during the pause'); check(/Pause bis \d\d:\d\d: Limit erreicht/.test(await c.js('document.querySelector("#observer .advice-meta").innerText')), 'reason and time in the bar');
+  await A.post('w1', 'UserPromptSubmit', { prompt: LONG_TASK + ' Vier.' }); await A.post('w1', 'Stop'); equal(await A.usage(), m, 'no automatic call during the pause'); check(new RegExp(say('tips.pause', { time: '\\d\\d:\\d\\d', reason: say('tips.pause.limit', { name: 'Claude' }) })).test(await c.js('document.querySelector("#observer .advice-meta").innerText')), 'reason and time in the bar');
   setMode({ answer: GOOD_CLAUDE }); await c.click('#observer [data-tips="analyze"]'); check(await until(c, async () => (await A.usage()) === m + 1), 'the click works during the pause');
 });
 await test('Nothing reached a terminal except what was typed', async () => { equal((await A.written()).slice(typed2).join(''), 'abbbbb', 'only the typed letters'); equal([c.errors, c.mainErrors], [[], []], 'errors'); });

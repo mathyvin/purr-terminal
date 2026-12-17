@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="de">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -12,21 +12,21 @@
 <body>
 <header class="topbar" id="topbar"></header>
 <div class="main">
-  <nav class="sidebar" id="sidebar" aria-label="Terminals"></nav>
-  <main class="stage" id="stage" aria-label="Terminals"></main>
+  <nav class="sidebar" id="sidebar" data-aria="aria.terminals" aria-label="Terminals"></nav>
+  <main class="stage" id="stage" data-aria="aria.terminals" aria-label="Terminals"></main>
   <aside class="observer" id="observer" hidden></aside>
 </div>
 <div id="settingsMenu" class="menu" popover></div>
 <div id="layoutMenu" class="menu" popover></div>
-<div id="iconPicker" class="picker" popover role="dialog" aria-label="Bild ändern"></div>
+<div id="iconPicker" class="picker" popover role="dialog" data-aria="icon.change" aria-label="Change picture"></div>
 <div id="toast" popover="manual" role="status"></div>
-<dialog id="palette" aria-label="Befehle und Terminals"></dialog>
-<dialog id="newDialog" aria-label="Neues Terminal"></dialog>
-<dialog id="sheet" aria-label="Noch nicht committete Änderungen"></dialog>
-<dialog id="rulesSheet" aria-label="Regeln für Claude und Codex"></dialog>
-<dialog id="tipsDialog" aria-label="Tipps einschalten"></dialog>
-<dialog id="renameDialog" aria-label="Fenster benennen"></dialog>
-<dialog id="ask" aria-label="Rückfrage"></dialog>
+<dialog id="palette" data-aria="cmd.palette" aria-label="Commands and terminals"></dialog>
+<dialog id="newDialog" data-aria="new.title" aria-label="New terminal"></dialog>
+<dialog id="sheet" data-aria="aria.sheet" aria-label="Uncommitted changes"></dialog>
+<dialog id="rulesSheet" data-aria="rules.heading" aria-label="Rules for Claude and Codex"></dialog>
+<dialog id="tipsDialog" data-aria="tips.question.aria" aria-label="Switch tips on"></dialog>
+<dialog id="renameDialog" data-aria="rename.title" aria-label="Name this window"></dialog>
+<dialog id="ask" data-aria="aria.ask" aria-label="Question"></dialog>
 <div id="tip" popover="manual" role="tooltip"></div>
 <script src="app://lib/xterm/lib/xterm.js"></script>
 <script src="app://lib/addon-fit/lib/addon-fit.js"></script>

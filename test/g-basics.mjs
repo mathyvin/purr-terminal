@@ -1,5 +1,5 @@
 /* Test group: main run with two panes: input, splitting, hooks, states, menus, closing, restart. Runs alone with: npm test -- basics */
-import { launch, existsSync, pathToFileURL, createRequire, checkLink, T, FOLDER, FOLDER2, test, equal, check, TWO, processTree, alive, appAlive, closeWindow, quitApp, text, lines, ready, command, focusPane, termSize, until, PROBLEMS, visitViews, finish } from './shared.mjs';
+import { say, launch, existsSync, pathToFileURL, createRequire, checkLink, T, FOLDER, FOLDER2, test, equal, check, TWO, processTree, alive, appAlive, closeWindow, quitApp, text, lines, ready, command, focusPane, termSize, until, PROBLEMS, visitViews, finish } from './shared.mjs';
 /* ---------- Group 2: main run with two panes ---------- */
 const a = await launch({ dataDir: T + '/ud-main', state: TWO }); await a.wait(1500); await ready(a, 'w1'); await ready(a, 'w2');
 const root = a.proc.pid;
@@ -38,7 +38,7 @@ await test('State mapping of all events', async () => {
   const f = [['UserPromptSubmit', {}, 'working'], ['PermissionRequest', B('a'), 'waiting'], ['PreToolUse', B('a'), 'waiting'], ['PostToolUse', B('a'), 'working'], ['PreToolUse', {}, 'working'],
     ['Notification', { notification_type: 'idle_prompt' }, 'working'], ['Notification', { notification_type: 'permission_prompt' }, 'waiting'], ['Stop', {}, 'done'], ['UserPromptSubmit', {}, 'working'], ['StopFailure', {}, 'error'],
     ['UserPromptSubmit', {}, 'working'], ['Interrupt', {}, 'ready'], ['PermissionRequest', B('a'), 'waiting'], ['PostToolUseFailure', B('a'), 'working'], ['PermissionRequest', B('a'), 'waiting'], ['SessionEnd', {}, 'ready']];
-  const WORD = { working: 'Arbeitet', waiting: 'Braucht dich', done: 'Fertig', error: 'Fehler', ready: 'Bereit' };
+  const WORD = Object.fromEntries(['working', 'waiting', 'done', 'error', 'ready'].map(k => [k, say('state.' + k)]));
   for (const [e, b, expected] of f) { await post(e, b); equal(await state(), expected, e + ' ' + JSON.stringify(b)); equal(await a.js(`document.querySelector('.pane[data-id="w1"] .state').textContent.split('·')[0].trim()`), WORD[expected], 'header after ' + e); }
   await post('SubagentStart', { agent_id: 'a1' }); await post('SubagentStart', { agent_id: 'a2' }); await a.wait(200); equal(await a.js('panes.w1.agents'), 2, 'subagents 2'); await post('SubagentStop', { agent_id: 'a1' }); await a.wait(200); equal(await a.js('panes.w1.agents'), 1, 'subagents 1');
   await post('SubagentStop', { agent_id: 'gibt-es-nicht' }); await post('SubagentStop', { agent_id: { toString: null } }); await a.wait(200); equal(await a.js('panes.w1.agents'), 1, 'an unknown id removes nothing (B4)');
@@ -67,8 +67,8 @@ await test('Broken hook bodies do not crash the main process (B3)', async () => 
 });
 await test('Observer: cat and panel follow the states, jump to the pane', async () => {
   await post('PermissionRequest', {}, null, 'w2'); await a.wait(300); equal(await a.js('avatarState()'), 'decision', 'cat');
-  equal(await a.js('document.querySelector("#topbar .call").innerText.trim()'), '1 braucht dich', 'text in the top bar'); check(await a.js(`(() => { const b = document.querySelector('#topbar [data-cmd="observer"]'), n = b.querySelector('.num').getBoundingClientRect(), r = b.getBoundingClientRect(); return n.left > b.querySelector('canvas').getBoundingClientRect().right && n.bottom <= r.bottom + 1; })()`), 'the number stands next to the cat, not below it');
-  await a.click('#topbar [data-cmd="observer"]'); await a.wait(300); check((await a.js('document.querySelector("#observer").innerText')).includes('Braucht dich'), 'section');
+  equal(await a.js('document.querySelector("#topbar .call").innerText.trim()'), say('call.one', { n: 1 }), 'text in the top bar'); check(await a.js(`(() => { const b = document.querySelector('#topbar [data-cmd="observer"]'), n = b.querySelector('.num').getBoundingClientRect(), r = b.getBoundingClientRect(); return n.left > b.querySelector('canvas').getBoundingClientRect().right && n.bottom <= r.bottom + 1; })()`), 'the number stands next to the cat, not below it');
+  await a.click('#topbar [data-cmd="observer"]'); await a.wait(300); check((await a.js('document.querySelector("#observer").innerText')).includes(say('state.waiting')), 'section');
   await focusPane(a, 'w1'); await a.click('#observer [data-goto="w2"]'); equal(await a.js('active'), 'w2', 'jump');
   await post('Stop', {}, null, 'w2'); await a.wait(300); equal(await a.js('avatarState()'), 'success', 'success'); await a.js('successUntil=0'); await post('StopFailure', {}, null, 'w2'); await a.wait(300); equal(await a.js('avatarState()'), 'error', 'error');
   await post('Interrupt', {}, null, 'w2'); await a.click('#observer [data-cmd="closeObserver"]');
@@ -101,7 +101,7 @@ await test('Links: a click opens neither dialog nor link, Ctrl+click opens exact
   await focusPane(a, 'w1'); await a.js(`window.OPENED=[]; window.ORIG_LINK=openLink; window.openLink=t=>OPENED.push(t); TERM.w1.term.write('\\r\\n\\x1b]8;;https://example.org/pfad\\x07Harmloser-Text\\x1b]8;;\\x07 und \\x1b]8;;javascript:alert(1)\\x07Gefaehrlich\\x1b]8;;\\x07\\r\\n')`); await a.wait(400);
   const pos = async word => a.js(`(()=>{const t=TERM.w1.term, b=t.buffer.active; for(let i=b.viewportY;i<b.viewportY+t.rows;i++){const s=b.getLine(i).translateToString(true), k=s.indexOf('${word}'); if(k>=0){const r=document.querySelector('.pane[data-id="w1"] .xterm-screen').getBoundingClientRect(); return [r.x+(k+2)*r.width/t.cols, r.y+(i-b.viewportY+.5)*r.height/t.rows]}} return null})()`);
   const [x, y] = await pos('Harmloser-Text'); check(x > 0, 'link not found');
-  await a.mouse('mouseMoved', x, y, { button: 'none' }); await a.wait(500); const tip = await a.js('document.querySelector("#tip").matches(":popover-open") ? document.querySelector("#tip").innerText : ""'); check(/example\.org\/pfad/.test(tip) && /Strg\+Klick öffnet/.test(tip), 'tooltip: ' + tip);
+  await a.mouse('mouseMoved', x, y, { button: 'none' }); await a.wait(500); const tip = await a.js('document.querySelector("#tip").matches(":popover-open") ? document.querySelector("#tip").innerText : ""'); check(/example\.org\/pfad/.test(tip) && tip.includes(say('link.click.win')), 'tooltip: ' + tip);
   await a.click([x, y]); await a.wait(400); equal([a.dialogs, await a.js('OPENED.length')], [[], 0], 'normal click');
   await a.click([x, y], 2); await a.wait(400); equal([a.dialogs, await a.js('OPENED')], [[], ['https://example.org/pfad']], 'Ctrl+click');
   const [x2, y2] = await pos('Gefaehrlich'); await a.js('OPENED.length=0'); await a.click([x2, y2], 2); await a.wait(300); const raw = await a.js('OPENED'); await a.js('window.openLink=ORIG_LINK; 0');
@@ -151,7 +151,7 @@ await test('Every terminal lies completely inside its pane, panes never scroll: 
 /* Closing with a question */
 await test('Closing asks when something is running', async () => {
   await command(a, 'w4', 'ping -t 127.0.0.1', 300); await a.mouse('mouseMoved', ...(await a.center('.pane[data-id="w4"] .head h2')), { button: 'none' }); await a.click('.pane[data-id="w4"] [data-cmd="close"]'); await a.wait(1500);
-  equal(await a.js('document.querySelector("#ask").open'), true, 'dialog open'); check((await a.js('document.querySelector("#ask").innerText')).includes('Schließen'), 'text');
+  equal(await a.js('document.querySelector("#ask").open'), true, 'dialog open'); check((await a.js('document.querySelector("#ask").innerText')).includes(say('common.close')), 'text');
   await a.click('#ask [data-answer="no"]'); await a.wait(300); equal(await a.js('order.includes("w4")'), true, 'still there');
   await a.mouse('mouseMoved', ...(await a.center('.pane[data-id="w4"] .head h2')), { button: 'none' }); await a.click('.pane[data-id="w4"] [data-cmd="close"]'); await a.wait(1500); await a.click('#ask [data-answer="yes"]'); await a.wait(500); equal(await a.js('order.includes("w4")'), false, 'gone');
 });
@@ -166,17 +166,17 @@ await test('At most three font sizes outside the terminal (all views, 100 % and 
 });
 await test('All menus, palette, avatars, layouts and profiles without script errors', async () => {
   const clickAll = async (sel) => { const n = await a.js(`document.querySelectorAll(${JSON.stringify(sel)}).length`); for (let i = 0; i < n; i++) { await a.js(`document.querySelectorAll(${JSON.stringify(sel)})[${i}].click()`); } };
-  await a.click('#topbar [data-cmd="settings"]'); await clickAll('#settingsMenu [data-pick-avatar]'); await clickAll('#settingsMenu [data-setting]'); await clickAll('#settingsMenu [data-toggle]'); await clickAll('#settingsMenu [data-step]'); await a.js('updateSettings({sidebar:"full",pixelIcons:"mono",ui:1,fontSize:14})'); await a.js('document.querySelector("#settingsMenu").hidePopover()');
+  await a.click('#topbar [data-cmd="settings"]'); await clickAll('#settingsMenu [data-pick-avatar]'); await clickAll('#settingsMenu [data-setting]'); await clickAll('#settingsMenu [data-toggle]'); await clickAll('#settingsMenu [data-step]'); await a.js('updateSettings({sidebar:"full",pixelIcons:"mono",ui:1,fontSize:14,lang:"en"})'); await a.js('document.querySelector("#settingsMenu").hidePopover()');
   for (const kind of ['layoutMain', 'layoutColumns', 'layoutRows', 'layoutGrid', 'layoutBack']) { await a.click('#topbar [data-cmd="layout"]'); await a.wait(150); await a.js(`document.querySelector('#layoutMenu [data-cmd="${kind}"]').click()`); await a.wait(200); }
   await a.click('#topbar [data-cmd="layout"]'); await a.js('document.querySelector("#layoutMenu [data-new-profile]").click()'); await a.type('Mein Profil'); await a.press('Enter'); await a.wait(300);
   await a.click('#topbar [data-cmd="layout"]'); await a.js('document.querySelector("#layoutMenu [data-load-profile]").click()'); await a.wait(300); await a.click('#topbar [data-cmd="layout"]'); await a.js('document.querySelector("#layoutMenu [data-delete-profile]").click()'); await a.js('document.querySelector("#layoutMenu").hidePopover()');
-  await a.press('p', 'CS'); await a.wait(300); await a.type('Bef'); await a.press('Escape'); await a.press('f', 'CS'); await a.press('f', 'CS'); await a.press('b', 'CS'); await a.press('b', 'CS'); await a.press('l', 'CS'); await a.press('l', 'CS'); await a.press('ArrowRight', 'CS'); await a.press('Enter', 'CS'); await a.press('Enter', 'CS');
+  await a.press('p', 'CS'); await a.wait(300); await a.type(say('palette.commands').slice(0, 3)); await a.press('Escape'); await a.press('f', 'CS'); await a.press('f', 'CS'); await a.press('b', 'CS'); await a.press('b', 'CS'); await a.press('l', 'CS'); await a.press('l', 'CS'); await a.press('ArrowRight', 'CS'); await a.press('Enter', 'CS'); await a.press('Enter', 'CS');
   await a.js('document.querySelector("#topbar [data-cmd=nextCall]")?.click()');
   await a.click('#topbar [data-cmd="new"]'); await a.wait(200); await a.click('#newDialog [data-kind="terminal"]'); await a.click('#newDialog [data-kind="claude"]'); await a.press('Escape'); await a.wait(200);
   equal([a.errors, a.mainErrors, a.dialogs], [[], [], []], 'errors');
 });
 await test('New pane from the list of recent folders', async () => {
-  await a.click('#topbar [data-cmd="new"]'); await a.wait(200); await a.click('#newDialog [data-kind="terminal"]'); await a.click(`#newDialog [data-folder="${FOLDER2}"]`); await a.wait(1800);
+  await a.click('#topbar [data-cmd="new"]'); await a.wait(200); await a.click('#newDialog [data-kind="terminal"]'); const rows = (await a.js(`[...document.querySelectorAll('#newDialog [data-folder]')].map(e => e.dataset.folder)`)).filter(x => x.replace(/\\/g, '/').toLowerCase() === FOLDER2.toLowerCase()); equal(rows.length, 1, 'the folder is in the list once, whatever its spelling'); await a.click(`#newDialog [data-folder=${JSON.stringify(rows[0])}]`); await a.wait(1800);
   const id = (await a.js('order')).at(-1); equal((await a.js(`panes.${id}.folder`)).replace(/\\/g, '/').toLowerCase(), FOLDER2.toLowerCase(), 'folder'); await ready(a, id);
 });
 await test('Layout profile and dragging a divider are saved', async () => { const [x, y] = await a.js(`(()=>{const g=document.querySelector('.handle:not([hidden])');const r=g.getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]})()`); await a.drag([x, y], [x + 80, y]); await a.wait(600); check(existsSync(T + '/ud-main/state.json'), 'file'); });
@@ -195,8 +195,8 @@ await test('"Ruhende Terminals abdunkeln": only panes that are not active, waiti
 await test('Start child processes (one in the foreground, one with its own console)', async () => { await command(a, 'w2', 'Start-Process ping.exe -ArgumentList "-t","127.0.0.1" -WindowStyle Hidden', 1500); await command(a, 'w1', 'ping -t 127.0.0.1', 200); });
 const before = processTree(root); await a.wait(800); const processCount = before.length;
 await test('Our own processes are running (shells, children)', async () => check(processCount >= 6, 'only ' + processCount));
-await test('Closing the app asks when something is still running in terminals, and stops on "Abbrechen" (A6)', async () => {
-  closeWindow(a); await a.wait(4000); check(appAlive(a), 'the app quit without asking'); const t = await a.js('document.querySelector("#ask").open ? document.querySelector("#ask").innerText : ""'); check(/läuft noch etwas/.test(t) && /Terminals?/.test(t), 'question missing: ' + t);
+await test('Closing the app asks when something is still running in terminals, and stops on cancel (A6)', async () => {
+  closeWindow(a); await a.wait(4000); check(appAlive(a), 'the app quit without asking'); const t = await a.js('document.querySelector("#ask").open ? document.querySelector("#ask").innerText : ""'); const [qa, qb] = say('quit.many', { n: '@@' }).split('@@'); check(t.includes(qa) && t.includes(qb) || t.includes(say('quit.one')), 'question missing: ' + t);
   await a.click('#ask [data-answer="no"]'); await a.wait(5000); check(appAlive(a), 'the app closed despite cancelling');
 });
 await quitApp(a); await a.wait(1500);

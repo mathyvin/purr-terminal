@@ -5,7 +5,7 @@
 const avatarClock = { state: '', since: 0, elapsed: 0, last: performance.now() };
 let avatarHover = false;
 const avatarCanvas = (size, which = '') => `<canvas width="24" height="24" data-avatar="${which}" data-size="${size}" aria-hidden="true"></canvas>`;
-const avatarName = () => AVATARS.list.find(a => a.id === settings.avatar)?.name || 'Beobachter';
+const avatarName = () => AVATARS.list.find(a => a.id === settings.avatar)?.name || tx('obs.title');
 function avatarState() {
   const j = Date.now(), l = order.map(id => panes[id].state);
   if (!order.length) return 'asleep'; if (l.includes('waiting')) return 'decision'; if (successUntil > j) return 'success'; if (avatarHover) return 'hover';
@@ -26,10 +26,10 @@ addEventListener('pointerover', e => { avatarHover = !!e.target.closest?.('[data
 /* ---------- Top bar ---------- */
 function renderTopbar() { if (holdRender(renderTopbar)) return;
   const r = waitingPanes().length, important = order.filter(id => ['waiting', 'error', 'done'].includes(panes[id].state)).length, countBadge = n => n ? `<span class="num">${n}</span>` : '';
-  const unreadTips = tipsUnread().length, k = (b, image, text, on, n = 0, extra = '', note = '') => `<button class="icon-btn${n || extra ? ' with-count' : ''}" data-cmd="${b}" data-tip="${text}" aria-label="${text}${n ? `, ${n} offen` : ''}${note}" ${on !== undefined ? `aria-pressed="${on}"` : ''}>${image}${countBadge(n)}${extra}</button>`;
-  $('#topbar').innerHTML = `${k('sidebar', ic('panel-left'), 'Seitenleiste', settings.sidebar !== 'off' && !focusMode)}<canvas class="pixel logo" width="12" height="12" data-icon="logo" aria-hidden="true"></canvas>
-    <span class="count num">${plural(order.length, 'Terminal', 'Terminals')}</span>${offerIds().filter(id => !panes[id].offer.gone).length > 1 ? `<button class="btn quiet" data-cmd="resumeAll">${ic('history', 'sm')}${esc(tx('resume.all'))}</button>` : ''}${r ? `<button class="call" data-cmd="nextCall" data-tip="Zur nächsten springen">${glyph('waiting')}<span>${r} ${r === 1 ? 'braucht' : 'brauchen'} dich</span></button>` : ''}<span class="spacer"></span>
-    ${k('observer', avatarCanvas(24), 'Beobachter', observerOpen && !focusMode, important, tipsBadge(), unreadTips ? `, ${tx(unreadTips === 1 ? 'tips.count.one' : 'tips.count.many', { n: unreadTips })}` : '')}${k('new', ic('plus'), 'Neues Terminal')}${k('layout', ic('layout-grid'), 'Layout')}${k('settings', ic('settings-2'), 'Einstellungen')}`;
+  const unreadTips = tipsUnread().length, k = (b, image, text, on, n = 0, extra = '', note = '') => `<button class="icon-btn${n || extra ? ' with-count' : ''}" data-cmd="${b}" data-tip="${text}" aria-label="${text}${n ? tx('bar.open', { n }) : ''}${note}" ${on !== undefined ? `aria-pressed="${on}"` : ''}>${image}${countBadge(n)}${extra}</button>`;
+  $('#topbar').innerHTML = `${k('sidebar', ic('panel-left'), tx('bar.sidebar'), settings.sidebar !== 'off' && !focusMode)}<canvas class="pixel logo" width="12" height="12" data-icon="logo" aria-hidden="true"></canvas>
+    <span class="count num">${plural(order.length, 'count.terminals')}</span>${offerIds().filter(id => !panes[id].offer.gone).length > 1 ? `<button class="btn quiet" data-cmd="resumeAll">${ic('history', 'sm')}${esc(tx('resume.all'))}</button>` : ''}${r ? `<button class="call" data-cmd="nextCall" data-tip="${esc(tx('call.next'))}">${glyph('waiting')}<span>${plural(r, 'call')}</span></button>` : ''}<span class="spacer"></span>
+    ${k('observer', avatarCanvas(24), tx('bar.observer'), observerOpen && !focusMode, important, tipsBadge(), unreadTips ? `, ${tx(unreadTips === 1 ? 'tips.count.one' : 'tips.count.many', { n: unreadTips })}` : '')}${k('new', ic('plus'), tx('bar.new'))}${k('layout', ic('layout-grid'), tx('bar.layout'))}${k('settings', ic('settings-2'), tx('bar.settings'))}`;
   $('#topbar [data-cmd="layout"]').popoverTargetElement = $('#layoutMenu'); $('#topbar [data-cmd="settings"]').popoverTargetElement = $('#settingsMenu');
   drawIcons('logo'); drawAvatars(); document.title = r ? `(${r}) Purr` : 'Purr';
 }
@@ -48,19 +48,19 @@ function applyWidths() { const r = document.documentElement.style; r.setProperty
 /* ---------- Observer panel ---------- */
 function observerSays() {
   const r = waitingPanes().length, errorCount = order.filter(id => panes[id].state === 'error').length, doneCount = order.filter(id => panes[id].state === 'done').length;
-  if (!order.length) return 'Noch nichts offen.';
-  if (r) return r === 1 ? 'Eines wartet auf dich.' : `${r} warten auf dich.`;
-  if (errorCount) return errorCount === 1 ? 'Ein Fehler ist aufgetreten.' : `${errorCount} Fehler sind aufgetreten.`;
-  const limitCount = order.filter(id => panes[id].state === 'limit').length; if (limitCount) return limitCount === 1 ? 'Eines pausiert wegen des Limits.' : `${limitCount} pausieren wegen des Limits.`;
+  if (!order.length) return tx('obs.none');
+  if (r) return plural(r, 'obs.call');
+  if (errorCount) return plural(errorCount, 'obs.error');
+  const limitCount = order.filter(id => panes[id].state === 'limit').length; if (limitCount) return plural(limitCount, 'obs.limit');
   if (tipsUnread().length) return tipsSentence();
-  if (doneCount) return doneCount === 1 ? 'Eines ist fertig.' : `${doneCount} sind fertig.`;
-  return order.some(id => panes[id].state === 'working') ? 'Es läuft, nichts braucht dich.' : 'Alles ruhig.';
+  if (doneCount) return plural(doneCount, 'obs.done');
+  return order.some(id => panes[id].state === 'working') ? tx('obs.running') : tx('obs.calm');
 }
 function renderObserver() { if (holdRender(renderObserver)) return;
   const groupHtml = (title, z) => { const l = order.filter(id => panes[id].state === z); return l.length ? `<section><h3>${title}</h3><ol>${l.map(id => `<li><button class="row" data-goto="${id}">${pixelIcon(id)}<span class="name">${esc(panes[id].name)}${topicOf(panes[id]) ? `<span class="topic">${esc(topicOf(panes[id]))}</span>` : ''}</span>${glyph(z)}<span class="num">${esc(durationOf(panes[id]))}</span></button></li>`).join('')}</ol></section>` : ''; };
-  const keep = tipsFocusKey(), r = $('#observer'), scroll = r.querySelector('.tips')?.scrollTop || 0, content = groupHtml('Braucht dich', 'waiting') + groupHtml('Fehler', 'error') + groupHtml('Limit', 'limit') + groupHtml('Fertig', 'done');
-  r.innerHTML = `<div class="resizer"></div><header><h2>Beobachter</h2><span>${esc(avatarName())}</span>${iconButton('closeObserver', 'x', 'Schließen', 'small')}</header>
-    <div class="avatar-row">${avatarCanvas(48)}<p>${esc(observerSays())}</p></div>${diagTabs()}<div class="tips">${observerView === 'diagnosis' ? diagHtml() : rulesHintsHtml() + tipsSectionHtml() + (content || rulesVisible().length ? content : '<p class="empty">Gerade gibt es nichts zu melden.</p>')}</div>`;
+  const keep = tipsFocusKey(), r = $('#observer'), scroll = r.querySelector('.tips')?.scrollTop || 0, content = groupHtml(esc(tx('state.waiting')), 'waiting') + groupHtml(esc(tx('state.error')), 'error') + groupHtml(esc(tx('state.limit')), 'limit') + groupHtml(esc(tx('state.done')), 'done');
+  r.innerHTML = `<div class="resizer"></div><header><h2>${esc(tx('obs.title'))}</h2><span>${esc(avatarName())}</span>${iconButton('closeObserver', 'x', tx('common.close'), 'small')}</header>
+    <div class="avatar-row">${avatarCanvas(48)}<p>${esc(observerSays())}</p></div>${diagTabs()}<div class="tips">${observerView === 'diagnosis' ? diagHtml() : rulesHintsHtml() + tipsSectionHtml() + (content || rulesVisible().length ? content : `<p class="empty">${esc(tx('obs.nothing'))}</p>`)}</div>`;
   const list = r.querySelector('.tips'); if (list) list.scrollTop = scroll; /* the list stays where it was */
   drawIcons(); drawAvatars(); tipsRestoreFocus(keep); diagAfterRender(keep);
 }
@@ -75,7 +75,7 @@ function renderEmpty() {
   let l = $('#empty'); const isEmpty = !order.length;
   if (!isEmpty) return l?.remove();
   if (!l) { l = document.createElement('div'); l.id = 'empty'; $('#stage').append(l); }
-  l.innerHTML = `<canvas class="pixel logo" width="12" height="12" data-icon="logo" aria-hidden="true"></canvas><h2>Noch kein Terminal offen</h2><p>Wähle einen Ordner, in dem Claude Code oder eine Shell starten soll.</p><button class="btn main" data-cmd="new">${ic('folder', 'sm')}Ordner wählen</button>`;
+  l.innerHTML = `<canvas class="pixel logo" width="12" height="12" data-icon="logo" aria-hidden="true"></canvas><h2>${esc(tx('empty.title'))}</h2><p>${esc(tx('empty.text'))}</p><button class="btn main" data-cmd="new">${ic('folder', 'sm')}${esc(tx('empty.choose'))}</button>`;
   l.querySelector('canvas').style.width = l.querySelector('canvas').style.height = pixelSize(48) + 'px'; drawIcons('logo');
 }
 $('#stage').addEventListener('click', e => { if (e.target.closest('#empty [data-cmd="new"]')) COMMANDS.new.run(); });

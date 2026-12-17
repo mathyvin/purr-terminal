@@ -2,7 +2,7 @@
    Everything runs on our own test folders. The user's real CLAUDE.md and AGENTS.md (project or global) are never opened: the folder of the
    global files is redirected with TERMINAL_TEST_SKILLS_HOME. Content must never get lost: the lines of the old files are counted
    independently of the code under test (a plain set of trimmed lines). */
-import { launch, mkdirSync, existsSync, readFileSync, writeFileSync, createRequire, T, FOLDER, test, equal, check, makeState, quitApp, until, finish } from './shared.mjs';
+import { say, launch, mkdirSync, existsSync, readFileSync, writeFileSync, createRequire, T, FOLDER, test, equal, check, makeState, quitApp, until, finish } from './shared.mjs';
 import { rmSync, readdirSync, symlinkSync, utimesSync } from 'node:fs'; import { join } from 'node:path';
 const rq = createRequire(import.meta.url), R = rq('../rules.js');
 const ROOT = T + '/rules', DATA = ROOT + '/data', HOME = ROOT + '/home';
@@ -186,36 +186,36 @@ await test('Codex limit: AGENTS.md above 32 KiB gives a warning in the preview',
 });
 
 /* ---------- In the app ---------- */
-const APPDIR = FOLDER, hasHint = async c => (await c.js('document.querySelector("#observer").innerText')).includes('verschiedene Regeln');
+const APPDIR = FOLDER, part = (key, i = 0) => say(key, { name: '@@' }).split('@@')[i].trim(), hasHint = async c => (await c.js('document.querySelector("#observer").innerText')).includes(part('rules.hint.both'));
 rmSync(HOME, { recursive: true, force: true }); put(HOME + '/.claude/CLAUDE.md', '## Global\nSei kurz.\n'); put(HOME + '/.codex/AGENTS.md', '## Global\nSei kurz.\n');
 mkdirSync(APPDIR, { recursive: true }); put(APPDIR + '/CLAUDE.md', CL); put(APPDIR + '/AGENTS.md', AG); const C0 = get(APPDIR + '/CLAUDE.md'), A0 = get(APPDIR + '/AGENTS.md');
 const STATE = makeState(['w1'], { id: 'w1' });
 const c = await launch({ dataDir: T + '/ud-rules', state: STATE, env: { TERMINAL_TEST_SKILLS_HOME: HOME, TERMINAL_TEST_RULES_QUIET: '0' } }); await c.wait(2500);
 const observerOpen = async () => { if (!(await c.js('observerOpen'))) await c.click('#topbar [data-cmd="observer"]'); await c.wait(300); };
-await test('Hint in the observer, one per project, with "Ansehen" and "Nicht mehr erinnern"; nothing is written by looking', async () => {
+await test('Hint in the observer, one per project, with the view and the mute button; nothing is written by looking', async () => {
   await observerOpen(); check(await until(c, () => hasHint(c), 10000), 'hint text missing: ' + (await c.js('document.querySelector("#observer").innerText')).slice(0, 300));
-  equal(await c.js('document.querySelectorAll("#observer [data-rules-hint]").length'), 2, 'one hint for the project and one for the global files'); check((await c.js('document.querySelector("#observer").innerText')).includes('Ansehen') && (await c.js('document.querySelector("#observer").innerText')).includes('Nicht mehr erinnern'), 'both buttons');
+  equal(await c.js('document.querySelectorAll("#observer [data-rules-hint]").length'), 2, 'one hint for the project and one for the global files'); check((await c.js('document.querySelector("#observer").innerText')).includes(say('rules.view')) && (await c.js('document.querySelector("#observer").innerText')).includes(say('rules.mute')), 'both buttons');
   check(same(C0, get(APPDIR + '/CLAUDE.md')) && same(A0, get(APPDIR + '/AGENTS.md')), 'files untouched');
 });
 await test('The sheet shows the sections and the finished preview; a choice changes the preview; sync writes; undo restores byte for byte', async () => {
   await c.click('#observer [data-rules="open"]'); check(await until(c, () => c.js('document.querySelector("#rulesSheet").open && document.querySelectorAll("#rulesSheet [data-r=item]").length > 0')), 'sheet with items'); await c.wait(300);
-  const txt = await c.js('document.querySelector("#rulesSheet").innerText'); check(txt.includes('Nur in CLAUDE.md') && txt.includes('Nur in AGENTS.md') && txt.includes('Gemeinsam') && txt.includes('CLAUDE.md danach') && txt.includes('AGENTS.md danach'), 'groups and preview there: ' + txt.slice(0, 200));
+  const txt = await c.js('document.querySelector("#rulesSheet").innerText'); check(txt.includes(say('rules.group.claude')) && txt.includes(say('rules.group.agents')) && txt.includes(say('rules.group.both')) && txt.includes(say('rules.preview.claude')) && txt.includes(say('rules.preview.agents')), 'groups and preview there: ' + txt.slice(0, 200));
   check(await c.js('!document.querySelector("#rulesSheet [data-rules=apply]").disabled'), 'sync possible');
   await c.js('document.querySelector("#rulesSheet [data-item=\'i0\'] ")'); const id = await c.js('[...document.querySelectorAll("#rulesSheet [data-item]")].find(e=>e.innerText.includes("Nur Claude Dinge")).dataset.item');
   await c.click(`#rulesSheet [data-rules=choice][data-id="${id}"][data-value=codex]`); check(await until(c, () => c.js('document.querySelector("#rulesSheet pre[data-r=agents]").textContent.includes("Nur für Codex")')), 'preview shows the Codex heading'); check(same(C0, get(APPDIR + '/CLAUDE.md')), 'still nothing written');
   await c.click('#rulesSheet [data-rules=apply]'); check(await until(c, () => !same(A0, get(APPDIR + '/AGENTS.md'))), 'AGENTS.md was written'); check(await until(c, () => c.js('!document.querySelector("#rulesSheet").open')), 'sheet closed');
-  check(get(APPDIR + '/AGENTS.md').toString().includes('## Nur für Codex') && get(APPDIR + '/CLAUDE.md').toString().startsWith('@AGENTS.md'), 'result on disk'); check(await until(c, () => c.js('document.querySelector("#toast").innerText.includes("Rückgängig")')), 'toast with undo');
+  check(get(APPDIR + '/AGENTS.md').toString().includes('## Nur für Codex') && get(APPDIR + '/CLAUDE.md').toString().startsWith('@AGENTS.md'), 'result on disk'); check(await until(c, () => c.js('document.querySelector("#toast").innerText.includes("' + say('rules.undo') + '")')), 'toast with undo');
   await c.click('#toast [data-rules-undo]'); check(await until(c, () => same(C0, get(APPDIR + '/CLAUDE.md')) && same(A0, get(APPDIR + '/AGENTS.md'))), 'both files byte-identical to before');
 });
 await test('"Always keep in sync" is on by default; after the set-up click a new section moves by itself and the toast offers undo', async () => {
   equal(await c.js('settings.rulesAuto'), true, 'on by default'); await observerOpen(); await c.click('#observer [data-rules="open"]'); check(await until(c, () => c.js('document.querySelectorAll("#rulesSheet [data-r=item]").length > 0')), 'sheet'); await c.wait(200); await c.click('#rulesSheet [data-rules=apply]'); check(await until(c, () => c.js('!document.querySelector("#rulesSheet").open')), 'set-up done');
   writeFileSync(APPDIR + '/CLAUDE.md', get(APPDIR + '/CLAUDE.md').toString() + '\n## Von Hand ergänzt\nGilt für beide.\n'); check(await until(c, () => get(APPDIR + '/AGENTS.md').toString().includes('Gilt für beide.'), 15000), 'moved to AGENTS.md by itself'); check(!get(APPDIR + '/CLAUDE.md').toString().includes('Gilt für beide.'), 'and gone from CLAUDE.md');
-  check(await until(c, () => c.js('document.querySelector("#toast").innerText.includes("automatisch") && !!document.querySelector("#toast [data-rules-undo]")')), 'toast about it with undo'); await c.click('#toast [data-rules-undo]'); check(await until(c, () => get(APPDIR + '/CLAUDE.md').toString().includes('Gilt für beide.')), 'undo puts it back');
+  check(await until(c, () => c.js('document.querySelector("#toast").innerText.includes("' + part('rules.done.auto') + '") && !!document.querySelector("#toast [data-rules-undo]")')), 'toast about it with undo'); await c.click('#toast [data-rules-undo]'); check(await until(c, () => get(APPDIR + '/CLAUDE.md').toString().includes('Gilt für beide.')), 'undo puts it back');
 });
 await test('The setting is in the settings menu; off: a new section only gives a hint', async () => {
   await c.js('updateSettings({ rulesAuto: false })'); await c.wait(500); writeFileSync(APPDIR + '/CLAUDE.md', get(APPDIR + '/CLAUDE.md').toString() + '\n## Noch eins\nNur ein Hinweis.\n'); await c.wait(1500);
-  check(get(APPDIR + '/CLAUDE.md').toString().includes('Nur ein Hinweis.') && !get(APPDIR + '/AGENTS.md').toString().includes('Nur ein Hinweis.'), 'not moved'); await observerOpen(); check(await until(c, () => c.js('document.querySelector("#observer").innerText.includes("etwas Neues")')), 'hint about something new');
-  await c.js('document.querySelector("#topbar [data-cmd=settings]").click()'); await c.wait(400); check(await c.js('document.querySelector("#settingsMenu").innerText.includes("Immer angleichen")'), 'menu entry'); await c.js('document.querySelector("#settingsMenu").hidePopover()');
+  check(get(APPDIR + '/CLAUDE.md').toString().includes('Nur ein Hinweis.') && !get(APPDIR + '/AGENTS.md').toString().includes('Nur ein Hinweis.'), 'not moved'); await observerOpen(); check(await until(c, () => c.js('document.querySelector("#observer").innerText.includes("' + part('rules.hint.pending', 1) + '")')), 'hint about something new');
+  await c.js('document.querySelector("#topbar [data-cmd=settings]").click()'); await c.wait(400); check(await c.js('document.querySelector("#settingsMenu").innerText.includes("' + say('rules.auto') + '")'), 'menu entry'); await c.js('document.querySelector("#settingsMenu").hidePopover()');
 });
 await test('Rules: no script errors', async () => equal([c.errors, c.mainErrors], [[], []], 'errors'));
 await quitApp(c);

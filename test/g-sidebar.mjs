@@ -1,7 +1,7 @@
 /* Test group: sidebar by project, topics, project pictures, Codex limits, automatic project detection. Runs alone with: npm test -- sidebar
    Part 1 are pure functions on invented folders and files (no app). Part 2 drives the real app. Nothing here reads the real ~/.claude or ~/.codex:
    the "home folder" is a test folder, the Codex session files are invented. */
-import { launch, mkdirSync, writeFileSync, readFileSync, createRequire, execFileSync, T, test, equal, check, quitApp, text, ready, command, until, FONT_SIZES, finish } from './shared.mjs';
+import { say, launch, mkdirSync, writeFileSync, readFileSync, createRequire, execFileSync, T, test, equal, check, quitApp, text, ready, command, until, FONT_SIZES, finish } from './shared.mjs';
 import { rmSync, utimesSync, appendFileSync } from 'node:fs'; import { join } from 'node:path'; import { userInfo } from 'node:os';
 const rq = createRequire(import.meta.url), CW = rq('../cwd.js'), TP = rq('../topic.js'), CL = rq('../codex-limits.js'), PI = rq('../project-icons.js');
 const ROOT = T + '/sidebar'; rmSync(ROOT, { recursive: true, force: true });
@@ -157,8 +157,8 @@ await test('Own name: double click opens the dialog, Enter saves and reaches no 
   await S.js(`openRename('w1')`); await S.wait(200); await S.js(`document.querySelector('#renameInput').value = ''`); await S.press('Enter'); await S.wait(500); equal(await S.js('panes.w1.label'), '', 'empty'); check((await rowTexts(S)).find(r => r[0] === 'w1')[1].includes('Bitte baue die Suche um'), 'the automatic topic is back');
   await S.js(`openRename('w1')`); await S.wait(200); await S.js(`document.querySelector('#renameInput').value = 'Wieder ein Name'`); await S.press('Enter'); await S.wait(400);
 });
-await test('Own name by command: "Fenster benennen" in the palette, Escape cancels without a change', async () => {
-  await S.js('openPalette()'); await S.wait(200); await S.type('benennen'); await S.wait(200); await S.press('Enter'); await S.wait(300); equal(await S.js(`document.querySelector('#renameDialog').open`), true, 'the command opens the dialog');
+await test('Own name by command: "Name window" in the palette, Escape cancels without a change', async () => {
+  await S.js('openPalette()'); await S.wait(200); await S.type(say('rename.command')); await S.wait(200); await S.press('Enter'); await S.wait(300); equal(await S.js(`document.querySelector('#renameDialog').open`), true, 'the command opens the dialog');
   await S.type('zusatz'); await S.press('Escape'); await S.wait(300); equal([await S.js(`document.querySelector('#renameDialog').open`), await S.js('panes.w1.label')], [false, 'Wieder ein Name'], 'Escape changes nothing');
 });
 await test('A title with HTML stays text everywhere, no element and no script comes out of it', async () => {
@@ -197,7 +197,7 @@ await test('Pictures: the list of the main process and the drawn pictures are th
   check(await until(S, async () => await S.js('order.every(id => !!panes[id].icon)')), 'every window got a picture'); equal(await S.js(`new Set(order.map(id => panes[id].icon)).size`) >= 2, true, 'the two projects have different pictures');
 });
 await test('Picture choice: a click on the picture opens the choice, the pick is for the project and changes both windows at once, "Automatisch" takes it back', async () => {
-  const key = await S.js(`projectKey(panes.w1.project)`), tipText = await S.js(`document.querySelector('.pane[data-id="w1"] .head-icon').dataset.tip`); equal(tipText, 'Bild ändern', 'tooltip');
+  const key = await S.js(`projectKey(panes.w1.project)`), tipText = await S.js(`document.querySelector('.pane[data-id="w1"] .head-icon').dataset.tip`); equal(tipText, say('icon.change'), 'tooltip');
   await S.click('.pane[data-id="w1"] .head-icon'); await S.wait(300); equal(await S.js(`document.querySelector('#iconPicker').matches(':popover-open')`), true, 'the choice opens');
   equal(await S.js(`[document.querySelectorAll('#iconPicker [data-pick-icon]:not([data-pick-icon="auto"])').length, !!document.querySelector('#iconPicker [data-pick-icon="logo"]'), document.querySelector('#iconPicker [role="radio"][aria-checked="true"][data-pick-icon]:not([data-pick-icon="auto"])').dataset.pickIcon === panes.w1.icon]`), [16, false, true], 'sixteen motifs without the logo, the current one marked');
   await S.click('#iconPicker [data-pick-icon="rocket"]'); await S.wait(400);
@@ -206,12 +206,12 @@ await test('Picture choice: a click on the picture opens the choice, the pick is
   await S.js('saveNow()'); const st = await S.js('bridge.loadState()'); equal([st.icons.chosen[key], Object.values(st.panes).some(p => 'icon' in p)], ['rocket', false], 'saved once per project, not per window');
   await S.click('.pane[data-id="w2"] .head-icon'); await S.wait(300); await S.click('#iconPicker [data-pick-icon="auto"]'); await S.wait(400); equal(await S.js(`[projectIcons.chosen[${JSON.stringify(key)}], PIXEL_ICONS[panes.w3.icon] !== undefined, panes.w1.icon === panes.w3.icon]`), [undefined, true, true], 'automatic again: the pick is gone, all windows share the picture');
 });
-await test('Picture choice by keyboard and palette: "Bild ändern" opens it, arrows move, Enter picks, Escape closes', async () => {
-  await S.js('openPalette()'); await S.wait(200); await S.type('bild'); await S.wait(200); await S.press('Enter'); await S.wait(500); equal(await S.js(`document.querySelector('#iconPicker').matches(':popover-open')`), true, 'opened by the command');
+await test('Picture choice by keyboard and palette: "Change picture" opens it, arrows move, Enter picks, Escape closes', async () => {
+  await S.js('openPalette()'); await S.wait(200); await S.type(say('icon.change')); await S.wait(200); await S.press('Enter'); await S.wait(500); equal(await S.js(`document.querySelector('#iconPicker').matches(':popover-open')`), true, 'opened by the command');
   equal(await S.js(`document.activeElement.closest('#iconPicker') !== null`), true, 'the focus is in the choice'); const first = await S.js('document.activeElement.dataset.pickIcon'); await S.press('ArrowRight'); await S.wait(100); check(first !== await S.js('document.activeElement.dataset.pickIcon'), 'the arrow key moves');
   const target = await S.js('document.activeElement.dataset.pickIcon'); await S.press('Enter'); await S.wait(400); equal([await S.js(`document.querySelector('#iconPicker').matches(':popover-open')`), await S.js('panes.w1.icon')], [false, target === 'auto' ? await S.js('panes.w1.icon') : target], 'Enter picks and closes');
   await S.click('.pane[data-id="w3"] .head-icon'); await S.wait(300); await S.press('Escape'); await S.wait(300); equal(await S.js(`document.querySelector('#iconPicker').matches(':popover-open')`), false, 'Escape closes');
-  await S.js('openPalette()'); await S.wait(200); await S.type('bild'); await S.press('Enter'); await S.wait(500); await S.click('#iconPicker [data-pick-icon="plant"]'); await S.wait(300); equal(await S.js('panes.w2.icon'), 'plant', 'plant for the next tests');
+  await S.js('openPalette()'); await S.wait(200); await S.type(say('icon.change')); await S.press('Enter'); await S.wait(500); await S.click('#iconPicker [data-pick-icon="plant"]'); await S.wait(300); equal(await S.js('panes.w2.icon'), 'plant', 'plant for the next tests');
 });
 await test('Dragging at the picture moves the pane and opens no choice', async () => {
   const before = await S.js('JSON.stringify(tree)'), from = await S.center('.pane[data-id="w1"] .head-icon'), to = await S.center('.pane[data-id="w4"] .term'); await S.drag(from, to); await S.wait(400);
@@ -250,21 +250,21 @@ const FAKE_SESS = FAKE_HOME + '/.codex/sessions/2026/12/17';
 const writeCodex = (lines, name = 'a') => { rmSync(FAKE_HOME + '/.codex', { recursive: true, force: true }); put(`${FAKE_SESS}/${name}.jsonl`, lines.join('\n') + '\n'); };
 const usageText = () => S.js(`document.querySelector('#sidebar .usage')?.innerText || ''`);
 const refresh = async () => { await S.js('refreshCodex(true)'); await S.wait(500); };
-await test('Limits: Codex shows with values only, a heading per provider with "5 h" and "Woche", a click on the area switches', async () => {
+await test('Limits: Codex shows with values only, a heading per provider with "5 h" and "Week", a click on the area switches', async () => {
   rmSync(FAKE_HOME + '/.codex', { recursive: true, force: true }); await refresh(); equal(await usageText(), '', 'without values there is nothing');
-  writeCodex([tokenLine(now - 300, 26, 9)]); await refresh(); let t = await usageText(); check(/Codex/.test(t) && /5 h/.test(t) && /26 %/.test(t) && /Woche/.test(t) && /9 %/.test(t) && !/Claude/.test(t), 'only Codex: ' + t.replace(/\n/g, '|'));
-  const tips = await S.js(`[...document.querySelectorAll('#sidebar .usage > div')].map(e => [e.dataset.tip, e.dataset.tip2])`); check(tips[0][0].startsWith('Codex Limit 5 h beginnt') && /^Stand: (gerade eben|vor \d+ min)/.test(tips[0][1]), 'hover: next start and age: ' + tips[0].join(' / '));
+  writeCodex([tokenLine(now - 300, 26, 9)]); await refresh(); let t = await usageText(); check(/Codex/.test(t) && /5 h/.test(t) && /26 %/.test(t) && t.includes(say('limits.window.week')) && /9 %/.test(t) && !/Claude/.test(t), 'only Codex: ' + t.replace(/\n/g, '|'));
+  const tips = await S.js(`[...document.querySelectorAll('#sidebar .usage > div')].map(e => [e.dataset.tip, e.dataset.tip2])`); check(tips[0][0].startsWith(say('limits.tip.name.codex', { window: '5 h' })) && tips[0][1].startsWith(say('limits.detail.codex', { age: '@@' }).split('@@')[0]), 'hover: next start and age: ' + tips[0].join(' / '));
   await H.status('w1', { fiveHour: { pct: 61, resets: now + 5000 }, week: { pct: 20, resets: now + 3 * 86400 } }); await S.wait(500); t = await usageText(); check(/Claude/.test(t) && /Codex/.test(t) && /61 %/.test(t) && /26 %/.test(t), 'both: ' + t.replace(/\n/g, '|'));
   await S.click('#sidebar .usage'); await S.wait(300); t = await usageText(); equal([await S.js('settings.limits'), /Claude/.test(t), /Codex/.test(t)], ['claude', true, false], 'a click: only Claude');
   await S.click('#sidebar .usage'); await S.wait(300); t = await usageText(); equal([await S.js('settings.limits'), /Claude/.test(t), /Codex/.test(t)], ['codex', false, true], 'a click: only Codex'); await S.click('#sidebar .usage'); await S.wait(300); equal(await S.js('settings.limits'), 'both', 'a click: both');
-  await S.js(`updateSettings({limits:'off'})`); await S.wait(300); equal(await usageText(), '', 'off'); await S.js(`updateSettings({limits:'codex'})`); await S.wait(300); rmSync(FAKE_HOME + '/.codex', { recursive: true, force: true }); await refresh(); check(/Noch keine Werte/.test(await usageText()), 'only Codex without values says so'); await S.js(`updateSettings({limits:'both'})`);
+  await S.js(`updateSettings({limits:'off'})`); await S.wait(300); equal(await usageText(), '', 'off'); await S.js(`updateSettings({limits:'codex'})`); await S.wait(300); rmSync(FAKE_HOME + '/.codex', { recursive: true, force: true }); await refresh(); check((await usageText()).includes(say('limits.none')), 'only Codex without values says so'); await S.js(`updateSettings({limits:'both'})`);
 });
 await test('Limits: Codex takes the newest value, a broken line does not disturb, an expired period shows no percent', async () => {
   writeCodex([tokenLine(now - 900, 80, 70), '{broken', tokenLine(now - 300, 26, 9), '{"timestamp":"x"'], 'a'); await refresh(); let t = await usageText(); check(/26 %/.test(t) && !/80 %/.test(t), 'the newer value, not the older 80 %: ' + t.replace(/\n/g, '|'));
   const past = now - 3 * 3600;
   writeCodex([JSON.stringify({ timestamp: ts(past), payload: { type: 'token_count', rate_limits: { limit_id: 'codex', primary: { used_percent: 88, window_minutes: 300, resets_at: now - 600 }, secondary: { used_percent: 41, window_minutes: 10080, resets_at: now + 86400 } } } })], 'a'); await refresh(); t = await usageText();
-  check(/neu begonnen/.test(t) && !/88/.test(t) && /41 %/.test(t), 'expired: "neu begonnen", no old percent, the week stays: ' + t.replace(/\n/g, '|'));
-  const e = await S.js(`(() => { const x = document.querySelector('#sidebar .usage .expired'); return [x.dataset.tip, x.dataset.tip2] })()`); check(/^Codex Limit 5 h hat .* neu begonnen$/.test(e[0]) && /Der letzte Wert kam vor/.test(e[1]), 'hover names the start and the age: ' + e.join(' / '));
+  check(t.includes(say('limits.restarted')) && !/88/.test(t) && /41 %/.test(t), 'expired: restarted, no old percent, the week stays: ' + t.replace(/\n/g, '|'));
+  const e = await S.js(`(() => { const x = document.querySelector('#sidebar .usage .expired'); return [x.dataset.tip, x.dataset.tip2] })()`); check(e[0].startsWith(say('limits.tip.name.codex', { window: '5 h' })) && e[0].includes(say('limits.began', { time: '@@' }).split('@@')[0].trim()) && e[1].startsWith(say('limits.expired.detail.codex', { age: '@@' }).split('@@')[0]), 'hover names the start and the age: ' + e.join(' / '));
   rmSync(FAKE_HOME + '/.codex', { recursive: true, force: true }); await refresh();
 });
 await test('Limits: an answer that arrives after another choice is dropped', async () => {

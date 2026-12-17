@@ -28,14 +28,14 @@ const sizeText = r => `${colsAt(r.w)} × ${rowsAt(r.h)}`;
 function sizeTextFor(kind) { const [W, H] = stageSize(), f = areas(buildLayout(kind, order, active, W, H), W, H); return sizeText(kind === 'main' && f[active] || Object.values(f).sort((a, b) => a.w - b.w || a.h - b.h)[0]); }
 const rememberLayout = () => { previousLayout = { tree: tree && copyTree(tree), layout }; };
 function setLayout(kind) { if (order.length < 1) return; rememberLayout(); maximized = null; tree = buildLayout(kind, order, active, ...stageSize()); layout = kind; renderAll(); save(); }
-function restoreLayout() { if (maximized) { maximized = null; return renderAll(); } if (!previousLayout || !previousLayout.tree || !isValidTree(previousLayout.tree, order) || ids(previousLayout.tree).length !== order.length) return toast('Das vorige Layout passt nicht mehr zu den offenen Terminals'); const v = previousLayout; rememberLayout(); tree = v.tree; layout = v.layout; renderAll(); save(); }
+function restoreLayout() { if (maximized) { maximized = null; return renderAll(); } if (!previousLayout || !previousLayout.tree || !isValidTree(previousLayout.tree, order) || ids(previousLayout.tree).length !== order.length) return toast(tx('layout.mismatch')); const v = previousLayout; rememberLayout(); tree = v.tree; layout = v.layout; renderAll(); save(); }
 
 /* Own profiles: only the shape, the panes are filled in one after another */
 function shapeOf(n, sequence) { return n.id ? { id: sequence.indexOf(n.id) } : { ...n, a: shapeOf(n.a, sequence), b: shapeOf(n.b, sequence) }; }
 function fillShape(n, list) { return n.id !== undefined ? { id: list[n.id] } : { ...n, a: fillShape(n.a, list), b: fillShape(n.b, list) }; }
-function saveProfile(name) { name = name.trim().slice(0, 40); if (!name || !tree) return; profiles = [...profiles.filter(x => x.name !== name), { name, n: order.length, shape: shapeOf(tree, ids(tree)) }]; save(); toast(`Profil „${name}“ gespeichert`); }
+function saveProfile(name) { name = name.trim().slice(0, 40); if (!name || !tree) return; profiles = [...profiles.filter(x => x.name !== name), { name, n: order.length, shape: shapeOf(tree, ids(tree)) }]; save(); toast(tx('profile.saved', { name })); }
 function loadProfile(name) {
-  const p = profiles.find(x => x.name === name); if (!p) return; if (p.n !== order.length) return toast(`Das Profil „${name}“ passt nur zu ${plural(p.n, 'Terminal', 'Terminals')}`);
+  const p = profiles.find(x => x.name === name); if (!p) return; if (p.n !== order.length) return toast(tx('profile.mismatch', { name, count: plural(p.n, 'count.terminals') }));
   rememberLayout(); maximized = null; tree = fillShape(p.shape, ids(tree)); layout = null; renderAll(); save();
 }
 const deleteProfile = name => { profiles = profiles.filter(x => x.name !== name); save(); };

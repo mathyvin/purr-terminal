@@ -1,5 +1,5 @@
 /* Test group: folder of the shell, question for a new terminal. Runs alone with: npm test -- cwd */
-import { launch, mkdirSync, execFileSync, createRequire, T, test, equal, check, quitApp, text, ready, command, until, finish } from './shared.mjs';
+import { say, launch, mkdirSync, execFileSync, createRequire, T, test, equal, check, quitApp, text, ready, command, until, finish } from './shared.mjs';
 /* ---------- Group 7: folder of the shell, question for a new terminal ---------- */
 {
   const rq = createRequire(import.meta.url), { PS_CWD } = rq('../sessions.js'), { rmSync } = await import('node:fs'), { spawnSync } = await import('node:child_process');
@@ -55,14 +55,14 @@ import { launch, mkdirSync, execFileSync, createRequire, T, test, equal, check, 
   const p = await launch({ dataDir: T + '/ud-cwd2', state: { ...STATE, recent: [PLAIN, SPECIAL], panes: { w1: { folder: NAMED, kind: 'terminal' } } } }); await p.wait(2500); await ready(p, 'w1');
   const head = id => p.mouse('mouseMoved', ...[0, 0], { button: 'none' }).then(() => p.center(`.pane[data-id="${id}"] .head h2`)).then(pt => p.mouse('mouseMoved', ...pt, { button: 'none' }));
   const rectOf = id => p.js(`rects.${id}`);
-  await test('Splitting a new terminal: question with "Gleiches Projekt" preselected, Enter takes it, the Enter reaches no terminal, the pane lands on the right', async () => {
+  await test('Splitting a new terminal: question with "Same project" preselected, Enter takes it, the Enter reaches no terminal, the pane lands on the right', async () => {
     await p.js(`window.RECORDED=[]; window.ORIG_PTY=toPty; window.toPty=(i,d)=>{RECORDED.push([i,d]); return ORIG_PTY(i,d)}; 0`); await head('w1'); await p.click('.pane[data-id="w1"] [data-cmd="splitRight"]'); await p.wait(400);
-    equal(await p.js('document.querySelector("#newDialog").open'), true, 'dialog'); check(/Gleiches Projekt/.test(await p.js('document.querySelector("#newDialog").innerText')) && /Anderes Projekt/.test(await p.js('document.querySelector("#newDialog").innerText')), 'sections');
+    equal(await p.js('document.querySelector("#newDialog").open'), true, 'dialog'); check((await p.js('document.querySelector("#newDialog").innerText')).toLowerCase().includes(say('new.same').toLowerCase()) && (await p.js('document.querySelector("#newDialog").innerText')).toLowerCase().includes(say('new.other').toLowerCase()), 'sections');
     equal(await p.js(`document.activeElement.hasAttribute('data-same')`), true, 'preselected'); check((await p.js('document.querySelector("#newDialog [data-same]").innerText')).includes('Mein Projekt ä'), 'name in the entry'); equal(await p.js(`document.querySelectorAll('#newDialog [data-folder]').length`), 3, 'same project plus two recent ones');
     await p.press('Enter'); await p.wait(2500); equal(await p.js('order'), ['w1', 'w2'], 'new pane'); await ready(p, 'w2'); equal(N(await p.js('panes.w2.folder')), N(NAMED), 'same folder'); const [a, b] = [await rectOf('w1'), await rectOf('w2')]; check(b.x > a.x && Math.abs(b.y - a.y) < 2, 'to the right of it');
     const passed = await p.js(`RECORDED.filter(x => /[\\r\\n]/.test(x[1]) && !/^\\x1b/.test(x[1])).length`); equal(passed, 0, 'Enter reached the terminal'); await p.js('window.toPty=ORIG_PTY; 0');
   });
-  await test('Splitting a new terminal: "Anderes Projekt" by arrow key, direction down, Esc cancels, the target stays the pane that was split', async () => {
+  await test('Splitting a new terminal: "Other project" by arrow key, direction down, Esc cancels, the target stays the pane that was split', async () => {
     await head('w1'); await p.click('.pane[data-id="w1"] [data-cmd="splitDown"]'); await p.wait(400); await p.press('Escape'); await p.wait(300); equal([await p.js('document.querySelector("#newDialog").open'), await p.js('order.length')], [false, 2], 'Esc');
     await p.js(`openNewDialog('w1', 'y'); 0`); await p.wait(300); await p.js(`active = 'w2'; 0`); await p.press('ArrowDown'); equal(await p.js(`document.activeElement.dataset.folder`), PLAIN, 'the arrow selects the first other folder'); await p.press('Enter'); await p.wait(2500);
     equal(await p.js('order'), ['w1', 'w2', 'w3'], 'third pane'); await ready(p, 'w3'); equal(N(await p.js('panes.w3.folder')), N(PLAIN), 'other folder'); const [a, c3] = [await rectOf('w1'), await rectOf('w3')]; check(c3.y > a.y && Math.abs(c3.x - a.x) < 2, 'below the split pane w1: ' + JSON.stringify([a, c3]));

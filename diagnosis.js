@@ -32,6 +32,7 @@ class Diagnosis {
   /* o: now, home, language, userName, advise(kind, { provider, prompt, schema }), cancelAdvice(now), providerOf(), countCall(provider), projectOf(paneId), valuesOf(paneId), lastTaskOf(paneId), skillsFor(project), onChange(snapshot) */
   constructor(o = {}) { this.o = o; this.now = o.now || Date.now; this.cache = new Map(); this.runs = 0; this.run = null; this.last = null; this.sentAt = 0; }
   get language() { return this.o.language || 'en'; }
+  setLanguage(l) { this.o.language = l === 'de' ? 'de' : 'en'; }
   get home() { return this.o.home || ''; }
   emit(force = false) { const t = this.now(); if (!force && t - this.sentAt < 120) return; this.sentAt = t; try { this.o.onChange?.(this.snapshot()); } catch {} }
   /* What the interface may show: only states, results and counters, never the text that was sent */

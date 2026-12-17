@@ -3,8 +3,15 @@
 import { tmpdir } from 'node:os';
 import { launch } from './driver.mjs';
 import { mkdirSync, existsSync, readFileSync, writeFileSync } from 'node:fs'; import { pathToFileURL } from 'node:url';
-import { execFileSync } from 'node:child_process'; import { createRequire } from 'node:module';
+import { execFileSync } from 'node:child_process'; import { createRequire } from 'node:module'; import vm from 'node:vm';
 const { checkLink } = createRequire(import.meta.url)('../links.js');
+/* The texts of the interface (ui/texts.js and ui/rules-texts.js): a test compares with the key, not with a word. The app starts in English, so say(key) is what a fresh window shows.
+   say(key, values, 'de') is the German text. TEXTS is the list itself. */
+const textContext = vm.createContext({});
+for (const f of ['texts.js', 'rules-texts.js']) vm.runInContext(readFileSync(new URL('../ui/' + f, import.meta.url), 'utf8'), textContext, { filename: f });
+const TEXTS = vm.runInContext('TEXTS', textContext), textIn = vm.runInContext('textIn', textContext), say = (key, values = {}, lang = 'en') => textIn(lang, key, values);
+/* Switches the language of a running test app the way the setting does */
+const useLanguage = async (a, lang) => { await a.js(`updateSettings({ lang: \'${lang}\' }); 0`); await a.wait(200); };
 const T = process.env.APP_TEST_DIR || tmpdir().replace(/\\/g, '/') + '/purr-test';
 const FOLDER = T + '/project-a', FOLDER2 = T + '/project-b';
 mkdirSync(FOLDER, { recursive: true }); mkdirSync(FOLDER2, { recursive: true });
@@ -73,4 +80,24 @@ const GROUP = process.env.TEST_GROUP || 'single';
 /* Reports the result of the group to the runner (run.mjs) and ends the process */
 function finish() { const failed = results.filter(e => !e[1]); console.log('@@RESULT ' + JSON.stringify({ group: GROUP, total: results.length, failed: failed.map(e => [e[0], String(e[2] || '').split('\n')[0].slice(0, 300)]) })); process.exit(failed.length ? 1 : 0); }
 
-export { launch, mkdirSync, existsSync, readFileSync, writeFileSync, pathToFileURL, execFileSync, createRequire, checkLink, T, FOLDER, FOLDER2, results, test, equal, check, makeState, TWO, processTree, alive, appAlive, closeWindow, quitApp, text, lines, ready, command, focusPane, until, minimize, termSize, errorLogText, PROBLEMS, FONT_SIZES, visitViews, finish, GROUP };
+/* Puts every kind of thing on the screen that has a text: states, footers, limits, offers, tips, diagnosis, rules */
+/* Puts every kind of thing on the screen that has a text (states, footers, limits, tips, rules, diagnosis), with invented data. Used by g-language and screenshots-language.
+   Needs the three windows w1, w2, w3. folder: a folder that exists, for the list of recent folders. */
+const fillScreen = folder => `(() => {
+  const now = Date.now(), sec = now / 1000; settings.sidebar = 'full';
+  Object.assign(panes.w1, { state: 'waiting', since: now - 300000, model: 'Opus 4.1', context: { pct: 84, size: 200000, tokens: 168000 }, branch: 'main', changes: { fileCount: 8, plus: 14, minus: 3 }, mode: 'bypassPermissions', agents: 2, guard: true, topic: 'Fix the login', alive: true });
+  Object.assign(panes.w2, { kind: 'codex', state: 'unknown', alive: true, offer: null }); Object.assign(panes.w3, { state: 'limit', alive: false, since: now - 600000 });
+  limits = { fiveHour: { pct: 100, resets: sec + 5400, at: now - 120000, minutes: 300 }, week: { pct: 88, resets: sec + 3 * 86400, at: now - 3600000, minutes: 10080 } };
+  tipsPrefs = { on: true, provider: 'claude' };
+  tipsData = { enabled: true, provider: 'claude', busy: false, usage: { claude: 1 }, pausedUntil: 0, tips: [
+    { id: 't1', paneId: 'w1', kind: 'context', art: 'rule', params: { pct: 85 }, read: false, stale: false, at: now, text: 'x' }, { id: 't2', paneId: 'w1', kind: 'corrections', art: 'rule', params: {}, read: false, stale: false, at: now - 1, text: 'x' },
+    { id: 't3', paneId: 'w2', kind: 'short', art: 'rule', params: {}, read: true, stale: true, at: now - 2, text: 'x' }, { id: 't4', paneId: 'w1', kind: 'many', art: 'rule', params: {}, read: true, stale: false, at: now - 3, text: 'x' },
+    { id: 't5', paneId: 'w1', kind: 'skill', art: 'skill', skill: { id: 'helper' }, params: {}, read: false, stale: false, at: now - 4, text: '/helper' }, { id: 't6', paneId: 'w1', kind: 'newskill', art: 'skill', params: {}, draft: 'failed', read: false, stale: false, at: now - 5, text: 'x' } ] };
+  rulesData = { auto: true, hints: [{ key: 'k1', kind: 'both', name: 'project-a' }, { key: 'k2', kind: 'pending', global: true }, { key: 'k3', undo: 'u1', name: 'project-a' }] };
+  diagData = { runId: 1, running: false, provider: 'claude', usage: { claude: 2 }, items: {
+    context: { state: 'done', result: { status: 'notes', at: now, facts: [{ code: 'context', params: { pct: 88 } }, { code: 'age', params: { minutes: 130 } }], notes: [{ code: 'ctx.full', params: { pct: 88 } }, { code: 'cache.cold', params: {} }] } },
+    usage: { state: 'done', result: { status: 'ok', at: now, facts: [{ code: 'total', params: { days: 7, n: 1200 } }], notes: [] } }, skills: { state: 'waiting' }, instructions: { state: 'cancelled' }, split: { state: 'done', result: { status: 'answer', at: now, split: { recommendation: 'single', reviewer: false, why: 'x', prompts: [{ role: 'agent', title: 'T', text: 'Do [x].' }] } } } } };
+  diagOpen.clear(); diagOpen.add('context:0'); recent = [${JSON.stringify(folder)}]; profiles = [{ name: 'Mine', n: 3, shape: shapeOf(tree, ids(tree)) }];
+  for (const id of order) updatePane(id); renderAll(); return 0; })()`;
+
+export { fillScreen, TEXTS, textIn, say, useLanguage, launch, mkdirSync, existsSync, readFileSync, writeFileSync, pathToFileURL, execFileSync, createRequire, checkLink, T, FOLDER, FOLDER2, results, test, equal, check, makeState, TWO, processTree, alive, appAlive, closeWindow, quitApp, text, lines, ready, command, focusPane, until, minimize, termSize, errorLogText, PROBLEMS, FONT_SIZES, visitViews, finish, GROUP };

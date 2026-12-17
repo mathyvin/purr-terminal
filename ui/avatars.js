@@ -4,11 +4,7 @@
    Half grids are mirrored. Letters are tones, L and M are lighter on the left than on the right (light from the top left).
    Amber appears nowhere, in the app it belongs to the case "you are needed" alone. */
 (() => {
-  const AVATAR_STATES = [
-    ['idle', 'Ruhe', 'Blinzelt gelegentlich'], ['working', 'Analysiert', 'Wertet gerade aus'], ['watching', 'Beobachtet', 'Schaut über die Terminals'],
-    ['suggestion', 'Empfehlung', 'Hat etwas Wichtiges'], ['decision', 'Wartet auf dich', 'Braucht eine Entscheidung'], ['success', 'Geschafft', 'Aufgabe abgeschlossen'],
-    ['error', 'Fehler', 'Etwas ist schiefgegangen'], ['asleep', 'Schläft', 'Abgeschaltet'], ['hover', 'Hover', 'Maus ist darüber']
-  ];
+  const AVATAR_STATES = ['idle', 'working', 'watching', 'suggestion', 'decision', 'success', 'error', 'asleep', 'hover'];
   const BASE_COLORS = { a: [38, '#262626'], b: [74, '#4a4a4a'], c: [114, '#727272'], d: [160, '#a0a0a0'], e: [206, '#cecece'], f: [242, '#f2f2f2'], k: [13, '#0d0d0d'], m: [242, '#f2f2f2'], G: [198, '#93bb98'], R: [186, '#cb837d'] };
 
   /* ---------- Canvas ---------- */
@@ -69,7 +65,7 @@
   const add = a => { a.s = L.length + 1; for (const n of [24, 16]) { const r = a.form?.[n]; if (r) a.form[n] = r.full ? r.full : mirror(r, n); } L.push(a); };
 
   /* 1 Robot */
-  add({ id: 'nib', name: 'Nib', kind: 'Roboter', motto: 'Gewissenhaft und ein bisschen schief: Er merkt sich alles und hebt erst die Hand, wenn er sicher ist.', similar: 'Roboter stehen inzwischen für fast jeden KI-Assistenten.',
+  add({ id: 'nib', name: 'Nib', similar: 'Robots now stand for almost every AI assistant.',
     colors: { c: [114, '#6a7480'], d: [164, '#98a3af'], e: [210, '#cbd3db'], b: [74, '#474e57'], y: [236, '#cfe6f2'], x: [200, '#8fb4c9'] },
     form: { 24: padTop(3, ['......eeeeee', '.....edddddd', '....Lddddddd', '....Ldkkkkkk', '....Lkkkkkkk', '....Lkkkkkkk', '....Lkkkkkkk', '....Ldkkkkkk', '....Mccccccc', '.....bbbbbbb', '..........bb', '.......Ldddd', '......Lddddd', '......Mdcccc', '......Mccccc', '.......bbbbb', '........cc..', '.......ccc..']), 16: padTop(2, ['...eeeee', '..Lddddd', '..Lkkkkk', '..Lkkkkk', '..Lkkkkk', '..Mccccc', '...bbbbb', '.......b', '....Lddd', '....Mccc', '....bbbb', '.....c..']) },
     paint(b, z, t) {
@@ -85,7 +81,7 @@
     } });
 
   /* 2 Ghost */
-  add({ id: 'hauch', name: 'Hauch', kind: 'Geist', motto: 'Leise und taktvoll: Ist da, wenn es klemmt, und löst sich sonst fast in Luft auf.', similar: 'Das Terminal Ghostty hat schon einen Geist als Logo.',
+  add({ id: 'hauch', name: 'Hauch', similar: 'The terminal Ghostty already has a ghost as its logo.',
     colors: { c: [108, '#6f6b80'], d: [158, '#a09bb3'], e: [206, '#cbc7d8'], f: [240, '#efedf5'] },
     form: {
       24: { full: padTop(1, ['..............ee', '............eefe', '..........eeffee', '........eefffffee', '.......effffffffee', '......efffffffffeed', '.....effffffffffeed', '.....effffffffffeedd', '.....effffffffffeedd', '.....eefffffffffeedd', '.....eeffffffffeeedd', '......eefffffeeeedd', '......deeeeeeeeeddd', '.......deeeeeeeddd', '........ddeeeedddc', '..........dddddddc', '............dddddc', '.............dddcc', '..............dcc', '.............dcc', '...........dcc', '.........cc']) },
@@ -101,7 +97,7 @@
     } });
 
   /* 3 Cat */
-  add({ id: 'sumi', name: 'Sumi', kind: 'Katze', motto: 'Unabhängig und hellwach: Tut so, als schliefe sie, und hat den Fehler längst gesehen.', similar: 'Das Terminal kitty trägt eine Katze im Logo, GitHub ebenfalls.',
+  add({ id: 'sumi', name: 'Sumi', similar: 'The terminal kitty has a cat in its logo, and so does GitHub.',
     colors: { a: [36, '#232631'], b: [100, '#585e72'], c: [126, '#6b728b'], e: [172, '#969eb8'], y: [232, '#d3e6cd'], n: [120, '#8d7680'] },
     form: { 24: padTop(2, ['....L.......', '....LL......', '....LaL.....', '....LaaLLLLL', '....Laaaaaaa', '...Laaaaaaaa', '...Laaaaaaaa', '...Laaaaaaaa', '...Laaaaaaaa', '....Laaaaaaa', '.....LLaaaaa', '.......Laaaa', '......Laaaaa', '......Laaaaa', '.....Laaaaaa', '.....Laaaaaa', '.....Laaaaaa', '.....Laaabaa', '.....Laaabaa', '......LLLLLL']), 16: padTop(1, ['..L.....', '..LL....', '..LaLLLL', '..Laaaaa', '.Laaaaaa', '.Laaaaaa', '.Laaaaaa', '..Laaaaa', '...LLaaa', '....Laaa', '...Laaaa', '...Laaaa', '...Laaaa', '....LLLL']) },
     paint(b, z, t) {
@@ -123,7 +119,7 @@
     } });
 
   /* 4 Forest spirit */
-  add({ id: 'moku', name: 'Moku', kind: 'Waldgeist', motto: 'Geduldig und geerdet: Denkt in Jahresringen und lässt gute Ideen langsam austreiben.', similar: 'Kaum belegt. Der Spross trägt die Stimmung, das ist eigen.',
+  add({ id: 'moku', name: 'Moku', similar: 'Hardly used elsewhere. The sprout carries the mood, which is distinctive.',
     colors: { a: [52, '#40362e'], b: [88, '#66574a'], d: [166, '#b3a38b'], e: [210, '#d6cab3'], c: [120, '#8a7a67'], x: [146, '#718f6b'], y: [196, '#a3be99'], w: [244, '#f3efe2'], r: [214, '#d9b8bd'] },
     form: { 24: padTop(6, ['......dddddd', '.....deeeeee', '.....dedddde', '.....ddeeeee', '.....bdddddd', '.....babbbbb', '.....babbbbb', '.....bbbbbbb', '.....bbbbbbb', '.....abbbbab', '.....abbbbab', '.....babbbbb', '.....babbbab', '....bbbabbab', '....bbbabbbb', '...bba.bba.b', '...aa..aa...']), 16: padTop(4, ['...ddddd', '...deeee', '...ddddd', '...bbbbb', '...babbb', '...bbbbb', '...bbbba', '...abbbb', '...babbb', '..bbbabb', '..bb.bb.']) },
     paint(b, z, t) {
@@ -143,7 +139,7 @@
     } });
 
   /* 5 Terminal companion */
-  add({ id: 'echo', name: 'Echo', kind: 'Terminal-Begleiter', motto: 'Trocken und auf den Punkt: Spricht nur in Zeichen, die in eine Eingabezeile passen.', similar: 'Sehr passend, wirkt aber eher wie ein Symbol als wie ein Wesen.',
+  add({ id: 'echo', name: 'Echo', similar: 'Very fitting, but looks more like a symbol than a creature.',
     colors: { k: [20, '#121618'], e: [204, '#c3ccd0'], c: [110, '#667075'], d: [156, '#939da2'], b: [78, '#474f53'], y: [236, '#bfe3dd'], x: [128, '#6d8f8b'] },
     form: { 24: padTop(3, ['...eeeeeeeee', ...Array(11).fill('..Lkkkkkkkkk'), '..Mkkkkkkkkk', '...bbbbbbbbb']), 16: padTop(2, ['..eeeeee', ...Array(7).fill('.Lkkkkkk'), '.Mkkkkkk', '..bbbbbb']) },
     paint(b, z, t) {
@@ -162,7 +158,7 @@
     } });
 
   /* 6 Cube */
-  add({ id: 'kubo', name: 'Kubo', kind: 'Würfel', motto: 'Aufgeräumt und neugierig: Klappt den Deckel auf, sobald ihm ein Licht aufgeht.', similar: 'Würfel sind als Technik-Symbol verbreitet, mit Augen und Deckel bleibt er eigen.',
+  add({ id: 'kubo', name: 'Kubo', similar: 'Cubes are a common tech symbol; with eyes and a lid it stays distinctive.',
     colors: { e: [214, '#d3d8d6'], d: [166, '#a3aeab'], c: [126, '#7f8b89'], b: [92, '#5c6766'], a: [58, '#3b4443'], y: [248, '#e4f3ec'], x: [196, '#a9cbbd'] },
     paint(b, z, t) {
       const g = b.n === 24, m = expression(z, t, 6), l0 = g ? 2 : 1, hb = g ? 10 : 7, H = g ? 9 : 6, top0 = g ? 2 : 1;
@@ -177,7 +173,7 @@
     } });
 
   /* 7 Alien */
-  add({ id: 'zett', name: 'Zett', kind: 'Alien', motto: 'Höflich verwundert: Findet Menschen rätselhaft und Protokolle wunderschön.', similar: 'Reddit nutzt ein Alien. Die drei Augen als Ladeanzeige sind neu.',
+  add({ id: 'zett', name: 'Zett', similar: 'Reddit uses an alien. The three eyes as a loading indicator are new.',
     colors: { b: [78, '#4a5a5e'], c: [118, '#6c8388'], d: [166, '#98b0b3'], e: [212, '#c6d8d9'], y: [248, '#eef7f6'] },
     form: { 24: padTop(4, ['......eeeeee', '....eedddddd', '...edddddddd', '..Lddddddddd', '..Lddddddddd', '..Lddddddddd', '..Mddddddddd', '...cdddddddd', '....cccccccc', '.........ccc', '..........dd', '........cddd', '.......c.ddd', '......c..ddd', '......c..ccc', '.....cc..c..', '.........c..', '........bb..']), 16: padTop(3, ['....eeee', '..eedddd', '.Ldddddd', '.Ldddddd', '.Mdddddd', '..cccccc', '.......c', '.....cdd', '....c.dd', '....c.cc', '......c.', '.....bb.']) },
     paint(b, z, t) {
@@ -189,7 +185,7 @@
     } });
 
   /* 8 Penguin */
-  add({ id: 'frack', name: 'Frack', kind: 'Pinguin', motto: 'Diskret wie ein guter Butler: Reicht dir die Notiz und tritt wieder zurück.', similar: 'Pinguin plus Terminal heißt für viele sofort Linux.',
+  add({ id: 'frack', name: 'Frack', similar: 'Penguin plus terminal means Linux to many people right away.',
     colors: { a: [34, '#22252c'], b: [80, '#4b505c'], c: [100, '#5a606e'], e: [150, '#878e9d'], f: [238, '#ece9e2'], d: [186, '#bdb9b0'], x: [156, '#ab9a7c'], y: [176, '#b0696c'], k: [13, '#0d0d0d'] },
     form: { 24: padTop(1, ['........LLLL', '......LLaaaa', '.....Laaaaaa', '.....Lafffaa', '.....Lfffffa', '.....Lfffffa', '.....Lffffff', '.....Lffffff', '......Laffff', '.......Laaaa', '......Laaaaa', '.....Laaaaaa', '....Laaaffff', '....Laafffff', '...LaLafffff', '...LaLafffff', '...LaLafffff', '....LLaaffff', '......Laafff', '.......LLLLL', '.......xxx..']), 16: padTop(1, ['....LLLL', '...Laaaa', '...Lfffa', '...Lfffa', '...Lffff', '....Laaa', '...Laaaa', '..Laafff', '..Laffff', '.LLaffff', '.L.affff', '...Laaff', '....LLLL', '....xx..']) },
     paint(b, z, t) {
@@ -209,7 +205,7 @@
     x: [[0, 0, 3], [1, 1, 3], [2, 2, 3], [3, 3, 3], [4, 4, 3], [4, 0, 3], [3, 1, 3], [1, 3, 3], [0, 4, 3], [2, 2, 3], [2, 2, 3]],
     pile: [[1, 3], [2, 3], [3, 3], [0, 4], [1, 4], [2, 4], [3, 4], [4, 4], [2, 3], [1, 4], [3, 4]]
   };
-  add({ id: 'kruemel', name: 'Krümel', kind: 'Abstrakt', motto: 'Wortkarg und wandelbar: Elf Pixel, die sich zu dem zusammensetzen, was gerade zu sagen ist.', similar: 'Nicht belegt. Wird selbst zum Zeichen, deshalb auch winzig lesbar.',
+  add({ id: 'kruemel', name: 'Krümel', similar: 'Not used elsewhere. Becomes a symbol itself, so it stays readable even when tiny.',
     colors: { c: [120, '#7c7f93'], d: [150, '#989bb0'], y: [244, '#eceaf6'] },
     paint(b, z, t) {
       const g = b.n === 24, s = g ? 4 : 2, st = s + 1, r0 = g ? 0 : 1, m = expression(z, t, 9), ring = [[1, 0], [2, 0], [3, 0], [4, 1], [4, 2], [4, 3], [3, 4], [2, 4], [1, 4], [0, 3], [0, 2], [0, 1]];
@@ -227,7 +223,7 @@
     } });
 
   /* 10 Mechanical companion */
-  add({ id: 'tuk', name: 'Tuk', kind: 'Mechanisch', motto: 'Stur und treu: Läuft auf Federwerk, tickt leise und gibt nie auf, bevor es abgelaufen ist.', similar: 'Fernseher mit Beinen gab es schon öfter. Der Aufziehschlüssel macht ihn eigen.',
+  add({ id: 'tuk', name: 'Tuk', similar: 'TVs with legs have been done before. The winding key makes it distinctive.',
     colors: { b: [78, '#4d4a44'], c: [118, '#7b766c'], d: [164, '#a9a294'], e: [210, '#d4cec0'], k: [18, '#131614'], y: [226, '#b9d3b6'], x: [120, '#6d8a6d'] },
     form: { 24: padTop(3, ['....eeeeeeee', '...Ldddddddd', '...Ldkkkkkkk', ...Array(6).fill('...Lkkkkkkkk'), '...Ldkkkkkkk', '...Mdddddddd', '....cccccccc', '.....bbbbbbb']), 16: padTop(2, ['..eeeeee', '.Ldddddd', '.Ldkkkkk', '.Lkkkkkk', '.Lkkkkkk', '.Ldkkkkk', '.Mdddddd', '..bbbbbb']) },
     paint(b, z, t) {
@@ -244,7 +240,7 @@
     } });
 
   /* 11 Fox */
-  add({ id: 'kiri', name: 'Kiri', kind: 'Japanischer Fuchs', motto: 'Klug und verschmitzt: Hält die Augen halb geschlossen und kennt die Antwort meistens schon.', similar: 'Beim Fuchs denken viele an Firefox. Die Schweife als Fortschritt sind japanisch und neu.',
+  add({ id: 'kiri', name: 'Kiri', similar: 'A fox makes many people think of Firefox. The tails as progress are Japanese and new.',
     colors: { L: [122, '#8d6b5c'], d: [198, '#d0b29d'], e: [210, '#dcc6b5'], f: [242, '#f3ece3'], c: [134, '#a07f6c'], x: [120, '#a4564c'], k: [16, '#191214'] },
     form: {
       24: { full: padTop(1, ['...L.........L', '...LL.......LL', '...LxL.....LxL', '...LxxLLLLLxxL', '...LdddddddddL', '..LdddddddddddL', '..LdddddddddddL', '..LdddddddddddL', '..LffdddddddffL', '..LfffdddddfffL', '...LfffffffffL', '....LLfffffLL', '......LLLLL', '.....LdfffdL', '.....LdfffdL', '....LddfffddL', '....LddfffddL', '....LdddfdddL', '....LdddddddL', '....LddLdLddL', '....LffLdLffL', '.....LL...LL']) },
@@ -266,7 +262,7 @@
     } });
 
   /* 12 Lantern: our own idea */
-  add({ id: 'glim', name: 'Glim', kind: 'Eigene Idee: Nachtwächter', motto: 'Wacht, während du arbeitest: Ein kleines Licht in einer Laterne, das heller wird, wenn es etwas zu zeigen gibt.', similar: 'Nicht belegt. Helligkeit ist hier die Nachricht, genau wie in der App.',
+  add({ id: 'glim', name: 'Glim', similar: 'Not used elsewhere. Brightness is the message here, just like in the app.',
     colors: { a: [27, '#1a1e24'], b: [80, '#4b5260'], c: [116, '#6d7687'], d: [166, '#9fa8b8'], e: [212, '#cbd6e6'], f: [246, '#f2f6fc'], g: [170, '#93a8c4'], h: [52, '#2b3442'] },
     form: { 24: ['.........ddd', '........d...', '........d...', '.......ccccc', '......eddddd', '.....Mcccccc', ...Array(11).fill('......Maaaaa'), '.....Mcccccc', '......eddddd', '.......bbbbb', '.......b....'], 16: ['......dd', '.....d..', '....cccc', '...edddd', ...Array(8).fill('...Maaaa'), '...edddd', '....cccc', '....b...'] },
     paint(b, z, t) {
@@ -283,7 +279,7 @@
     } });
 
   /* 13 Peeker */
-  add({ id: 'luks', name: 'Luks', kind: 'Der über die Kante schaut', motto: 'Schüchtern, aber aufmerksam: Lugt über den Rand und taucht nur ganz auf, wenn es sich lohnt.', similar: 'Das Über-die-Mauer-Schauen kennt man als Kritzelei. Als App-Symbol schwächer, in der Leiste stark.',
+  add({ id: 'luks', name: 'Luks', similar: 'Peeking over a wall is known as a doodle. Weaker as an app symbol, strong in the bar.',
     colors: { b: [84, '#505a50'], c: [122, '#77857a'], d: [164, '#9dac9f'], e: [208, '#c9d4c9'], w: [246, '#f4f5ef'], k: [14, '#101210'] },
     form: { 24: padTop(0, ['........eeee', '......eedddd', '.....edddddd', '....eddddddd', ...Array(14).fill('....Lddddddd')]), 16: padTop(0, ['.....eee', '...edddd', '..eddddd', ...Array(10).fill('..Lddddd')]) },
     paint(b, z, t) {
@@ -301,7 +297,7 @@
     } });
 
   /* 14 Moth */
-  add({ id: 'motte', name: 'Motte', kind: 'Nachtfalter', motto: 'Still und hartnäckig: Findet im Dunkeln jeden Fehler, so wie 1947 der erste echte Bug eine Motte war.', similar: 'Nicht belegt, und jeder Entwickler kennt die Geschichte. Starke Form für ein App-Symbol.',
+  add({ id: 'motte', name: 'Motte', similar: 'Not used elsewhere, and every developer knows the story. A strong shape for an app symbol.',
     colors: { b: [86, '#5d5563'], c: [124, '#857a8a'], d: [172, '#b3a8b5'], e: [216, '#ddd5da'], f: [244, '#f3eff0'], k: [14, '#131014'] },
     form: { 24: padTop(4, ['.dd.......ee', '.dcdd....dee', '.dcccdd.dcee', '.dcccccdccee', '.dccccccccee', '..dcccccccee', '..dcccccccde', '...dcccccbde', '....ddcccbde', '....dbbbbbde', '...dbbbbbbde', '...dbbbbb.dd', '...dbbbb..dd', '....dbb...cd', '....dd.....c']), 16: padTop(3, ['.dd....e', '.dcdd.de', '.dccccce', '.dccccce', '..dcccce', '..ddccde', '..dbbbde', '..dbbb.d', '...dbb.d', '...dd..c']) },
     paint(b, z, t) {
@@ -315,7 +311,7 @@
     } });
 
   /* 15 Daruma */
-  add({ id: 'daru', name: 'Daru', kind: 'Daruma', motto: 'Unbeirrbar: Fällt er um, steht er wieder auf, und das zweite Auge bekommt er erst, wenn das Ziel erreicht ist.', similar: 'Daruma ist ein altes japanisches Motiv ohne Markenbindung. In Entwickler-Werkzeugen selten.',
+  add({ id: 'daru', name: 'Daru', similar: 'Daruma is an old Japanese motif without a brand tie. Rare in developer tools.',
     colors: { b: [72, '#5c332f'], c: [126, '#9c564f'], d: [158, '#b3736a'], e: [188, '#c98f85'], f: [236, '#ebe2d3'], g: [196, '#cbbfab'], k: [16, '#1a1414'], x: [178, '#c0b48f'] },
     form: { 24: padTop(2, ['........eeee', '......eecccc', '.....ecccccc', '....eccccccc', '...Lcccccccc', '...Lcccccccc', '..Lcccffffff', '..Lccfffffff', '..Lcffffffff', '..Lcffffffff', '..Lccfffffff', '..Lccfffffff', '..Lcccffffff', '..Lccccccfff', '..Lccccccccc', '...Lcccccccc', '...Mcccccccc', '....bccccccc', '.....bbccccc', '.......bbbbb']), 16: padTop(1, ['.....eee', '...eeccc', '..eccccc', '.Lccffff', '.Lcfffff', '.Lcfffff', '.Lcfffff', '.Lccffff', '.Lcccccc', '.Lcccccc', '..Mccccc', '..bccccc', '...bbccc', '.....bbb']) },
     paint(b, z, t) {

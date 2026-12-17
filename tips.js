@@ -13,16 +13,16 @@ const dayOf = ms => { const d = new Date(ms); return `${d.getFullYear()}-${Strin
 
 /* ---------- Rules without a model ---------- */
 const clean = t => String(t ?? '').toLowerCase().normalize('NFC').replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
-const CORRECTION = /^(nein|nee|nö|falsch|nochmal|nochmals|noch mal|immer noch|noch immer|wieder nicht|schon wieder|das stimmt nicht|stimmt nicht|geht nicht|klappt nicht|funktioniert nicht|das ist falsch|so nicht|nicht richtig|wrong|still not|again)(?=\s|$)/;
-/* A short correction: at most 30 characters and it starts with one of the usual phrases */
+const CORRECTION = /^(?!(?:nein danke|nee danke|no thanks|no thank you|no problem|no worries|no need)(?=\s|$))(nein|nee|nö|falsch|nochmal|nochmals|noch mal|immer noch|noch immer|wieder nicht|schon wieder|das stimmt nicht|stimmt nicht|geht nicht|klappt nicht|funktioniert nicht|das ist falsch|so nicht|nicht richtig|no|nope|wrong|that s wrong|that is wrong|that s not right|that is not right|not right|doesn t work|does not work|not working|still broken|still wrong|still not|try again|again)(?=\s|$)/;
+/* A short correction: at most 30 characters and it starts with one of the usual phrases. German and English words always both count, whatever language the app shows. */
 const isCorrection = t => { const c = clean(t); return c.length > 0 && c.length <= 30 && CORRECTION.test(c); };
-const GREETING = /^(ja|nein|ok|okay|weiter|danke|hi|hallo|hey|test|yes|no|go|continue|thanks|moin|passt|gut|super)$/;
+const GREETING = /^(ja|nein|ok|okay|weiter|danke|hi|hallo|hey|test|yes|no|go|continue|thanks|moin|passt|gut|super|thank you|thx|hello|great|good|cool|sure|nice|fine|alright|yep|nope|perfect|lgtm|sounds good|looks good)$/;
 /* A very short first task without a recognizable goal: at most two words and 24 characters, no file or path in it, not just a greeting or a "yes" */
 function tooShortStart(t) {
   const c = clean(t), w = c.split(' ').filter(Boolean); if (!c || c.length > 24 || w.length > 2 || String(t).length > 40) return false;
   return !GREETING.test(c) && !/[\\/]|\.\w{1,5}\b/.test(String(t)) && (c.match(/\p{L}/gu) || []).length >= 3;
 }
-const LIST_ITEM = /^\s*(?:[-*•]|\d{1,2}[.)])\s+\S/gm, CONNECTORS = /\b(außerdem|ausserdem|zusätzlich|zusaetzlich|und dann|danach|ach ja|noch etwas|als nächstes|nebenbei|und auch|dazu noch)\b/gi;
+const LIST_ITEM = /^\s*(?:[-*•]|\d{1,2}[.)])\s+\S/gm, CONNECTORS = /\b(außerdem|ausserdem|zusätzlich|zusaetzlich|und dann|danach|ach ja|noch etwas|als nächstes|nebenbei|und auch|dazu noch|also|and then|additionally|afterwards|oh and|one more thing|next up|by the way|and also|on top of that)\b/gi;
 /* Very many topics at once: six list items, four connecting phrases or five questions. Long pasted blocks do not count. */
 function manyTopics(t) {
   t = String(t ?? ''); if (t.length > 3000) return false;
@@ -52,9 +52,11 @@ class Tips {
   /* o.advise(kind, payload) -> Promise<{ ok, data } | { ok: false, error }>, o.skillsFor(project) -> skills, o.contextOf, o.projectOf, o.typedAt, o.limitOf(provider),
      o.memory { load(), save(obj) }, o.onChange(snapshot). Everything with a time can be set (options), tests do. */
   constructor(o = {}) {
-    this.o = o; this.now = o.now || Date.now; this.opt = { language: 'en', typingQuietMs: 8000, intervalMs: 600000, pauseMs: 1800000, ruleMs: 3600000, limitHold: 90, retryMs: 1000, deadlineMs: 180000, ...o.options };
+    this.o = o; this.now = o.now || Date.now; this.opt = { language: o.language === 'de' ? 'de' : 'en', typingQuietMs: 8000, intervalMs: 600000, pauseMs: 1800000, ruleMs: 3600000, limitHold: 90, retryMs: 1000, deadlineMs: 180000, ...o.options };
     this.enabled = false; this.provider = ''; this.epoch = 0; this.n = 0; this.reset(); this.mem = this.loadMemory();
   }
+  /* The language of the titles and reasons the model writes (suggested requests stay English) */
+  setLanguage(l) { this.opt.language = l === 'de' ? 'de' : 'en'; }
   reset() { this.panes = new Map(); this.tips = []; this.ruleLast = new Map(); this.lastCallAt = 0; this.pausedUntil = 0; this.pauseReason = ''; this.busy = false; this.note = null; this.shownClusters = new Set(); }
   loadMemory() {
     let m = null; try { m = this.o.memory?.load(); } catch {} const today = dayOf(this.now()); m = m && typeof m === 'object' ? m : {};

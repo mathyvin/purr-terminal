@@ -1,5 +1,5 @@
 /* Test group: status line, footer, limits. Runs alone with: npm test -- status */
-import { launch, mkdirSync, existsSync, readFileSync, writeFileSync, createRequire, T, FOLDER, test, equal, check, makeState, quitApp, text, lines, ready, command, focusPane, until, minimize, termSize, visitViews, finish } from './shared.mjs';
+import { say, launch, mkdirSync, existsSync, readFileSync, writeFileSync, createRequire, T, FOLDER, test, equal, check, makeState, quitApp, text, lines, ready, command, focusPane, until, minimize, termSize, visitViews, finish } from './shared.mjs';
 /* ---------- Group 5: status line, footer, limits ---------- */
 {
   const rq = createRequire(import.meta.url), { checkStatus, statusLineCommand, HookServer } = rq('../hooks.js'), { shellFor } = rq('../statusline.js');
@@ -64,7 +64,7 @@ import { launch, mkdirSync, existsSync, readFileSync, writeFileSync, createRequi
   await test('Limits: the latest value wins across several panes, a value from an older period does not', async () => {
     await reset(); const r5 = nowSec + 7200, r7 = nowSec + 3 * 86400;
     await status('w1', STATUS(10, { fiveHour: { pct: 30, resets: r5 }, week: { pct: 12, resets: r7 } })); await c.wait(200); await status('w2', STATUS(20, { fiveHour: { pct: 50, resets: r5 } })); await c.wait(400);
-    let l = await lim(); equal([l.fiveHour.pct, l.week.pct], [50, 12], 'w2 newer than w1'); const t = await sidebarText(); check(/5 h/.test(t) && /Claude/.test(t) && /50 %/.test(t) && /Woche/.test(t) && /12 %/.test(t) && !/30 %/.test(t), 'sidebar: ' + t.replace(/\n/g, '|'));
+    let l = await lim(); equal([l.fiveHour.pct, l.week.pct], [50, 12], 'w2 newer than w1'); const t = await sidebarText(); check(/5 h/.test(t) && /Claude/.test(t) && /50 %/.test(t) && t.includes(say('limits.window.week')) && /12 %/.test(t) && !/30 %/.test(t), 'sidebar: ' + t.replace(/\n/g, '|'));
     await status('w1', STATUS(10, { fiveHour: { pct: 40, resets: r5 } })); await c.wait(300); equal((await lim()).fiveHour.pct, 50, 'same period: an idle pane with a lower value changes nothing (B3)'); await status('w1', STATUS(10, { fiveHour: { pct: 55, resets: r5 } })); await c.wait(300); equal((await lim()).fiveHour.pct, 55, 'same period: the higher value counts');
     await status('w2', STATUS(10, { fiveHour: { pct: 99, resets: r5 - 5 * 3600 } })); await c.wait(300); equal((await lim()).fiveHour.pct, 55, 'an older period is ignored');
     await status('w2', STATUS(10, { fiveHour: { pct: 3, resets: r5 + 5 * 3600 } })); await c.wait(300); equal((await lim()).fiveHour.pct, 3, 'a new period counts');
@@ -74,18 +74,18 @@ import { launch, mkdirSync, existsSync, readFileSync, writeFileSync, createRequi
     await reset(); equal(await sidebarText(), '', 'without data'); equal(await c.js('!!document.querySelector("#sidebar .usage")'), false, 'no block');
     const r5 = nowSec + 3600, r7 = nowSec + 2 * 86400; await status('w1', STATUS(10, { fiveHour: { pct: 62.4, resets: r5 }, week: { pct: 41, resets: r7 } })); await c.wait(400);
     const d = await c.js(`[...document.querySelectorAll('#sidebar .usage > div')].map(e => [e.dataset.tip, e.dataset.tip2])`); equal(d.length, 2, 'two rows');
-    const clock = s => new Date(s * 1000).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }), dayName = s => new Date(s * 1000).toLocaleDateString('de-DE', { weekday: 'long' });
-    check(d[0][0].includes(clock(r5)) && d[0][0].startsWith('Limit 5 h beginnt'), '5 h: ' + d[0][0]); check(d[1][0].includes(dayName(r7)) && d[1][0].includes(clock(r7)), 'week with weekday: ' + d[1][0]); check(/gerade eben|vor \d+ min/.test(d[0][1]), 'age: ' + d[0][1]);
-    const [x, y] = await c.center('#sidebar .usage > div'); await c.mouse('mouseMoved', x, y, { button: 'none' }); let tip = ''; for (let k = 0; k < 20 && !tip; k++) { await c.wait(250); tip = await c.js('document.querySelector("#tip").matches(":popover-open") ? document.querySelector("#tip").innerText : ""'); } check(tip.includes(clock(r5)) && /Stand/.test(tip), 'real hover: ' + tip.replace(/\n/g, '|')); await c.mouse('mouseMoved', 700, 5, { button: 'none' });
+    const clock = s => new Date(s * 1000).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }), dayName = s => new Date(s * 1000).toLocaleDateString('en-GB', { weekday: 'long' });
+    check(d[0][0].includes(clock(r5)) && d[0][0].startsWith(say('limits.tip.name', { window: say('limits.window.hours', { n: 5 }) })), '5 h: ' + d[0][0]); check(d[1][0].includes(dayName(r7)) && d[1][0].includes(clock(r7)), 'week with weekday: ' + d[1][0]); check(new RegExp(say('age.now') + '|' + say('age.min', { n: '\\d+' })).test(d[0][1]), 'age: ' + d[0][1]);
+    const [x, y] = await c.center('#sidebar .usage > div'); await c.mouse('mouseMoved', x, y, { button: 'none' }); let tip = ''; for (let k = 0; k < 20 && !tip; k++) { await c.wait(250); tip = await c.js('document.querySelector("#tip").matches(":popover-open") ? document.querySelector("#tip").innerText : ""'); } check(tip.includes(clock(r5)) && tip.includes(say('limits.detail.claude', { age: '@@' }).split('@@')[0]), 'real hover: ' + tip.replace(/\n/g, '|')); await c.mouse('mouseMoved', 700, 5, { button: 'none' });
     check(/62 %/.test(await sidebarText()) && /41 %/.test(await sidebarText()), 'percentages rounded');
   });
-  await test('Limits: an expired window shows "neu begonnen" and never the old percentage, also after a restart with age', async () => {
+  await test('Limits: an expired window shows the restarted text and never the old percentage, also after a restart with age', async () => {
     await reset(); await c.js(`limits={fiveHour:{pct:88,resets:${nowSec - 600},at:${now - 3600000}},week:{pct:41,resets:${nowSec + 86400},at:${now - 600000}}}; renderSidebar(); 0`); await c.wait(200);
-    const t = await sidebarText(); check(/5 h/.test(t) && /Claude/.test(t) && /neu begonnen/.test(t), '"neu begonnen" missing: ' + t); check(!/88/.test(t) && /41 %/.test(t), 'old value or week wrong: ' + t.replace(/\n/g, '|'));
-    const z = await c.js(`document.querySelector('#sidebar .usage .expired').dataset.tip2`); check(/vor 60 min|vor 1 h/.test(z), 'age in the hover: ' + z); await reset();
+    const t = await sidebarText(); check(/5 h/.test(t) && /Claude/.test(t) && t.includes(say('limits.restarted')), 'restarted text missing: ' + t); check(!/88/.test(t) && /41 %/.test(t), 'old value or week wrong: ' + t.replace(/\n/g, '|'));
+    const z = await c.js(`document.querySelector('#sidebar .usage .expired').dataset.tip2`); check(z.includes(say('age.min', { n: 60 })) || z.includes(say('age.hm', { h: 1, m: 0 })), 'age in the hover: ' + z); await reset();
     const d = await launch({ dataDir: T + '/ud-limits', state: makeState(['w1'], { id: 'w1' }), prepare: dir => writeFileSync(dir + '/limits.json', JSON.stringify({ fiveHour: { pct: 62, resets: nowSec + 3600, at: now - 600000 }, week: { pct: 90, resets: nowSec - 3600, at: now - 86400000 } })) }); await d.wait(2000);
-    const t2 = await d.js('document.querySelector("#sidebar .usage")?.innerText || ""'); check(/62 %/.test(t2) && /neu begonnen/.test(t2) && !/90/.test(t2), 'after restart: ' + t2.replace(/\n/g, '|'));
-    const prev = await d.js('document.querySelector("#sidebar .usage > div").dataset.tip2'); check(/vor 1[0-3] min/.test(prev), 'age after restart: ' + prev); await d.js('1'); await quitApp(d);
+    const t2 = await d.js('document.querySelector("#sidebar .usage")?.innerText || ""'); check(/62 %/.test(t2) && t2.includes(say('limits.restarted')) && !/90/.test(t2), 'after restart: ' + t2.replace(/\n/g, '|'));
+    const prev = await d.js('document.querySelector("#sidebar .usage > div").dataset.tip2'); check(new RegExp(say('age.min', { n: '1[0-3]' })).test(prev), 'age after restart: ' + prev); await d.js('1'); await quitApp(d);
     const j = JSON.parse(readFileSync(T + '/ud-limits/limits.json', 'utf8')); equal(Object.keys(j).sort(), ['fiveHour', 'week'], 'the file stays valid');
   });
   await test('Footer: hover texts, ring stronger from 80 % without a new color, in an inactive pane only the ring', async () => {
@@ -93,7 +93,7 @@ import { launch, mkdirSync, existsSync, readFileSync, writeFileSync, createRequi
     await focusPane(c, 'w1'); await c.mouse('mouseMoved', 700, 5, { button: 'none' }); await c.wait(300);
     let [x, y] = await c.center('.pane[data-id="w1"] .context'); for (let i = 0; i < 20; i++) { await c.wait(150); const n = await c.center('.pane[data-id="w1"] .context'); const settled = Math.abs(n[0] - x) < .5 && Math.abs(n[1] - y) < .5; [x, y] = n; if (settled) break; } /* first wait for the final position, then hover */
     await c.mouse('mouseMoved', x, y, { button: 'none' }); await c.wait(900);
-    const tip = await c.js('document.querySelector("#tip").innerText'); check(tip.includes('Kontext zu 71 % belegt') && tip.includes('Rund 142.000 von 200.000 Token. Gilt nur für diese Session.'), 'tooltip: ' + tip.replace(/\n/g, '|')); await c.mouse('mouseMoved', 700, 5, { button: 'none' }); await c.wait(500);
+    const tip = await c.js('document.querySelector("#tip").innerText'); check(tip.includes(say('foot.context.tip', { p: 71 })) && tip.includes(say('foot.context.detail', { used: (142000).toLocaleString('en-GB'), size: (200000).toLocaleString('en-GB') })), 'tooltip: ' + tip.replace(/\n/g, '|')); await c.mouse('mouseMoved', 700, 5, { button: 'none' }); await c.wait(500);
     check((await c.js(`document.querySelector('.pane[data-id="w1"] .context').innerText`)).includes('71 %'), 'percentage in the active pane');
     const op = id => c.js(`(()=>{const e=document.querySelector('.pane[data-id="${id}"]');const g=s=>getComputedStyle(e.querySelector(s)).opacity;const r=e.querySelector('.context svg').getBoundingClientRect();return {model:g('.model'),percent:g('.context .meta'),ring:r.width>8&&r.height>8,ringOpa:g('.context')}})()`);
     equal(await op('w2'), { model: '0', percent: '0', ring: true, ringOpa: '1' }, 'inactive pane'); equal((await op('w1')).model + (await op('w1')).percent, '11', 'active pane');
@@ -108,7 +108,7 @@ import { launch, mkdirSync, existsSync, readFileSync, writeFileSync, createRequi
     await reset(); equal(await c.js(`[...document.querySelectorAll('.pane .foot')].every(f => f.hidden)`), true, 'no footer without data'); await status('w1', STATUS(40)); await c.wait(300);
     equal(await c.js(`document.querySelector('.pane[data-id="w1"] .foot').hidden`), false, 'visible with data'); await post('w1', 'SessionEnd'); await c.wait(300);
     equal([await paneField('w1', 'context'), await paneField('w1', 'model'), await c.js(`document.querySelector('.pane[data-id="w1"] .foot').hidden`)], [null, '', true], 'after SessionEnd');
-    await status('w4', STATUS(40)); await c.wait(300); await command(c, 'w4', 'exit', 1500); equal([await paneField('w4', 'context'), await c.js(`document.querySelector('.pane[data-id="w4"] .context').hidden`)], [null, true], 'after the process ended'); equal(await c.js(`document.querySelector('.pane[data-id="w4"] .hint').innerText`), 'Sitzung beendet', 'the hint stays');
+    await status('w4', STATUS(40)); await c.wait(300); await command(c, 'w4', 'exit', 1500); equal([await paneField('w4', 'context'), await c.js(`document.querySelector('.pane[data-id="w4"] .context').hidden`)], [null, true], 'after the process ended'); equal(await c.js(`document.querySelector('.pane[data-id="w4"] .hint').innerText`), say('foot.ended'), 'the hint stays');
   });
   await test('Footer: the lowest terminal line stays visible, at most one line is lost, the size is followed exactly once', async () => {
     await reset(); await focusPane(c, 'w3'); await command(c, 'w3', 'cls; 1..80 | % { "Zeile $_" }', 1200); await c.wait(500);
@@ -130,11 +130,11 @@ import { launch, mkdirSync, existsSync, readFileSync, writeFileSync, createRequi
   await restart();
   await test('State limit: comes with rate_limit, shows "bis" only with a known time, ends with the next prompt, other errors stay errors', async () => {
     await reset(); const head = id => c.js(`document.querySelector('.pane[data-id="${id}"] .state').innerText.replace(/\\s+/g,' ').trim()`);
-    await post('w2', 'UserPromptSubmit'); await post('w2', 'StopFailure', { error: 'rate_limit', error_details: '429' }); await c.wait(300); equal(await paneField('w2', 'state'), 'limit', 'state'); check(/^Limit/.test(await head('w2')) && !/bis/.test(await head('w2')), 'without time: ' + await head('w2'));
-    const r5 = nowSec + 5400; await status('w1', STATUS(10, { fiveHour: { pct: 100, resets: r5 } })); await c.wait(400); const clock = new Date(r5 * 1000).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
-    check((await head('w2')).includes('bis ' + clock), 'with time: ' + await head('w2') + ' expected bis ' + clock); check((await c.js(`document.querySelector('#sidebar .session[data-id="w2"]').innerText`)).includes(clock), 'the sidebar shows ' + clock);
+    await post('w2', 'UserPromptSubmit'); await post('w2', 'StopFailure', { error: 'rate_limit', error_details: '429' }); await c.wait(300); equal(await paneField('w2', 'state'), 'limit', 'state'); check((await head('w2')).startsWith(say('state.limit')) && !(await head('w2')).includes(say('limit.until', { time: '' }).trim()), 'without time: ' + await head('w2'));
+    const r5 = nowSec + 5400; await status('w1', STATUS(10, { fiveHour: { pct: 100, resets: r5 } })); await c.wait(400); const clock = new Date(r5 * 1000).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+    check((await head('w2')).includes(say('limit.until', { time: clock })), 'with time: ' + await head('w2') + ' expected until ' + clock); check((await c.js(`document.querySelector('#sidebar .session[data-id="w2"]').innerText`)).includes(clock), 'the sidebar shows ' + clock);
     equal(await c.js(`getComputedStyle(document.querySelector('.pane[data-id="w2"] .state .glyph')).color`) !== 'rgb(227, 163, 59)', true, 'not amber'); check(await c.js(`!!document.querySelector('.pane[data-id="w2"] .state .glyph.clock')`), 'clock icon');
-    await c.click('#topbar [data-cmd="observer"]'); await c.wait(300); const observer = await c.js('document.querySelector("#observer").innerText'); check(/Limit/.test(observer) && /pausiert/.test(observer), 'observer: ' + observer.replace(/\n/g, '|')); await c.click('#topbar [data-cmd="observer"]');
+    await c.click('#topbar [data-cmd="observer"]'); await c.wait(300); const observer = await c.js('document.querySelector("#observer").innerText'); check(observer.includes(say('state.limit')) && observer.includes(say('obs.limit.one')), 'observer: ' + observer.replace(/\n/g, '|')); await c.click('#topbar [data-cmd="observer"]');
     await post('w2', 'UserPromptSubmit'); await c.wait(300); equal(await paneField('w2', 'state'), 'working', 'ends with the next prompt'); await post('w2', 'StopFailure', { error: 'server_error' }); await c.wait(300); equal(await paneField('w2', 'state'), 'error', 'other error'); await post('w2', 'StopFailure', {}); await c.wait(200); equal(await paneField('w2', 'state'), 'error', 'without an error type'); await post('w2', 'Interrupt');
   });
   await test('Status line: the script passes the status line of the user through unchanged (output, colors, error output, exit code) and reports to the app', async () => {

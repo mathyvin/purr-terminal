@@ -1,5 +1,5 @@
 /* Test group: uncommitted changes. Runs alone with: npm test -- changes */
-import { launch, mkdirSync, existsSync, readFileSync, writeFileSync, execFileSync, createRequire, T, test, equal, check, quitApp, text, ready, command, FONT_SIZES, finish } from './shared.mjs';
+import { say, launch, mkdirSync, existsSync, readFileSync, writeFileSync, execFileSync, createRequire, T, test, equal, check, quitApp, text, ready, command, FONT_SIZES, finish } from './shared.mjs';
 /* ---------- Group 6: uncommitted changes ---------- */
 {
   const rq = createRequire(import.meta.url), { countChanges, patch, disableFilters } = rq('../changes.js'), { rmSync, readdirSync } = await import('node:fs');
@@ -119,7 +119,7 @@ import { launch, mkdirSync, existsSync, readFileSync, writeFileSync, execFileSyn
   await test('Changes: the footer shows the count only with Claude data, hover text is right, can be switched off', async () => {
     equal(await c.js(`document.querySelector('.changes').hidden`), true, 'nothing without Claude data'); for (let i = 0; i < 40 && !(await c.js('panes.w1.branch')); i++) await c.wait(250); check(await c.js(`!document.querySelector('.pane .head .branch').hidden && document.querySelector('.pane .foot').hidden`), 'branch in the header even without Claude data, no footer');
     await ps('StatusLine', { model: 'Haiku 5.5', context: { pct: 10 } }); await c.wait(2000);
-    equal(await c.js(`document.querySelector('.changes').innerText`), '+14 −3', 'count'); equal(await c.js(`[document.querySelector('.changes').dataset.tip, document.querySelector('.changes').dataset.tip2]`), ['Noch nicht committet: 8 Dateien', 'Zählt auch deine eigenen Änderungen.'], 'hover');
+    equal(await c.js(`document.querySelector('.changes').innerText`), '+14 −3', 'count'); equal(await c.js(`[document.querySelector('.changes').dataset.tip, document.querySelector('.changes').dataset.tip2]`), [say('foot.changes.tip', { files: say('count.files.many', { n: 8 }) }), say('foot.changes.own')], 'hover');
     equal(await c.js(`[...document.querySelectorAll('.pane .foot > *:not([hidden])')].map(e => ['branch', 'changes', 'model', 'context'].find(k => e.classList.contains(k)) || 'spacer')`), ['spacer', 'changes', 'model', 'context'], 'footer: changes, model, context');
     check((await c.js(`document.querySelector('.pane .head .branch').innerText`)).length > 0, 'the branch is in the header');
     await c.js('updateSettings({showChanges:false}); 0'); equal(await c.js(`document.querySelector('.changes').hidden`), true, 'switched off'); await c.js('updateSettings({showChanges:true}); 0');
@@ -130,7 +130,7 @@ import { launch, mkdirSync, existsSync, readFileSync, writeFileSync, execFileSyn
     const { Changes } = rq('../changes.js'), a = new Changes(); const [p1, p2, p3] = [a.get(REPO), a.get(REPO), a.get(REPO)]; await Promise.all([p1, p2, p3]); equal(a.running.size, 0, 'nothing in progress afterwards'); check(p1 === p2 && p2 === p3, 'simultaneous calls share one query');
   });
   await test('Changes sheet: a click opens it with the file list, the patch loads on unfolding, file content stays text (no HTML)', async () => {
-    await c.click('.changes'); await c.wait(1500); equal(await c.js('document.querySelector("#sheet").open'), true, 'open'); const t = await c.js('document.querySelector("#sheet").innerText'); check(t.includes('Noch nicht committet') && t.includes('8 Dateien') && t.includes('+14 −3'), 'header: ' + t.slice(0, 120));
+    await c.click('.changes'); await c.wait(1500); equal(await c.js('document.querySelector("#sheet").open'), true, 'open'); const t = await c.js('document.querySelector("#sheet").innerText'); check(t.includes(say('chg.title')) && t.includes(say('count.files.many', { n: 8 })) && t.includes('+14 −3'), 'header: ' + t.slice(0, 120));
     equal(await c.js(`document.querySelectorAll('#sheet details').length`), 8, 'file list'); equal(await c.js(`document.querySelectorAll('#sheet .patch .line').length`), 0, 'patch only on unfolding');
     check(!/Erkl|Vorteil|Risiko|Freigeben|Ja\b/.test(t), 'no explanation, no buttons: ' + t); equal(await c.js(`document.querySelectorAll('#sheet button:not([data-cmd="close"])').length`), 0, 'no buttons to approve');
     const i = await c.js(`[...document.querySelectorAll('#sheet details')].findIndex(d => d.innerText.includes('neu ü.txt'))`); await c.js(`document.querySelectorAll('#sheet details')[${i}].open = true`); await c.wait(1200);
@@ -157,13 +157,13 @@ import { launch, mkdirSync, existsSync, readFileSync, writeFileSync, execFileSyn
       try { panes.w1.name = 'WRONG'; panes.w1.project = 'C:/x/WRONG'; const first = openSheet('w1'); $('#sheet').close(); const second = openSheet('w1'); await first; await second; $('#sheet').close(); } finally { window.renderSheet = real; [panes.w1.name, panes.w1.project] = keep; }
       return drawn; })()`); equal(seen, [['repo-changes', 8]], 'drawn exactly once, with the name from the answer');
   });
-  await test('Display: "Konnte nicht gelesen werden" instead of "Nichts geändert", "mindestens" when a limit is reached, the list says when it is incomplete, a large text file is called "Zu groß" (B6)', async () => {
+  await test('Display: "could not be read" instead of "nothing changed", "at least" when a limit is reached, the list says when it is incomplete, a large text file is called "too large" (B6)', async () => {
     const chg = () => c.js(`[document.querySelector('.changes').innerText, document.querySelector('.changes').dataset.tip]`);
-    await c.js(`panes.w1.changes = { error: true }; updatePane('w1'); 0`); const f = await chg(); equal(f[0], '?', 'footer on error'); check(f[1].includes('Konnte nicht gelesen werden'), 'hover: ' + f[1]);
-    await c.js(`panes.w1.changes = { fileCount: 305, plus: 400, minus: 2, atLeast: true }; updatePane('w1'); 0`); const m = await chg(); equal(m[0], 'mind. +400 −2', 'footer with limit'); equal(m[1], 'Noch nicht committet: mindestens 305 Dateien', 'hover with limit');
+    await c.js(`panes.w1.changes = { error: true }; updatePane('w1'); 0`); const f = await chg(); equal(f[0], '?', 'footer on error'); check(f[1].includes(say('foot.changes.err')), 'hover: ' + f[1]);
+    await c.js(`panes.w1.changes = { fileCount: 305, plus: 400, minus: 2, atLeast: true }; updatePane('w1'); 0`); const m = await chg(); equal(m[0], say('foot.atLeast') + '+400 −2', 'footer with limit'); equal(m[1], say('foot.changes.tip.atLeast', { files: say('count.files.many', { n: 305 }) }), 'hover with limit');
     await c.js(`renderSheet({ id: 'w1', name: 'x' }, { fileCount: 305, plus: 400, minus: 2, atLeast: true, incomplete: true, files: [{ path: 'g.txt', oldPath: '', plus: 0, minus: 0, bin: false, tooBig: true, isNew: true }, { path: 'b.dat', oldPath: '', plus: 0, minus: 0, bin: true, tooBig: false, isNew: true }] }); 0`);
-    const t = await c.js('document.querySelector("#sheet").innerText'); check(/mindestens 305 Dateien/.test(t) && /Nicht alle Dateien sind aufgelistet: 2 von mindestens 305/.test(t), 'header and note: ' + t.replace(/\n/g, '|')); check(/Zu groß/.test(t) && /Binär/.test(t), 'a large text file is called "Zu groß", a binary file "Binär"');
-    await c.js(`renderSheet({ id: 'w1', name: 'x' }, { error: true }); 0`); check((await c.js('document.querySelector("#sheet").innerText')).includes('Konnte nicht gelesen werden') && !(await c.js('document.querySelector("#sheet").innerText')).includes('Nichts geändert'), 'sheet on error');
+    const t = await c.js('document.querySelector("#sheet").innerText'); check(t.includes(say('chg.summary.atLeast', { files: say('count.files.many', { n: 305 }), pm: '+400 −2' })) && t.includes(say('chg.incomplete.atLeast', { shown: 2, total: 305 })), 'header and note: ' + t.replace(/\n/g, '|')); check(t.includes(say('chg.pm.big')) && t.includes(say('chg.pm.bin')), 'a large text file is called "too large", a binary file "binary"');
+    await c.js(`renderSheet({ id: 'w1', name: 'x' }, { error: true }); 0`); check((await c.js('document.querySelector("#sheet").innerText')).includes(say('chg.error')) && !(await c.js('document.querySelector("#sheet").innerText')).includes(say('chg.none')), 'sheet on error');
     await c.js(`panes.w1.changes = null; loadChanges('w1'); 0`); await c.wait(2000); equal((await chg())[0], '+14 −3', 'the real count again');
   });
   await test('Changes: no errors and only three font sizes with the sheet', async () => {

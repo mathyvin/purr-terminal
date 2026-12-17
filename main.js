@@ -22,6 +22,7 @@ const { Diagnosis, IDS: DIAGNOSIS_IDS } = require('./diagnosis');
 const { PictureMaker, checkStored: checkOwnPictures } = require('./pictures');
 const { Rules } = require('./rules');
 const { SessionMemory, launchArgs, sessionExists } = require('./resume');
+const { textIn } = require('./ui/texts.js');
 
 const MAC = process.platform === 'darwin';
 const BACKGROUND = '#080808', BAR = '#101010', SYMBOL = '#a3a3a3', BAR_PX = 40;
@@ -38,6 +39,9 @@ const TEST_CLIPBOARD = process.env.TERMINAL_TEST_CLIPBOARD === '1'; let fakeClip
 const copyText = t => TEST_CLIPBOARD ? (fakeClipboard = t) : clipboard.writeText(t), readClipboard = () => TEST_CLIPBOARD ? fakeClipboard : clipboard.readText();
 const changes = new Changes(), folderOf = new Map(), kindOf = new Map(), changeTimers = new Map(); /* pane id -> folder, only the main process decides which folder is queried */
 let codexRead = null, win = null, hooks = null, sessions = null, quitting = false, tips = null, advisor = null, diagnosis = null, diagAdvisor = null, picAdvisor = null, pictureMaker = null;
+/* The language of the interface ('en' or 'de'), told by the interface. It decides the language of the answers of the observer and of the texts the operating system needs. */
+let uiLanguage = 'en';
+const checkLanguage = l => l === 'de' ? 'de' : 'en';
 let rules = null; /* shared rules for Claude and Codex (rules.js) */
 let memory = null; /* the last session per window (resume.js): kind, id, folder, time. Never a prompt. */
 const resumeFile = () => path.join(app.getPath('userData'), 'resume.json');
@@ -115,20 +119,22 @@ const isInt = (n, a, b) => Number.isInteger(n) && n >= a && n <= b;
 
 function registerBridge() {
   handle('start', async o => {
-    if (!o || typeof o !== 'object' || !isId(o.id) || typeof o.folder !== 'string' || o.folder.length > 1000 || !['claude', 'codex', 'terminal'].includes(o.kind) || !isInt(o.cols, 1, 1000) || !isInt(o.rows, 1, 500)) return { ok: false, error: 'Ungültige Angaben.' };
-    if (sessions.has(o.id)) return { ok: false, error: 'Läuft schon.' };
+    if (!o || typeof o !== 'object' || !isId(o.id) || typeof o.folder !== 'string' || o.folder.length > 1000 || !['claude', 'codex', 'terminal'].includes(o.kind) || !isInt(o.cols, 1, 1000) || !isInt(o.rows, 1, 500)) return { ok: false, error: 'invalid' };
+    if (sessions.has(o.id)) return { ok: false, error: 'running' };
     /* What the program is started with is decided here: continuing (id from the memory, never from the interface, no mode) or a new session (mode from the fixed list, anything else is normal) */
     let folder = o.folder, launch = [];
     if (o.kind !== 'terminal') {
       if (o.resume === true) {
-        const e = memory.get(o.id); if (!e || e.kind !== o.kind || !resumable(e)) return { ok: false, gone: true, error: 'Die letzte Sitzung gibt es nicht mehr.' };
+        const e = memory.get(o.id); if (!e || e.kind !== o.kind || !resumable(e)) return { ok: false, gone: true, error: 'sessionGone' };
         folder = e.folder; launch = launchArgs({ kind: o.kind, session: e.session });
       } else { if (o.fresh === true) memory.forget(o.id); launch = launchArgs({ kind: o.kind, mode: o.mode }); }
     }
-    bumpSeq(o.id); const file = hooks.register(o.id, folder, o.kind), r = sessions.start(o.id, { ...o, folder, launch }, hooks, file);
+    bumpSeq(o.id); const file = hooks.register(o.id, folder, o.kind), r = sessions.start(o.id, { ...o, folder, launch, language: checkLanguage(o.language) }, hooks, file);
     if (!r.ok) hooks.remove(o.id); else { r.folder = folder; folderOf.set(o.id, folder); kindOf.set(o.id, o.kind); cwds.set(o.id, folder); rules?.touch(); }
     return r;
   });
+  /* The interface tells its language at the start and whenever it changes */
+  handle('setLanguage', l => { uiLanguage = checkLanguage(l); tips?.setLanguage(uiLanguage); diagnosis?.setLanguage(uiLanguage); return uiLanguage; });
   handle('write', (id, d, byUser) => { if (isId(id) && typeof d === 'string' && d.length <= 1 << 20 && typeof byUser === 'boolean') { if (byUser && tips?.enabled) typedAt.set(id, Date.now()); sessions.input(id, d, byUser); } });
   handle('resize', (id, c, r) => { if (isId(id) && isInt(c, 1, 1000) && isInt(r, 1, 500)) sessions.resize(id, c, r); });
   handle('end', id => { if (!isId(id)) return; hooks.remove(id); forget(id); memory.forget(id); sessions.end(id); }); /* the window is closed on purpose: its last session is forgotten too */
@@ -167,7 +173,7 @@ function registerBridge() {
   handle('branch', id => !isId(id) || !folderOf.has(id) ? null : once('z', id, async () => { const n = seqOf(id), z = await branchOf(folderOf.get(id)); return seqOf(id) === n ? z : null; }));
   handle('limits', () => hooks.limits);
   handle('paneState', id => isId(id) ? hooks.stateOf(id) || null : null);
-  handle('chooseFolder', async () => { const r = await dialog.showOpenDialog(win, { properties: ['openDirectory'], title: 'Ordner für das Terminal wählen' }); return r.canceled ? null : r.filePaths[0]; });
+  handle('chooseFolder', async () => { const r = await dialog.showOpenDialog(win, { properties: ['openDirectory'], title: textIn(uiLanguage, 'dialog.chooseFolder') }); return r.canceled ? null : r.filePaths[0]; });
   /* Saved own pictures go through the same strict check as a fresh answer */
   handle('loadState', () => { const s = readJson(stateFile(), null); if (s && typeof s === 'object' && s.icons && typeof s.icons === 'object') s.icons = { ...s.icons, custom: checkOwnPictures(s.icons.custom) }; return s; });
   handle('saveState', o => { if (o && typeof o === 'object' && JSON.stringify(o).length < 2e6) writeJson(stateFile(), o); });
@@ -259,7 +265,7 @@ else {
     advisor = new Advisor({ folder: path.join(ud, 'tips-run'), overrides: Object.fromEntries([['claude', process.env.TERMINAL_TEST_CLAUDE], ['codex', process.env.TERMINAL_TEST_CODEX]].filter(([, v]) => v).map(([k, v]) => [k, v === 'none' ? false : v])) });
     const accountLimit = () => { const now = Date.now(), l = ['fiveHour', 'week'].map(k => hooks?.limits[k]).filter(x => x && x.resets * 1000 > now).map(x => x.pct); return l.length ? Math.max(...l) : null; };
     tips = new Tips({
-      language: 'de', userName: (() => { try { return os.userInfo().username; } catch { return ''; } })(), options: testOptions,
+      language: uiLanguage, userName: (() => { try { return os.userInfo().username; } catch { return ''; } })(), options: testOptions,
       advise: (kind, { provider, prompt }) => advisor.run(provider, kind, prompt), skillsFor: (project, id) => findSkills({ program: kindOf.get(id) === 'codex' ? 'codex' : 'claude', home: skillHome, project: project || null }), /* a Codex window gets the skills of Codex and calls them with $name */
       projectOf: id => folderOf.get(id) || '', typedAt: id => typedAt.get(id) || 0, limitOf: provider => provider === 'claude' ? accountLimit() : null,
       memory: { load: () => readJson(tipsFile(), null), save: o => writeJson(tipsFile(), o) }, onChange: s => send('tips', s)
@@ -267,7 +273,7 @@ else {
     /* Diagnosis: its own program runner (never the one of the tips), the same chosen provider and the same counter of the day */
     diagAdvisor = new Advisor({ folder: path.join(ud, 'diagnosis-run'), overrides: advisor.overrides });
     diagnosis = new Diagnosis({
-      home: skillHome, language: 'de', userName: (() => { try { return os.userInfo().username; } catch { return ''; } })(),
+      home: skillHome, language: uiLanguage, userName: (() => { try { return os.userInfo().username; } catch { return ''; } })(),
       advise: (kind, { provider, prompt, schema }) => diagAdvisor.run(provider, kind, prompt, schema), cancelAdvice: now => diagAdvisor.cancel(now), providerOf: () => tips.provider, countCall: provider => tips.countCall(provider),
       projectOf: id => folderOf.get(id) || '', valuesOf: id => ({ values: hooks?.values.get(id) || null, extras: hooks?.extrasOf(id) || null }), lastTaskOf: id => tips.lastTask(id),
       skillsFor: project => findSkills({ program: 'claude', home: skillHome, project: project || null }), onChange: s => send('diagnosis', s)

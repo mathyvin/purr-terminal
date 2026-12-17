@@ -137,7 +137,7 @@ canvas[data-avatar] { image-rendering: pixelated; flex: none; display: block; }
 .tools .icon-btn:hover { color: var(--text-1); }
 @container pane (max-width: 23rem) { .head .state .duration { display: none; } }
 @container pane (max-width: 34rem) { :is(.pane:hover, .pane.maximized) > .head .state .duration { display: none; } } /* the buttons would cut it off */
-@container pane (max-width: 17rem) { .head .state .word { display: none; } }
+@container pane (max-width: 17rem) { .head .state .word, .head .kind { display: none; } }
 
 
 .handle { position: absolute; z-index: 1; touch-action: none; border-radius: 3px; }
@@ -382,6 +382,7 @@ dialog::backdrop { background: rgb(0 0 0 / .5); }
 .offer .actions { justify-content: flex-start; flex-wrap: wrap; } .offer { min-width: 0; width: 100%; box-sizing: border-box; }
 .head .mode { flex: none; display: inline-flex; align-items: center; gap: .25rem; color: var(--text-2); font-size: var(--fs-small); white-space: nowrap; }
 .head .mode.free { color: var(--text-1); border: 1px solid var(--line-focus); border-radius: var(--radius-small); padding: 0 var(--sp2); height: 1.25rem; }
+@container pane (max-width: 30rem) { .head .mode:not(.free) { display: none; } .head .mode.free { padding: 0 .25rem; } .head .mode.free > span { display: none; } } /* narrow: the state comes first, the sign stays with its symbol */
 .session .mode-mark { display: inline-flex; align-items: center; gap: .25rem; font-size: var(--fs-small); line-height: 1.35; color: var(--text-1); }
 [data-mode="icons"] .session .mode-mark span { display: none; }
 .mode-row { display: flex; flex-wrap: wrap; }
