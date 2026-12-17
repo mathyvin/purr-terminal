@@ -3,6 +3,11 @@
    {name} marks a value that is filled in. Older parts of the interface still have their texts in place. */
 const TEXT_LANGUAGE = 'de';
 const TEXTS = {
+  'state.unknown': { en: 'State unknown', de: 'Zustand unbekannt' },
+  'codex.hint.hooks': { en: 'Open /hooks in Codex and allow', de: 'In Codex /hooks öffnen und erlauben' },
+  'codex.close': { en: 'Codex or another command is still running in this window. Closing ends everything in it.', de: 'In diesem Fenster läuft noch Codex oder ein anderer Befehl. Beim Schließen wird alles darin beendet.' },
+  'kind.claude': { en: 'Claude', de: 'Claude' }, 'kind.codex': { en: 'Codex', de: 'Codex' },
+  'new.kind.missing': { en: '{name} is not installed', de: '{name} ist nicht installiert' },
   'tips.name': { en: 'Tips for prompts and skills', de: 'Tipps zu Prompts und Skills' },
   'tips.heading': { en: 'Tips', de: 'Tipps' },
   'tips.writer': { en: 'Who writes the tips', de: 'Schreibt die Tipps' },

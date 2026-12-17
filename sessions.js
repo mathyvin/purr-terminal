@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { execFile, execFileSync } = require('node:child_process');
 const { branchOf } = require('./git');
+const { configArgs, PLAIN_COMMANDS } = require('./codex-hook');
 
 const WIN = process.platform === 'win32';
 /* inherited from a surrounding Claude session: must not reach the new shell */
@@ -24,10 +25,14 @@ function windowsShell() {
 /* The function claude calls the real executable with our settings file. That way a claude typed by hand reports too. */
 const PS_CWD = `$global:__tk = $env:TERMINAL_OSC; Remove-Item Env:TERMINAL_OSC -ErrorAction SilentlyContinue; function global:__tReport { try { $p = $ExecutionContext.SessionState.Path.CurrentFileSystemLocation.ProviderPath; if ($p -and $global:__tk) { [Console]::Out.Write("$([char]27)]7777;$($global:__tk);$([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($p)))$([char]7)") } } catch {} }; $global:__tOrig = $function:prompt; function global:prompt { $r = & $global:__tOrig; __tReport; $r }; `;
 const PS_FUNCTION = PS_CWD + `function claude { __tReport; $c = Get-Command claude -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1; if (-not $c) { Write-Host 'claude wurde nicht gefunden.'; return }; & $c.Source --settings $env:TERMINAL_SETTINGS @args }`;
+/* codex does the same with its hooks (-c, nothing is written to ~/.codex). Subcommands such as exec or login stay as typed. The folder with codex-hook is only on the PATH of this one call.
+   NoDefaultCurrentDirectoryInExePath is a security matter: without it cmd.exe looks in the current folder first, and a foreign project with a file codex-hook.cmd in it would get it executed. */
+const PS_CODEX = `function codex { __tReport; $c = Get-Command codex -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1; if (-not $c) { Write-Host 'codex wurde nicht gefunden.'; return }; if ($args.Count -gt 0 -and @(${PLAIN_COMMANDS.map(x => `'${x}'`).join(',')}) -contains [string]$args[0]) { & $c.Source @args; return }; $h = @(${configArgs().map(a => `'-c', "${a}"`).join(', ')}); $p = $env:PATH; $n = $env:NoDefaultCurrentDirectoryInExePath; $env:PATH = $env:TERMINAL_HOOK_BIN + ';' + $p; $env:NoDefaultCurrentDirectoryInExePath = '1'; try { & $c.Source @h @args } finally { $env:PATH = $p; $env:NoDefaultCurrentDirectoryInExePath = $n } }`;
+const SH_CODEX = `codex() { __t_report; case "$1" in ${PLAIN_COMMANDS.join('|')}) command codex "$@";; *) PATH="$TERMINAL_HOOK_BIN:$PATH" command codex ${configArgs().map(a => `-c "${a}"`).join(' ')} "$@";; esac; }`;
 
 class Sessions {
   constructor(shellDir, send, onEnd) {
-    this.shellDir = shellDir; this.send = send; this.onEnd = onEnd; this.list = new Map(); this.onAnswer = null; this.alive = new Set(); this.ending = new Set();
+    this.shellDir = shellDir; this.hookBin = path.join(shellDir, 'bin'); this.send = send; this.onEnd = onEnd; this.list = new Map(); this.onAnswer = null; this.alive = new Set(); this.ending = new Set();
     /* The quiet period of the typing guard runs out even when nothing more comes in */
     setInterval(() => { for (const [id, e] of this.list) if (e.guard && Date.now() - e.lastAttempt >= GUARD_MS) this.setGuard(id, e, false); }, 100).unref();
   }
@@ -55,17 +60,25 @@ class Sessions {
     for (const [k, v] of Object.entries(process.env)) if (!INHERITED.test(k) && v !== undefined) env[k] = v;
     return Object.assign(env, {
       TERM: 'xterm-256color', COLORTERM: 'truecolor', TERM_PROGRAM: 'purr', TERM_PROGRAM_VERSION: require('./package.json').version,
-      TERMINAL_PANE: id, TERMINAL_OSC: hooks.oscOf(id), TERMINAL_HOOK_TOKEN: hooks.tokenOf(id), TERMINAL_HOOK_URL: `${hooks.base}/h/${id}/`, TERMINAL_SETTINGS: settings
+      TERMINAL_PANE: id, TERMINAL_OSC: hooks.oscOf(id), TERMINAL_HOOK_TOKEN: hooks.tokenOf(id), TERMINAL_HOOK_URL: `${hooks.base}/h/${id}/`, TERMINAL_SETTINGS: settings || '', TERMINAL_HOOK_BIN: this.hookBin
     });
+  }
+  /* The folder with the command codex-hook (named in the hooks of Codex). Its text is the same for every window; only the file's content knows where the app lives.
+     Always ends with 0, even if the app's script fails. Rewritten at every start of a Codex window. */
+  writeHookLauncher() {
+    const script = path.join(__dirname, 'codex-hook.js'); fs.mkdirSync(this.hookBin, { recursive: true });
+    const put = (name, body, mode) => { const f = path.join(this.hookBin, name); try { if (fs.readFileSync(f, 'utf8') === body) return; } catch {} fs.writeFileSync(f, body, { mode }); };
+    if (WIN) put('codex-hook.cmd', `@set ELECTRON_RUN_AS_NODE=1\r\n@"${process.execPath}" "${script}"\r\n@exit /b 0\r\n`);
+    else put('codex-hook', `#!/bin/sh\nELECTRON_RUN_AS_NODE=1 '${process.execPath.replace(/'/g, "'\\''")}' '${script.replace(/'/g, "'\\''")}'\nexit 0\n`, 0o755);
   }
   /* Executable and arguments of the shell. Untested on macOS. */
   shell(kind) {
     if (WIN) {
-      const script = PS_FUNCTION + (kind === 'claude' ? '; claude' : '');
+      const script = PS_FUNCTION + PS_CODEX + (kind === 'claude' ? '; claude' : kind === 'codex' ? '; codex' : '');
       return { file: windowsShell(), args: ['-NoLogo', '-NoExit', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], env: {} };
     }
     const sh = process.env.SHELL || '/bin/zsh', cwdHook = '__t_key="$TERMINAL_OSC"; unset TERMINAL_OSC; __t_report() { printf \'\\033]7777;%s;%s\\007\' "$__t_key" "$(printf %s "$PWD" | base64 | tr -d \'\\n\')"; }; ' + (/zsh$/.test(process.env.SHELL || '/bin/zsh') ? 'precmd_functions+=(__t_report); ' : 'PROMPT_COMMAND="__t_report${PROMPT_COMMAND:+;$PROMPT_COMMAND}"; '), /* macOS and Linux: untested */
-      fn = cwdHook + '\nclaude() { __t_report; command claude --settings "$TERMINAL_SETTINGS" "$@"; }', start = kind === 'claude' ? '\nclaude\n' : '\n';
+      fn = cwdHook + '\nclaude() { __t_report; command claude --settings "$TERMINAL_SETTINGS" "$@"; }\n' + SH_CODEX, start = kind === 'claude' ? '\nclaude\n' : kind === 'codex' ? '\ncodex\n' : '\n';
     fs.mkdirSync(this.shellDir, { recursive: true });
     if (/zsh$/.test(sh)) {
       fs.writeFileSync(path.join(this.shellDir, '.zshrc'), `ZDOTDIR="$HOME"\n[ -f "$HOME/.zshrc" ] && source "$HOME/.zshrc"\n${fn}${start}`);
@@ -77,6 +90,7 @@ class Sessions {
   start(id, { folder, kind, cols, rows }, hooks, settings) {
     let st; try { st = fs.statSync(folder); } catch {}
     if (!st || !st.isDirectory()) return { ok: false, error: 'Der Ordner ist nicht mehr da.' };
+    try { this.writeHookLauncher(); } catch {} /* for every window: codex can be typed by hand anywhere */
     const s = this.shell(kind);
     let p; try {
       p = pty.spawn(s.file, s.args, { name: 'xterm-256color', cols: cols, rows: rows, cwd: folder, env: { ...this.environment(id, hooks, settings), ...s.env }, useConpty: true });
@@ -133,4 +147,4 @@ class Sessions {
   pids() { return [...this.list.values()].map(e => e.pty.pid); }
 }
 
-module.exports = { Sessions, branchOf, PS_CWD };
+module.exports = { Sessions, branchOf, PS_CWD, PS_CODEX, SH_CODEX };

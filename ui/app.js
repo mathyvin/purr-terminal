@@ -13,7 +13,7 @@ function applySettings() {
   bridge.titleBarHeight(40 * settings.ui); applyOptions(); renderAll(); refreshCodex(); if (typeof rulesSync === 'function') rulesSync(); syncAppIcon();
 }
 /* The time spent in a state keeps counting */
-setInterval(() => { for (const id of order) { const f = panes[id]; if (f.state === 'ready') continue; const e = el[id]?.querySelector('.duration'); if (e) e.textContent = ' · ' + durationOf(f); } if (observerOpen) renderObserver(); renderSidebar(); }, 15000);
+setInterval(() => { for (const id of order) { const f = panes[id]; if (quiet(f.state)) continue; const e = el[id]?.querySelector('.duration'); if (e) e.textContent = ' · ' + durationOf(f); } if (observerOpen) renderObserver(); renderSidebar(); }, 15000);
 new ResizeObserver(() => arrange(true)).observe($('#stage')); addEventListener('resize', () => { renderSidebar(); fitAll(); });
 document.fonts.ready.then(() => { measureFont(); applyOptions(); });
 
@@ -33,8 +33,8 @@ async function start() {
     counter = Number.isInteger(z.counter) ? z.counter : 0;
     if (z.tips && typeof z.tips === 'object' && ['claude', 'codex'].includes(z.tips.provider)) tipsPrefs = { on: z.tips.on === true, provider: z.tips.provider };
     if (z.diagnosis && Array.isArray(z.diagnosis.checked)) diagPrefs = { checked: DIAG_IDS.filter(id => z.diagnosis.checked.includes(id)) };
-    const ok = (z.order || []).filter(id => /^w\d+$/.test(id) && z.panes?.[id] && typeof z.panes[id].folder === 'string' && ['claude', 'terminal'].includes(z.panes[id].kind));
-    ok.forEach(id => { const { folder, kind } = z.panes[id], project = typeof z.panes[id].project === 'string' ? z.panes[id].project : folder; panes[id] = { id, folder, project, kind, name: projectName(project), icon: iconOfProject(project), label: typeof z.panes[id].label === 'string' ? z.panes[id].label.slice(0, 60) : '', topic: '', state: 'ready', since: Date.now(), agents: 0, branch: '', model: '', context: null, changes: null, alive: true }; });
+    const ok = (z.order || []).filter(id => /^w\d+$/.test(id) && z.panes?.[id] && typeof z.panes[id].folder === 'string' && ['claude', 'codex', 'terminal'].includes(z.panes[id].kind));
+    ok.forEach(id => { const { folder, kind } = z.panes[id], project = typeof z.panes[id].project === 'string' ? z.panes[id].project : folder; panes[id] = { id, folder, project, kind, name: projectName(project), icon: iconOfProject(project), label: typeof z.panes[id].label === 'string' ? z.panes[id].label.slice(0, 60) : '', topic: '', state: kind === 'codex' ? 'unknown' : 'ready', since: Date.now(), agents: 0, branch: '', model: '', context: null, changes: null, alive: true }; });
     counter = Math.max(counter, ...ok.map(id => +id.slice(1))); /* never hand out a number that a pane already has */
     order = ok; tree = z.tree && isValidTree(z.tree, ok) && ids(z.tree).length === ok.length ? z.tree : ok.length ? buildLayout('grid', ok, ok[0], 1200, 800) : null; layout = z.layout || null;
     active = ok.includes(z.active) ? z.active : ok[0] || null;

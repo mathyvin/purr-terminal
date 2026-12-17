@@ -90,7 +90,7 @@ class Tips {
   newSession(p) { p.used = new Set(); p.inSession = 0; p.sessionId = ''; p.task = null; clearTimeout(p.retry); }
   prompt(id, p, d) {
     clearTimeout(p.retry); p.promptSeq++; p.inSession++; p.task = null;
-    const name = slashName(typeof d.prompt === 'string' ? d.prompt : ''); if (name) { p.used.add(name.toLowerCase()); const i = name.indexOf(':'); if (i > 0) p.used.add(name.slice(i + 1).toLowerCase()); }
+    const name = slashName(typeof d.prompt === 'string' ? d.prompt : '') || /^\s*\$([A-Za-z0-9][A-Za-z0-9._-]{0,63})(?:\s|$)/.exec(typeof d.prompt === 'string' ? d.prompt.slice(0, 200) : '')?.[1]; /* Codex calls a skill with $name */ if (name) { p.used.add(name.toLowerCase()); const i = name.indexOf(':'); if (i > 0) p.used.add(name.slice(i + 1).toLowerCase()); }
     const text = prepareTask(d.prompt, this.o.userName);
     if (text) {
       const item = { id: ++this.n, paneId: id, text, at: this.now() }; p.prompts.push(item); if (p.prompts.length > MAX_PROMPTS) p.prompts.shift(); p.task = { seq: p.promptSeq, text, advised: false, stopAt: 0 };
@@ -153,7 +153,7 @@ class Tips {
     this.busy = true; this.lastCallAt = this.now(); this.note = null; this.bumpUsage(provider); this.emit();
     let skills = [], r; const project = this.o.projectOf?.(id) || '';
     try {
-      const all = this.o.skillsFor?.(project) || [], today = dayOf(this.now());
+      const all = this.o.skillsFor?.(project, id) || [], today = dayOf(this.now());
       const usable = all.filter(s => !this.mem.muted.includes(s.id) && !this.isUsed(p, s) && this.mem.suggested[project + '|' + s.id] !== today);
       skills = preselect(task.text, usable, 8);
       r = await this.o.advise('advice', { provider, prompt: adviceRequest(task.text, skills, undefined, this.opt.language) });

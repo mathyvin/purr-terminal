@@ -10,10 +10,13 @@ const { findStatusLine, gitBash } = require('./statusline');
 /* According to the docs SessionStart has no HTTP hooks, that is why it is missing here. */
 const EVENTS = ['UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'PermissionRequest', 'Notification',
   'Stop', 'StopFailure', 'Interrupt', 'SubagentStart', 'SubagentStop', 'SessionEnd'];
+/* Codex also reports SessionStart (only through codex-hook.js; Claude Code has no such hook for us) */
+const ACCEPTED = [...EVENTS, 'SessionStart'];
 const MAX_BODY = 1024 * 1024;
 const NOTIFY_CALLS = new Set(['permission_prompt', 'elicitation_dialog', 'elicitation_url_dialog']);
 
-const initialState = () => ({ state: 'ready', since: Date.now(), agents: [], pending: [] });
+/* A Codex window starts as 'unknown': until the first report arrives we cannot know (the user may not have trusted the hooks yet), and 'ready' would be a guess. */
+const initialState = (kind = 'claude') => ({ state: kind === 'codex' ? 'unknown' : 'ready', since: Date.now(), agents: [], pending: [] });
 const isText = v => typeof v === 'string' && v.length > 0 && v.length < 200;
 const agentOf = d => isText(d.agent_id) ? d.agent_id : '';
 /* PermissionRequest has no tool_use_id. Events that belong together are recognized by agent, tool and input. The whole input goes into the key (as a hash), not just its beginning. */
@@ -46,7 +49,9 @@ function transition(prev, event, data = {}, now = Date.now()) {
       if (agent) { const n = f.pending.length; f.pending = f.pending.filter(o => o.agent !== agent); if (n && !f.pending.length && f.state === 'waiting') setState('working'); }
       break; }
     case 'SessionEnd': f.pending = []; f.agents = []; setState('ready'); break;
+    case 'SessionStart': break;
   }
+  if (f.state === 'unknown') setState('ready'); /* any report proves that the hooks arrive */
   return f;
 }
 /* Checks the status line report. Nothing of it is passed on unchecked, nonsense becomes null. */
@@ -93,7 +98,7 @@ function statusLineCommand(exe = process.execPath) {
 class HookServer {
   constructor(folder, onChange) {
     this.folder = folder; this.onChange = onChange;
-    this.states = new Map(); this.tokens = new Map(); this.port = 0;
+    this.states = new Map(); this.tokens = new Map(); this.kinds = new Map(); this.port = 0;
     this.osc = new Map(); this.values = new Map(); this.extras = new Map(); /* per pane: cache, usage and session age for the diagnosis (not shown by the interface) */ this.limits = {}; this.onEvent = null; this.onValues = null; this.onLimits = null; this.limitsSentAt = 0; /* display data from the status line */
     this.nameOf = new Map(); this.onSessionName = null; /* per pane: the session name of the status line, handed on when it changes */ this.endedSessions = new Map(); this.sessionOf = new Map(); /* per pane: sessions that are over, and the one reported last */
     fs.mkdirSync(folder, { recursive: true });
@@ -107,8 +112,8 @@ class HookServer {
   fileFor(id) { return path.join(this.folder, id + '.json'); }
   tokenOf(id) { return this.tokens.get(id); }
   /* Creates state, token and settings file for a pane. The file holds no token, only the name of the environment variable. */
-  register(id, folder) {
-    this.osc.set(id, crypto.randomBytes(16).toString('hex')); this.states.set(id, initialState()); this.tokens.set(id, crypto.randomBytes(24).toString('hex'));
+  register(id, folder, kind = 'claude') {
+    this.osc.set(id, crypto.randomBytes(16).toString('hex')); this.states.set(id, initialState(kind)); this.kinds.set(id, kind); this.tokens.set(id, crypto.randomBytes(24).toString('hex'));
     const hooks = Object.fromEntries(EVENTS.map(e => [e, [{ hooks: [{ type: 'http', url: `${this.base}/h/${id}/${e}`, timeout: 5,
       headers: { 'X-Terminal-Token': '$TERMINAL_HOOK_TOKEN' }, allowedEnvVars: ['TERMINAL_HOOK_TOKEN'] }] }]]));
     /* The status line calls our script, which then runs the user's own. The user's padding and refreshInterval are kept. */
@@ -119,7 +124,7 @@ class HookServer {
   }
   oscOf(id) { return this.osc.get(id); }
   /* Each step is guarded on its own: an error in one must not keep the settings file from being removed */
-  remove(id) { for (const step of [() => fs.rmSync(this.fileFor(id), { force: true }), () => this.clearValues(id), () => this.osc.delete(id), () => this.states.delete(id), () => this.tokens.delete(id), () => this.endedSessions.delete(id), () => this.sessionOf.delete(id)]) { try { step(); } catch {} } }
+  remove(id) { for (const step of [() => fs.rmSync(this.fileFor(id), { force: true }), () => this.clearValues(id), () => this.osc.delete(id), () => this.states.delete(id), () => this.tokens.delete(id), () => this.kinds.delete(id), () => this.endedSessions.delete(id), () => this.sessionOf.delete(id)]) { try { step(); } catch {} } }
   clearValues(id) { this.nameOf.delete(id); this.extras.delete(id); if (this.values.delete(id)) this.onValues?.(id, null); }
   /* Take over a status line report. The context belongs to the pane, the limits to the account: the latest value wins, except one from an older period. */
   reportStatus(id, w, now = Date.now()) {
@@ -149,6 +154,12 @@ class HookServer {
     const s = isText(data.session_id) ? data.session_id : this.sessionOf.get(id); if (!s) return;
     const m = this.endedSessions.get(id) || this.endedSessions.set(id, new Set()).get(id); m.add(s); if (m.size > 20) m.delete(m.values().next().value);
   }
+  /* Codex names its model in every event. Only the name is taken (cleaned like the one of the status line), the context stays as it is. */
+  reportModel(id, d) {
+    if (this.kinds.get(id) !== 'codex' || typeof d.model !== 'string' || this.endedSessions.get(id)?.has(d.session_id)) return;
+    const t = d.model.replace(/[\u0000-\u001f\u007f]/g, '').trim(); if (t.length < 1 || t.length > 40) return;
+    const prev = this.values.get(id); if (prev?.model === t) return; const next = { model: t, context: prev?.context ?? null }; this.values.set(id, next); this.onValues?.(id, next);
+  }
   stateOf(id) { return this.states.get(id); }
   extrasOf(id) { return this.extras.get(id) || null; }
   /* The user answered with Enter, a digit or Esc: the oldest pending approval counts as answered. Later hooks correct this. */
@@ -164,7 +175,7 @@ class HookServer {
     const expected = m && this.tokens.get(m[1]), given = Buffer.from(String(q.headers['x-terminal-token'] || ''));
     if (!expected || given.length !== expected.length || !crypto.timingSafeEqual(given, Buffer.from(expected))) { q.resume(); return reply(403); }
     if (m[2] === 'StatusLine' && this.states.has(m[1])) return this.receiveStatus(m[1], q, reply);
-    if (!this.states.has(m[1]) || !EVENTS.includes(m[2])) { q.resume(); return reply(404); }
+    if (!this.states.has(m[1]) || !ACCEPTED.includes(m[2])) { q.resume(); return reply(404); }
     let total = 0; const parts = [];
     q.on('data', d => { total += d.length; if (total <= MAX_BODY) parts.push(d); });
     q.on('error', () => reply(400));
@@ -178,6 +189,7 @@ class HookServer {
         if (m[2] === 'SessionEnd' && sid) { this.markSessionEnded(m[1], data); const current = this.sessionOf.get(m[1]); if (current && current !== sid) return reply(200); } /* end of a session other than the current one: values and state stay */
         else if (sid && !this.endedSessions.get(m[1])?.has(sid)) this.sessionOf.set(m[1], sid); /* every event names the current session */
         if (prev) {
+          this.reportModel(m[1], data);
           const next = transition(prev, m[2], data), calling = callsUser(m[2], data); this.states.set(m[1], next); if (m[2] === 'SessionEnd') { this.markSessionEnded(m[1], data); this.clearValues(m[1]); this.sessionOf.delete(m[1]); } this.onEvent?.(m[1], m[2], data);
           if (calling || next.state !== prev.state || next.agents.length !== prev.agents.length || next.pending.length !== prev.pending.length) this.onChange(m[1], next, { event: m[2], calling });
         }

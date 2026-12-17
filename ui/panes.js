@@ -5,7 +5,7 @@ const pixelIcon = id => `<canvas class="pixel" width="12" height="12" data-icon=
 
 function buildPane(id) {
   const e = document.createElement('section'); e.className = 'pane'; e.dataset.id = id;
-  e.innerHTML = `<header class="head"><button class="head-icon" data-cmd="pickIcon" data-tip="${esc(tx('icon.change'))}" aria-label="${esc(tx('icon.change'))}" aria-haspopup="dialog">${pixelIcon(id)}</button><h2></h2><span class="topic" hidden></span><span class="meta branch" hidden></span><div class="state"></div><button class="chip num" data-tip="Subagents laufen" hidden></button>
+  e.innerHTML = `<header class="head"><button class="head-icon" data-cmd="pickIcon" data-tip="${esc(tx('icon.change'))}" aria-label="${esc(tx('icon.change'))}" aria-haspopup="dialog">${pixelIcon(id)}</button><h2></h2><span class="meta kind" hidden></span><span class="topic" hidden></span><span class="meta branch" hidden></span><div class="state"></div><button class="chip num" data-tip="Subagents laufen" hidden></button>
     <div class="tools">${iconButton('splitRight', 'square-split-horizontal', 'Nach rechts teilen', 'small')}${iconButton('splitDown', 'square-split-vertical', 'Nach unten teilen', 'small')}${iconButton('maximize', 'maximize-2', 'Maximieren', 'small')}${iconButton('close', 'x', 'Schließen', 'small')}</div></header>
     <div class="body"><div class="term"></div></div>
     <footer class="foot" hidden><span class="hint" role="status" hidden></span><span class="spacer"></span><button class="meta changes" data-cmd="changes" hidden></button><span class="meta model" hidden></span><span class="context" hidden></span></footer>`;
@@ -20,10 +20,11 @@ function buildPane(id) {
 function updatePane(id) {
   const e = el[id], f = panes[id]; if (!e || !f) return; const concealed = maximized && maximized !== id;
   e.className = `pane s-${f.state}${id === active ? ' active' : ''}${maximized === id ? ' maximized' : ''}${concealed ? ' gone' : ''}${f.alive === false ? ' ended' : ''}`;
+  const kd = e.querySelector('.kind'); kd.hidden = !(f.kind === 'codex' || f.kind === 'claude' && order.some(o => panes[o]?.kind === 'codex')); /* only where it tells something apart: without a Codex window nothing is labelled */ kd.textContent = f.kind === 'codex' ? tx('kind.codex') : tx('kind.claude');
   const topic = topicOf(f); e.setAttribute('aria-label', `${f.name}${topic ? ', ' + topic : ''}, ${stateText(f)}`);
   const h2 = e.querySelector('h2'); h2.textContent = f.name; h2.dataset.tip = f.folder;
   const tp = e.querySelector('.topic'); tp.hidden = !topic; tp.textContent = topic; tp.dataset.tip = topic;
-  e.querySelector('.state').innerHTML = `${glyph(f.state)}<span class="word num">${STATES[f.state].word}${f.state === 'ready' ? '' : `<span class="duration"> · ${esc(durationOf(f))}</span>`}</span>`;
+  e.querySelector('.state').innerHTML = `${glyph(f.state)}<span class="word num">${STATES[f.state].word}${quiet(f.state) ? '' : `<span class="duration"> · ${esc(durationOf(f))}</span>`}</span>`;
   const ch = e.querySelector('.chip'); ch.hidden = !f.agents; ch.innerHTML = `${ic('bot', 'sm')}<span>${f.agents}</span>`; ch.dataset.tip2 = plural(f.agents, 'Subagent läuft', 'Subagents laufen'); ch.setAttribute('aria-label', ch.dataset.tip2);
   const g = e.querySelector('[data-cmd="maximize"]'); g.innerHTML = ic(maximized === id ? 'minimize-2' : 'maximize-2'); g.dataset.tip = maximized === id ? 'Zurück zum Layout' : 'Maximieren'; g.setAttribute('aria-label', g.dataset.tip);
   renderFooter(e, f);
@@ -41,7 +42,7 @@ function contextTexts(k) {
 }
 function renderFooter(e, f) {
   const claude = !!(f.model || f.context), foot = e.querySelector('.foot'), wasHidden = foot.hidden;
-  const withBranch = settings.showBranch && !!f.branch, withModel = settings.showModel && !!f.model, withContext = settings.showContext && !!f.context, withHint = !!(f.guard || f.alive === false);
+  const withBranch = settings.showBranch && !!f.branch, withModel = settings.showModel && !!f.model, withContext = settings.showContext && !!f.context, unknownHooks = f.kind === 'codex' && f.state === 'unknown' && f.alive !== false, withHint = !!(f.guard || f.alive === false || unknownHooks);
   const z = e.querySelector('.branch'); z.hidden = !withBranch; z.innerHTML = withBranch ? `${ic('git-branch', 'sm')}<span>${esc(f.branch)}</span>` : ''; z.dataset.tip = 'Git-Branch';
   const withChanges = claude && settings.showChanges && !!f.changes, chg = e.querySelector('.changes'); chg.hidden = !withChanges;
   if (withChanges && f.changes.error) { chg.textContent = '?'; chg.dataset.tip = 'Änderungen: Konnte nicht gelesen werden'; chg.dataset.tip2 = 'Git hat nicht rechtzeitig oder gar nicht geantwortet.'; chg.setAttribute('aria-label', chg.dataset.tip); }
@@ -49,7 +50,7 @@ function renderFooter(e, f) {
   const m = e.querySelector('.model'); m.hidden = !withModel; m.textContent = withModel ? f.model : ''; m.dataset.tip = 'Modell';
   const k = e.querySelector('.context'); k.hidden = !withContext;
   if (withContext) { const t = contextTexts(f.context); k.innerHTML = `${ring(t.p)}<span class="meta">${t.p} %</span>`; k.dataset.tip = t.tip; k.dataset.tip2 = t.detail; k.setAttribute('role', 'img'); k.setAttribute('aria-label', `${t.tip}. ${t.detail}`); } else k.innerHTML = '';
-  const h = e.querySelector('.hint'); h.hidden = !withHint; h.textContent = f.alive === false ? 'Sitzung beendet' : 'Freigabe wartet, Eingabe kurz angehalten';
+  const h = e.querySelector('.hint'); h.hidden = !withHint; h.textContent = f.alive === false ? 'Sitzung beendet' : f.guard ? 'Freigabe wartet, Eingabe kurz angehalten' : tx('codex.hint.hooks');
   foot.hidden = !(withChanges || withModel || withContext || withHint); if (wasHidden !== foot.hidden) fitSoon(f.id); /* the footer changes the height of the terminal */
 }
 
@@ -106,7 +107,7 @@ function splitSpot(target, dir) {
 async function openPane(folder, kind, target = null, dir = null, id = 'w' + (counter + 1), before = false) {
   let spot = null; if (tree) { spot = splitSpot(target, dir); if (!spot) { toast('Zu wenig Platz für ein weiteres Terminal'); return null; } }
   counter++; rememberFolder(folder); rememberLayout(); ensureIcon(folder);
-  panes[id] = { id, folder, project: folder, kind, name: projectName(folder), icon: iconOfProject(folder), label: '', topic: '', state: 'ready', since: Date.now(), agents: 0, branch: '', model: '', context: null, changes: null, alive: true };
+  panes[id] = { id, folder, project: folder, kind, name: projectName(folder), icon: iconOfProject(folder), label: '', topic: '', state: kind === 'codex' ? 'unknown' : 'ready', since: Date.now(), agents: 0, branch: '', model: '', context: null, changes: null, alive: true };
   order.push(id); maximized = null;
   if (!tree) tree = leaf(id); else tree = replaceNode(tree, spot.id, n => before ? split(spot.dir, leaf(id), n) : split(spot.dir, n, leaf(id)));
   layout = null; active = id; buildPane(id); renderAll(); save(); await nextFrame(); arrange(true);
@@ -115,7 +116,7 @@ async function openPane(folder, kind, target = null, dir = null, id = 'w' + (cou
 const splitPane = (id, dir) => panes[id] && openPane(panes[id].folder, panes[id].kind, id, dir);
 async function closePane(id, force) {
   const f = panes[id]; if (!f) return;
-  if (!force && f.alive !== false && (await bridge.isRunning(id)) !== false) { if (!await ask({ title: `${f.name}${topicOf(f) ? ` (${topicOf(f)})` : ''} schließen?`, text: f.kind === 'claude' ? 'In diesem Fenster läuft noch Claude oder ein anderer Befehl. Beim Schließen wird alles darin beendet.' : 'In diesem Fenster läuft noch ein Befehl. Beim Schließen wird er beendet.', yes: 'Schließen', no: 'Abbrechen' })) return focusTerminal(id); }
+  if (!force && f.alive !== false && (await bridge.isRunning(id)) !== false) { if (!await ask({ title: `${f.name}${topicOf(f) ? ` (${topicOf(f)})` : ''} schließen?`, text: f.kind === 'claude' ? 'In diesem Fenster läuft noch Claude oder ein anderer Befehl. Beim Schließen wird alles darin beendet.' : f.kind === 'codex' ? tx('codex.close') : 'In diesem Fenster läuft noch ein Befehl. Beim Schließen wird er beendet.', yes: 'Schließen', no: 'Abbrechen' })) return focusTerminal(id); }
   rememberLayout(); bridge.end(id); TERM[id]?.term.dispose(); delete TERM[id];
   tree = replaceNode(tree, id, () => null); order = order.filter(x => x !== id); layout = null; if (maximized === id) maximized = null;
   el[id]?.remove(); delete el[id]; delete panes[id]; clearTimeout(animations[id]);

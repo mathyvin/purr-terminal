@@ -20,13 +20,16 @@ for (const e of ['pointerup', 'pointercancel', 'dragend']) addEventListener(e, r
 addEventListener('blur', e => { if (e.target === window) releaseRenders(); }); /* the app loses the focus. Not the blur of an element: pressing a button takes the focus from the terminal */
 
 /* The states from the hooks. Every shape is readable without color. */
-const STATES = { ready: { word: 'Bereit' }, working: { word: 'Arbeitet' }, waiting: { word: 'Braucht dich' }, done: { word: 'Fertig' }, error: { word: 'Fehler' }, limit: { word: 'Limit' } };
+const STATES = { ready: { word: 'Bereit' }, working: { word: 'Arbeitet' }, waiting: { word: 'Braucht dich' }, done: { word: 'Fertig' }, error: { word: 'Fehler' }, limit: { word: 'Limit' }, unknown: { get word() { return tx('state.unknown'); } } };
+/* ready and unknown (Codex without a report yet) show no duration */
+const quiet = z => z === 'ready' || z === 'unknown';
 const GLYPHS = {
   working: '<circle cx="5" cy="5" r="3.25" fill="currentColor"/>',
   waiting: '<circle cx="5" cy="5" r="2.75" fill="currentColor"/><circle cx="5" cy="5" r="4.75" fill="none" stroke="currentColor"/>',
   done: '<circle cx="5" cy="5" r="4.25" fill="currentColor"/><path d="M3.1 5.1l1.4 1.4 2.5-2.9" fill="none" stroke="#0c0c0c" stroke-width="1.2"/>',
   error: '<circle cx="5" cy="5" r="4.25" fill="currentColor"/><path d="M3.6 3.6l2.8 2.8M6.4 3.6L3.6 6.4" stroke="#0c0c0c" stroke-width="1.2"/>',
-  ready: '<circle cx="5" cy="5" r="1.5" fill="currentColor"/>'
+  ready: '<circle cx="5" cy="5" r="1.5" fill="currentColor"/>',
+  unknown: '<circle cx="5" cy="5" r="3.75" fill="none" stroke="currentColor" stroke-dasharray="1.7 1.7"/>'
 };
 const glyph = z => z === 'limit' ? `<svg class="glyph clock" viewBox="0 0 24 24" aria-hidden="true">${LUCIDE.clock}</svg>` : `<svg class="glyph ${z}" viewBox="0 0 10 10" aria-hidden="true">${GLYPHS[z]}</svg>`;
 /* How long in this state already */
@@ -51,5 +54,5 @@ function limitUntil(now = Date.now()) {
 const untilText = f => { const s = limitUntil(); return s ? 'bis ' + clockText(s) : ''; };
 /* Duration or, for a limit, the time it ends */
 const durationOf = f => (f.state === 'limit' && untilText(f)) || durationText(f.since);
-const stateText = f => [STATES[f.state].word, f.state === 'ready' ? '' : durationOf(f)].filter(Boolean).join(' · ');
+const stateText = f => [STATES[f.state].word, quiet(f.state) ? '' : durationOf(f)].filter(Boolean).join(' · ');
 const projectName = folder => folder.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || folder;

@@ -16,4 +16,4 @@ const snapshot = () => ({ v: 1, tree, order, active, counter, layout, settings, 
 function save() { if (loading) return; clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, 300); }
 function saveNow() { if (loading) return Promise.resolve(); clearTimeout(saveTimer); return bridge.saveState(snapshot()); }
 function updateSettings(o) { Object.assign(settings, o); applySettings(); save(); }
-function rememberFolder(o) { recent = [o, ...recent.filter(x => x !== o)].slice(0, 8); }
+function rememberFolder(o) { recent = [o, ...recent.filter(x => projectKey(x) !== projectKey(o))].slice(0, 8); } /* the same folder in two spellings counts once */

@@ -4,7 +4,7 @@
    Everything shown here is put in as text. The automatic topic is never saved, the own name is (state.json, field "label" of the window). */
 
 /* Does Claude run in this window? The status line reports a model or context, or a hook has moved the state. */
-const claudeActive = f => !!(f.model || f.context) || f.state !== 'ready';
+const claudeActive = f => !!(f.model || f.context) || !quiet(f.state);
 const topicOf = f => f.label || (claudeActive(f) && f.topic) || '';
 /* What to show next to the project name when there is no topic: the subfolder the window is in */
 function subfolderOf(f) {

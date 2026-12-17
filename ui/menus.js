@@ -71,12 +71,13 @@ $('#ask').addEventListener('close', () => { if (!$('#ask').open) answerDialog(fa
 const cyclePane = d => { if (order.length > 1) focusPane(order[(order.indexOf(active) + d + order.length) % order.length]); };
 /* Terminal font in steps of 1 px, same setting and same limits as in the menu */
 function stepFont(d) { const g = d === 0 ? 14 : clamp(settings.fontSize + d, 11, 24); if (g !== settings.fontSize) updateSettings({ fontSize: g }); toast(`Terminalschrift ${g} px`); }
+let newAvailable = {}; /* which programs are installed (only Codex can be missing here) */
 let newKind = 'claude', newTarget = { id: null, dir: null, before: false };
 const normPath = p => { const t = String(p).replace(/[\\/]+$/, ''); return platform === 'win32' ? t.toLowerCase() : t; };
 /* One question for "new terminal", "split right" and "split down". Pane and direction are fixed on opening, even if choosing takes longer. */
 function openNewDialog(target = active, dir = null, before = false) {
   const d = $('#newDialog'); if (d.open) return; $$('.menu:popover-open').forEach(x => x.hidePopover());
-  newTarget = { id: panes[target] ? target : null, dir, before }; if (panes[newTarget.id]) newKind = panes[newTarget.id].kind; suggested = []; suggestToken++; renderNewDialog(); d.showModal(); $('#newDialog [data-same], #newDialog [data-folder], #newDialog [data-cmd="choose"]')?.focus(); loadSuggestions();
+  newTarget = { id: panes[target] ? target : null, dir, before }; if (panes[newTarget.id]) newKind = panes[newTarget.id].kind; suggested = []; suggestToken++; if (newKind === 'codex' && newAvailable.codex === false) newKind = 'claude'; renderNewDialog(); d.showModal(); bridge.tipsAvailable().then(a => { const was = newAvailable.codex; newAvailable = a || {}; if (newKind === 'codex' && newAvailable.codex === false) newKind = 'claude'; if (d.open && was !== newAvailable.codex) { renderNewDialog(); $('#newDialog [data-same], #newDialog [data-folder], #newDialog [data-cmd="choose"]')?.focus(); } }).catch(() => {}); $('#newDialog [data-same], #newDialog [data-folder], #newDialog [data-cmd="choose"]')?.focus(); loadSuggestions();
 }
 /* Projects found next to the known ones, only looked up when the question opens. Nothing is opened by itself. */
 let suggested = [], suggestToken = 0;
@@ -91,7 +92,7 @@ async function loadSuggestions() {
 function renderNewDialog() {
   const d = $('#newDialog'), f = panes[newTarget.id], project = f ? f.project || f.folder : null, others = recent.filter(o => !project || normPath(o) !== normPath(project));
   d.innerHTML = `<header><h2>Neues Terminal</h2>${iconButton('close', 'x', 'Schließen', 'small')}</header>
-    <div class="item"><span>Art</span><div class="seg" role="group">${[['claude', 'Claude'], ['terminal', 'Terminal']].map(([k, t]) => `<button data-kind="${k}" aria-pressed="${newKind === k}">${t}</button>`).join('')}</div></div>
+    <div class="item"><span>Art</span><div class="seg" role="group">${[['claude', 'Claude'], ['codex', 'Codex'], ['terminal', 'Terminal']].map(([k, t]) => { const off = k === 'codex' && newAvailable.codex === false; return `<button data-kind="${k}" aria-pressed="${newKind === k}"${off ? ` disabled data-tip="${esc(tx('new.kind.missing', { name: t }))}"` : ''}>${t}</button>`; }).join('')}</div></div>
     ${f ? `<h3>Gleiches Projekt</h3><button class="item" data-same data-folder="${esc(f.folder)}" data-tip="${esc(f.folder)}">${pixelIcon(newTarget.id)}<span>${esc(f.name)}</span><kbd>${esc(f.folder.length > 38 ? '…' + f.folder.slice(-36) : f.folder)}</kbd></button>` : ''}
     <h3>Anderes Projekt</h3>${others.map(o => `<button class="item" data-folder="${esc(o)}" data-tip="${esc(o)}">${ic('folder')}<span>${esc(projectName(o))}</span><kbd>${esc(o.length > 38 ? '…' + o.slice(-36) : o)}</kbd></button>`).join('')}
     <div class="suggested" aria-live="polite">${suggestedHtml()}</div>

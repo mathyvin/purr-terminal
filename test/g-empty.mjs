@@ -1,5 +1,5 @@
 /* Test group: empty state. Runs alone with: npm test -- empty */
-import { launch, mkdirSync, execFileSync, T, test, equal, check, appAlive, closeWindow, until, finish } from './shared.mjs';
+import { launch, mkdirSync, T, test, equal, check, appAlive, closeWindow, until, minimize, finish } from './shared.mjs';
 /* ---------- Group 1: empty state ---------- */
 {
   const a = await launch({ dataDir: T + '/ud-empty' }); await a.wait(1500);
@@ -13,9 +13,7 @@ import { launch, mkdirSync, execFileSync, T, test, equal, check, appAlive, close
   await a.screenshot(T + '/images/1-empty-state.png').catch(async () => { mkdirSync(T + '/images', { recursive: true }); await a.screenshot(T + '/images/1-empty-state.png'); });
   /* A minimized or hidden window paints no frames, then a dialog's close event does not arrive */
   await test('A question is answered in a minimized window too (yes, no, Esc)', async () => {
-    const minimize = `Add-Type -Name W -Namespace F -MemberDefinition '[DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr h, int n);'; [void][F.W]::ShowWindowAsync((Get-Process -Id ${a.proc.pid}).MainWindowHandle, 6)`;
-    execFileSync('powershell.exe', ['-NoProfile', '-EncodedCommand', Buffer.from(minimize, 'utf16le').toString('base64')], { stdio: 'ignore' });
-    check(await until(a, () => a.js('document.hidden')), 'the window is minimized');
+    check(await minimize(a), 'the window is minimized and the page is hidden');
     const answerWith = async action => { await a.js('window.RESULT="offen"; ask({title:"T",text:"x",yes:"Ja",no:"Nein"}).then(x=>{window.RESULT=x}); 0'); await a.js(action + '; 0'); await a.wait(400); return a.js('window.RESULT'); };
     equal([await answerWith('document.querySelector("#ask [data-answer=yes]").click()'), await answerWith('document.querySelector("#ask [data-answer=no]").click()'), await answerWith('document.querySelector("#ask").requestClose()'), await answerWith('document.querySelector("#ask [data-answer=yes]").click()')], [true, false, false, true], 'answers');
   });

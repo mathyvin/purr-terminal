@@ -91,7 +91,7 @@ canvas[data-avatar] { image-rendering: pixelated; flex: none; display: block; }
 [data-mode="icons"] .session.single { min-height: 2.125rem; padding-block: 0; }
 [data-mode="icons"] :is(.label, .brief > span) { display: none; }
 [data-mode="icons"] .brief { position: absolute; right: 0; bottom: 2px; display: block; background: var(--sidebar); border-radius: 50%; padding: 1px; }
-[data-mode="icons"] .session:is(.s-working, .s-ready) .brief { display: none; }
+[data-mode="icons"] .session:is(.s-working, .s-ready, .s-unknown) .brief { display: none; }
 .icons-off [data-mode="icons"] .session .label { display: block; flex: none; width: 2ch; }
 .icons-off [data-mode="icons"] .session .name { text-overflow: clip; display: block; }
 .icons-off [data-mode="icons"] .session .step { display: none; }
@@ -200,6 +200,7 @@ dialog::backdrop { background: rgb(0 0 0 / .5); }
 .foot { flex: none; display: flex; align-items: center; gap: var(--sp3); height: var(--row-px, calc(var(--fs-terminal) * var(--lh-terminal))); padding: 0 var(--sp3); color: var(--text-2); font-size: var(--fs-small); line-height: 1; white-space: nowrap; overflow: hidden; }
 .foot .meta { display: inline-flex; align-items: center; gap: .25rem; min-width: 0; opacity: 0; transition: opacity var(--medium); }
 .pane:is(.active, :hover) .foot .meta { opacity: 1; }
+.head .kind { flex: none; color: var(--text-2); font-size: var(--fs-small); margin-left: var(--sp1); }
 .head .branch { display: inline-flex; align-items: center; gap: .25rem; color: var(--text-2); font-size: var(--fs-small); min-width: 0; flex: 0 1 auto; margin-left: var(--sp1); }
 .head .branch span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 11rem; }
 .head .branch .ic { width: .75rem; height: .75rem; }

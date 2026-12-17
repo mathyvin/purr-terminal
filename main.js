@@ -35,12 +35,12 @@ protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: t
 /* In test runs (the switch is only set there) the clipboard lives in memory, the user's real one stays untouched */
 const TEST_CLIPBOARD = process.env.TERMINAL_TEST_CLIPBOARD === '1'; let fakeClipboard = '';
 const copyText = t => TEST_CLIPBOARD ? (fakeClipboard = t) : clipboard.writeText(t), readClipboard = () => TEST_CLIPBOARD ? fakeClipboard : clipboard.readText();
-const changes = new Changes(), folderOf = new Map(), changeTimers = new Map(); /* pane id -> folder, only the main process decides which folder is queried */
+const changes = new Changes(), folderOf = new Map(), kindOf = new Map(), changeTimers = new Map(); /* pane id -> folder, only the main process decides which folder is queried */
 let codexRead = null, win = null, hooks = null, sessions = null, quitting = false, tips = null, advisor = null, diagnosis = null, diagAdvisor = null, picAdvisor = null, pictureMaker = null;
 let rules = null; /* shared rules for Claude and Codex (rules.js) */
 const typedAt = new Map(); /* pane id -> when the user typed last (only kept while the tips are on) */
 const topics = new Topics(); /* the automatic topic of each window, only in memory */
-const claudeRuns = id => !!hooks && (hooks.values.has(id) || (hooks.stateOf(id)?.state || 'ready') !== 'ready');
+const claudeRuns = id => !!hooks && (hooks.values.has(id) || !['ready', 'unknown'].includes(hooks.stateOf(id)?.state || 'ready'));
 /* Tells the interface the topic of a window when it changed. text: finished text or an empty string. */
 const topicChanged = (id, text) => { if (text !== null && text !== undefined) send('topic', id, text); };
 const topicContext = id => ({ running: claudeRuns(id), project: folderOf.get(id) || '' });
@@ -51,7 +51,7 @@ const seqs = new Map(), inflight = new Map(), cwds = new Map(), STALE = Object.f
 const seqOf = id => seqs.get(id) || 0, bumpSeq = id => { seqs.set(id, seqOf(id) + 1); return seqOf(id); };
 function once(kind, id, fn) { const k = kind + id, l = inflight.get(k); if (l && l.n === seqOf(id)) return l.p; const p = fn().finally(() => { if (inflight.get(k)?.p === p) inflight.delete(k); }); inflight.set(k, { n: seqOf(id), p }); return p; }
 /* A pane is over (ended, session gone, interface reloaded): forget everything about it */
-function forget(id) { topics.forget(id); rules?.touch(); tips?.forgetPane(id); typedAt.delete(id); bumpSeq(id); folderOf.delete(id); cwds.delete(id); clearTimeout(changeTimers.get(id)); changeTimers.delete(id); changes.forget(id); }
+function forget(id) { topics.forget(id); rules?.touch(); tips?.forgetPane(id); typedAt.delete(id); bumpSeq(id); folderOf.delete(id); kindOf.delete(id); cwds.delete(id); clearTimeout(changeTimers.get(id)); changeTimers.delete(id); changes.forget(id); }
 const stateFile = () => path.join(app.getPath('userData'), 'state.json');
 const limitsFile = () => path.join(app.getPath('userData'), 'limits.json');
 const boundsFile = () => path.join(app.getPath('userData'), 'window.json');
@@ -109,10 +109,10 @@ const isInt = (n, a, b) => Number.isInteger(n) && n >= a && n <= b;
 
 function registerBridge() {
   handle('start', async o => {
-    if (!o || typeof o !== 'object' || !isId(o.id) || typeof o.folder !== 'string' || o.folder.length > 1000 || !['claude', 'terminal'].includes(o.kind) || !isInt(o.cols, 1, 1000) || !isInt(o.rows, 1, 500)) return { ok: false, error: 'Ungültige Angaben.' };
+    if (!o || typeof o !== 'object' || !isId(o.id) || typeof o.folder !== 'string' || o.folder.length > 1000 || !['claude', 'codex', 'terminal'].includes(o.kind) || !isInt(o.cols, 1, 1000) || !isInt(o.rows, 1, 500)) return { ok: false, error: 'Ungültige Angaben.' };
     if (sessions.has(o.id)) return { ok: false, error: 'Läuft schon.' };
-    bumpSeq(o.id); const file = hooks.register(o.id, o.folder), r = sessions.start(o.id, o, hooks, file);
-    if (!r.ok) hooks.remove(o.id); else { folderOf.set(o.id, o.folder); cwds.set(o.id, o.folder); rules?.touch(); }
+    bumpSeq(o.id); const file = hooks.register(o.id, o.folder, o.kind), r = sessions.start(o.id, o, hooks, file);
+    if (!r.ok) hooks.remove(o.id); else { folderOf.set(o.id, o.folder); kindOf.set(o.id, o.kind); cwds.set(o.id, o.folder); rules?.touch(); }
     return r;
   });
   handle('write', (id, d, byUser) => { if (isId(id) && typeof d === 'string' && d.length <= 1 << 20 && typeof byUser === 'boolean') { if (byUser && tips?.enabled) typedAt.set(id, Date.now()); sessions.input(id, d, byUser); } });
@@ -244,7 +244,7 @@ else {
     const accountLimit = () => { const now = Date.now(), l = ['fiveHour', 'week'].map(k => hooks?.limits[k]).filter(x => x && x.resets * 1000 > now).map(x => x.pct); return l.length ? Math.max(...l) : null; };
     tips = new Tips({
       language: 'de', userName: (() => { try { return os.userInfo().username; } catch { return ''; } })(), options: testOptions,
-      advise: (kind, { provider, prompt }) => advisor.run(provider, kind, prompt), skillsFor: project => findSkills({ program: 'claude', home: skillHome, project: project || null }),
+      advise: (kind, { provider, prompt }) => advisor.run(provider, kind, prompt), skillsFor: (project, id) => findSkills({ program: kindOf.get(id) === 'codex' ? 'codex' : 'claude', home: skillHome, project: project || null }), /* a Codex window gets the skills of Codex and calls them with $name */
       projectOf: id => folderOf.get(id) || '', typedAt: id => typedAt.get(id) || 0, limitOf: provider => provider === 'claude' ? accountLimit() : null,
       memory: { load: () => readJson(tipsFile(), null), save: o => writeJson(tipsFile(), o) }, onChange: s => send('tips', s)
     });

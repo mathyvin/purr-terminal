@@ -33,6 +33,7 @@ Install once (only needed if `node_modules` is missing): `npm install`, then `no
 | `sessions.js` | one PTY per pane (node-pty), shell, clean environment, bundled output, ending processes, typing guard |
 | `hooks.js` | HTTP server on 127.0.0.1 only, with a random port and tokens, settings file per pane, state machine |
 | `statusline.js` | Called by Claude Code as `statusLine` (electron.exe with `ELECTRON_RUN_AS_NODE=1`, no node needed): reports model, context and limits to the app, then runs the user's own status line unchanged (same shell as Claude Code: Git Bash, otherwise PowerShell) |
+| `codex-hook.js` | The hook command of Codex windows (electron.exe with `ELECTRON_RUN_AS_NODE=1`, started through `codex-hook.cmd` that `sessions.js` writes into the data folder): reads the event from stdin, reports a few checked fields to the local server, prints nothing, never decides, always exits with 0 (1.2 s at most, also if the server is gone). Also the text of the hooks (`configArgs`) and the subcommands that get none |
 | `git.js` | The only Git call of the app: read only, at most two runs at a time across all panes, settings via `GIT_CONFIG_COUNT/KEY/VALUE` (not `-c`), no fetching from partial clones, paths taken literally |
 | `changes.js` | Uncommitted changes per folder (without external diff, textconv, filter and fsmonitor programs, submodules only as pointers), patch of one file, snapshots of the open changes sheets (20 at most, three per pane) |
 | `cwd.js` | Checks the OSC report of the shell (a random value per pane, a local existing folder) and finds the project: Git root, otherwise the nearest folder upwards with CLAUDE.md, .claude/CLAUDE.md, CLAUDE.local.md, AGENTS.md or AGENT.md (never the home folder, ~/.claude, ~/.codex, ~/.agents or a drive root; 12 levels at most; no network paths), otherwise the folder itself. Also the neighbor projects for "Neues Terminal" and the first 8 KB of the instruction file for the picture words |
@@ -84,7 +85,7 @@ In `ui/`: `state.js` (shared state and saving), `helpers.js`, `layout.js` (arran
 | picture (icon) | the pixel image of a project, one per project, not per window | Bild |
 | boundary folder | home folder, ~/.claude, ~/.codex, ~/.agents, drive root: never a project through instruction files | |
 
-States: `ready`, `working`, `waiting`, `done`, `error`, `limit` (StopFailure with `rate_limit`, ends with the next UserPromptSubmit; shows "bis HH:MM" only if an exhausted limit with a future end was reported). The mapping is in `transition()` in `hooks.js`.
+States: `unknown` (Codex window before its first report), `ready`, `working`, `waiting`, `done`, `error`, `limit` (StopFailure with `rate_limit`, ends with the next UserPromptSubmit; shows "bis HH:MM" only if an exhausted limit with a future end was reported). The mapping is in `transition()` in `hooks.js`.
 
 The hooks come from one settings file per pane in the app's data folder. A shell function `claude` calls the real executable with `--settings`, also for a `claude` typed by hand. Global settings are not touched.
 
@@ -99,6 +100,17 @@ Data folder: `%APPDATA%\Purr` with `state.json`, `limits.json`, `window.json`, `
 - The shell reports its folder with every prompt (OSC 7777 with a random value known only to the shell, not passed on as an environment variable). Name, icon, branch and changes follow the Git root (project), the exact place is remembered for splitting and restarting. zsh and bash are written but untested.
 - "Neues Terminal" and splitting in all four directions ask: same or other project.
 - Shortcuts: Ctrl + / Ctrl - / Ctrl 0 (Mac: Cmd) for the terminal font. Splitting: Ctrl+Alt+arrow (all four directions), Ctrl+Shift+D/E (right), Ctrl+Shift+O (down). Mac like iTerm2 (Cmd+D, Cmd+Shift+D, Cmd+Ctrl+arrow, Cmd+Option+arrow, Cmd+[ ], Cmd+T, Cmd+W), only checked via a set platform, not on a real Mac. Ctrl+D and Ctrl+Shift+- stay with the shell.
+
+## Codex windows
+
+A third kind of window next to Claude and Terminal (choice in "Neues Terminal", splitting, restart; grayed out with a hint if Codex is not installed). The head carries the word "Codex"; Claude windows say "Claude" only while a Codex window is open. No logo, no new color.
+
+- Hooks per window, without touching `~/.codex`: the shell function `codex` in the window (like `claude`, also for a `codex` typed by hand) calls the real program with ten `-c 'hooks.<Event>=[...]'` arguments (source `sessionFlags`). Subcommands that start no session (`exec`, `login`, `mcp`, `update`, `doctor` and the like, list `PLAIN_COMMANDS`) and everything after the first argument go through exactly as typed. Only for that one call the folder `shell/bin` of the data folder is first on the PATH; it holds `codex-hook.cmd` (macOS: `codex-hook`).
+- The hook text is the same for every window and start (`command='codex-hook'`, `command_windows='codex-hook.cmd'`, `timeout=2`); window id, address and token come from the environment of the window (`TERMINAL_HOOK_URL`, `TERMINAL_HOOK_TOKEN`). Codex trusts a hook by a hash of its definition and keeps that in its own `config.toml` (`hooks.state`), so the user does it once with `/hooks`. `--dangerously-bypass-hook-trust` is never used.
+- States: the same mapping as for Claude (`UserPromptSubmit` working, `PermissionRequest` waiting, `PostToolUse` working again, `Stop` done, `Interrupt` ready). A new Codex window is `unknown` ("Zustand unbekannt", dashed ring, hint "In Codex /hooks öffnen und erlauben" in the footer) until the first report arrives; it is never "Bereit" before. The model name comes from the `model` field of the events, there is no context for Codex.
+- Foreign projects: `cmd.exe` looks into the current folder before the PATH, so a project with its own `codex-hook.cmd` could get it run. While `codex` runs, `NoDefaultCurrentDirectoryInExePath=1` is set for it, afterwards the old value is back (test with a planted file, and a control without the protection).
+- Typing guard: unchanged. `PermissionRequest` reaches the server through the hook script, which waits for the (empty) answer, so the lock is on before the hook ends. The script never prints a decision, never approves, never sends Enter, ends with 0 and is gone after 1.2 s at the latest, whatever the server does.
+- Tests: `npm test -- codex` (stand-in `test/fake-codex.cjs`, a real hook script run per event, guard 10 times, server gone or silent, arguments of subcommands, dialog). Images: `node test/screenshots-codex.mjs [folder]` (stand-in too, never the real `codex`).
 
 ## Sidebar, topics, pictures, limits
 
@@ -159,12 +171,14 @@ A second view of the observer (switch "Tipps | Diagnose" above the list, and the
 - Diagnosis: the text sent for a call is named in the list, but not shown in full before the start. A model answer in German or English depends on the model.
 
 - Drafts: no real source, therefore not shown. Tips come only from the rules and calls above.
-- Tips: there are no Codex panes yet, so the skill folders of Codex are searched by `skills.js` (and tested) but not used by the interface. Codex only writes tips (`$name` for a skill is taken from the Codex sources, not tried in a Codex session). Removing secrets is by patterns, something unusual can get through (the question says so).
+- Tips: in a Codex window the tips use the skill folders of Codex and `$name` (`skillsFor` in `main.js`, the `$name` of a prompt counts as used); the call for the tips is Codex or Claude as chosen. `$name` is taken from the Codex sources, not tried in a Codex session. The diagnosis still looks at the skills of Claude only. Removing secrets is by patterns, something unusual can get through (the question says so).
 - Tips: whoever uses Claude or Codex only with an API key, without a subscription login, gets "nicht angemeldet".
 - Tips: the usage counter counts calls of this app, not what the provider reports. The limit of Codex is not known to the app, so only Claude's account limit holds automatic calls back.
 - When counting changes, clean filters, external diff programs, textconv and fsmonitor are off. In repositories with such filters (Git LFS, for example) the number therefore differs.
 - If Claude Code's status line is suppressed by a management policy (`allowManagedHooksOnly`), context, model and limits stay empty.
-- SessionStart: Claude Code does not allow HTTP hooks for it.
+- SessionStart: Claude Code does not allow HTTP hooks for it (Codex windows do get it, through `codex-hook.js`).
+- Codex: the hooks must be trusted once with `/hooks` in Codex (10 entries, nothing is written to `~/.codex` by the app). Until then the window says "Zustand unbekannt". Trust is bound to the hook text: it changes only if the list of events or the timeout in `codex-hook.js` changes, then Codex asks again. A hook reaches Codex only if `codex-hook` is found on the PATH (Windows: `codex-hook.cmd`); if Codex runs hooks with a shell that does not search the PATH or if `hooks` is switched off in its config, the window stays "Zustand unbekannt".
+- Codex: tried for real only without login (a test `CODEX_HOME`, `app-server`, `hooks/list` and a started turn: `SessionStart` and `UserPromptSubmit` arrived through the whole chain). Not tried: `PermissionRequest`, `PreToolUse`, `PostToolUse`, `Stop` of a real Codex session, and whether Codex shows its approval only after the hook has ended (the lock is set before the hook ends either way, the minimum of 500 ms is the one of Claude). No context and no rate limit per window (the model name comes from the `model` field of the events). Codex windows are not continued after a restart. macOS and Linux: `codex()` and the `codex-hook` launcher written, not tested.
 - macOS and Linux: shell branch written, not tested.
 - Claude sessions are not continued after a restart (Claude starts fresh).
 - "Is something running" recognizes child processes of the shell. A long command that only runs inside PowerShell itself (such as `Start-Sleep`) does not count.

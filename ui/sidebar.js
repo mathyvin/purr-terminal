@@ -3,7 +3,7 @@
    Order by project is stable (the order of opening). Order by importance may change, but never while the pointer is over the list or an entry has the keyboard focus. */
 const sidebarMode = () => settings.sidebar === 'icons' || innerWidth < 900 * settings.ui && settings.sidebar === 'full' ? 'icons' : settings.sidebar;
 /* Most important first: needs you, error, done, limit, working, ready */
-const RANK = { waiting: 0, error: 1, done: 2, limit: 3, working: 4, ready: 5 };
+const RANK = { waiting: 0, error: 1, done: 2, limit: 3, working: 4, ready: 5, unknown: 5 };
 const collapsedGroups = new Set();
 let importanceOrder = [], sidebarHover = false, deferredRender = false;
 
@@ -60,7 +60,7 @@ function importanceIds() {
   if (!sidebarFrozen()) { deferredRender = false; return importanceOrder = live; }
   deferredRender = true; const kept = importanceOrder.filter(id => panes[id]); return importanceOrder = [...kept, ...live.filter(id => !kept.includes(id))];
 }
-const briefHtml = f => `<span class="brief num">${glyph(f.state)}<span>${f.state === 'ready' ? '' : esc(f.state === 'limit' && limitUntil() ? clockTime(limitUntil()) : durationText(f.since))}</span></span>`;
+const briefHtml = f => `<span class="brief num">${glyph(f.state)}<span>${quiet(f.state) ? '' : esc(f.state === 'limit' && limitUntil() ? clockTime(limitUntil()) : durationText(f.since))}</span></span>`;
 const entryTip = f => [f.name, topicOf(f), stateText(f)].filter(Boolean).join(' · ');
 function sessionButton(id, kind, text = '') {
   const f = panes[id], tip = esc(entryTip(f)), cls = `session ${kind} s-${f.state}${id === active ? ' selected' : ''}`, cur = id === active ? ' aria-current="true"' : '';

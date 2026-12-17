@@ -1,5 +1,5 @@
 /* Test group: status line, footer, limits. Runs alone with: npm test -- status */
-import { launch, mkdirSync, existsSync, readFileSync, writeFileSync, execFileSync, createRequire, T, FOLDER, test, equal, check, makeState, quitApp, text, lines, ready, command, focusPane, until, termSize, visitViews, finish } from './shared.mjs';
+import { launch, mkdirSync, existsSync, readFileSync, writeFileSync, createRequire, T, FOLDER, test, equal, check, makeState, quitApp, text, lines, ready, command, focusPane, until, minimize, termSize, visitViews, finish } from './shared.mjs';
 /* ---------- Group 5: status line, footer, limits ---------- */
 {
   const rq = createRequire(import.meta.url), { checkStatus, statusLineCommand, HookServer } = rq('../hooks.js'), { shellFor } = rq('../statusline.js');
@@ -121,9 +121,8 @@ import { launch, mkdirSync, existsSync, readFileSync, writeFileSync, execFileSyn
     await post('w3', 'SessionEnd'); await until(c, async () => (await termSize(c, 'w3')).join() === before.join()); equal(await termSize(c, 'w3'), before, 'the old size again when it is hidden');
   });
   await test('Footer: in a minimized window too, the app follows the terminal size by itself instead of waiting for painting (ResizeObserver)', async () => {
-    const minimize = `Add-Type -Name W -Namespace F -MemberDefinition '[DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr h, int n);'; [void][F.W]::ShowWindowAsync((Get-Process -Id ${c.proc.pid}).MainWindowHandle, 6)`;
-    await post('w3', 'SessionEnd'); await c.wait(600); execFileSync('powershell.exe', ['-NoProfile', '-EncodedCommand', Buffer.from(minimize, 'utf16le').toString('base64')], { stdio: 'ignore' });
-    check(await until(c, () => c.js('document.hidden')), 'the window is minimized');
+    await post('w3', 'SessionEnd'); await c.wait(600);
+    check(await minimize(c), 'the window is minimized and the page is hidden');
     const before = await termSize(c, 'w3'); await status('w3', STATUS(40)); await c.wait(1500); const after = await termSize(c, 'w3');
     const g = await c.js(`(()=>{const e=document.querySelector('.pane[data-id="w3"]'),sc=e.querySelector('.xterm-screen').getBoundingClientRect(),foot=e.querySelector('.foot');return {footVisible:!foot.hidden,overlaps:sc.bottom>foot.getBoundingClientRect().top+.5}})()`);
     equal(g, { footVisible: true, overlaps: false }, 'the footer does not cover the last line, rows ' + before + ' -> ' + after);

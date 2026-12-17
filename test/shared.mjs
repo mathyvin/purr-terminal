@@ -45,6 +45,13 @@ async function command(a, id, b, waitMs = 900) { await focusPane(a, id); await a
 const focusPane = async (a, id) => { await a.click(`.pane[data-id="${id}"] .term`); await a.js(`active==='${id}'`); };
 /* Waits until a condition holds (true) or the time is up (false). For everything that only has to happen at all: fixed waits are too short under load. */
 async function until(a, condition, ms = 8000) { const end = Date.now() + ms; for (;;) { if (await condition()) return true; if (Date.now() > end) return false; await a.wait(100); } }
+/* Minimizes the window of a test app and waits until the page counts as hidden (it then paints no frames, which is what these tests are about).
+   Windows really minimizes it every time, but for some minutes at a time the page is not told. So only this preparation is repeated, never the check after it. */
+async function minimize(a) {
+  const show = n => execFileSync('powershell.exe', ['-NoProfile', '-EncodedCommand', Buffer.from(`Add-Type -Name W -Namespace F -MemberDefinition '[DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr h, int n);'; [void][F.W]::ShowWindowAsync((Get-Process -Id ${a.proc.pid}).MainWindowHandle, ${n})`, 'utf16le').toString('base64')], { stdio: 'ignore' });
+  for (let i = 0; i < 6; i++) { show(6); if (await until(a, () => a.js('document.hidden'), 4000)) return true; show(4); await a.wait(800); } /* 4: back without taking the focus */
+  return false;
+}
 const termSize = (a, id) => a.js(`[TERM.${id}.term.cols, TERM.${id}.term.rows]`);
 
 const PROBLEMS = `(()=>{const f=[];for(const e of document.querySelectorAll('.pane:not(.gone)')){const r=e.getBoundingClientRect(),s=e.querySelector('.xterm-screen').getBoundingClientRect(),k=e.querySelector('.head').getBoundingClientRect(),foot=e.querySelector('.foot'),u=foot.hidden?{top:r.bottom}:foot.getBoundingClientRect();if(e.scrollTop!==0||e.scrollLeft!==0||k.top<r.top-.5||s.bottom>u.top+1||s.bottom>r.bottom+.5||s.right>r.right+.5)f.push(e.dataset.id+' scroll='+e.scrollTop+' kopf='+Math.round(k.top-r.top)+' unten='+Math.round(s.bottom-u.top))}return f})()`;
@@ -66,4 +73,4 @@ const GROUP = process.env.TEST_GROUP || 'single';
 /* Reports the result of the group to the runner (run.mjs) and ends the process */
 function finish() { const failed = results.filter(e => !e[1]); console.log('@@RESULT ' + JSON.stringify({ group: GROUP, total: results.length, failed: failed.map(e => [e[0], String(e[2] || '').split('\n')[0].slice(0, 300)]) })); process.exit(failed.length ? 1 : 0); }
 
-export { launch, mkdirSync, existsSync, readFileSync, writeFileSync, pathToFileURL, execFileSync, createRequire, checkLink, T, FOLDER, FOLDER2, results, test, equal, check, makeState, TWO, processTree, alive, appAlive, closeWindow, quitApp, text, lines, ready, command, focusPane, until, termSize, errorLogText, PROBLEMS, FONT_SIZES, visitViews, finish, GROUP };
+export { launch, mkdirSync, existsSync, readFileSync, writeFileSync, pathToFileURL, execFileSync, createRequire, checkLink, T, FOLDER, FOLDER2, results, test, equal, check, makeState, TWO, processTree, alive, appAlive, closeWindow, quitApp, text, lines, ready, command, focusPane, until, minimize, termSize, errorLogText, PROBLEMS, FONT_SIZES, visitViews, finish, GROUP };
