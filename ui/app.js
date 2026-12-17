@@ -38,7 +38,7 @@ bridge.onCloseRequest(async () => {
 });
 
 async function startOrOffer(id) {
-  const f = panes[id]; if (f.kind !== 'terminal') { let o = null; try { o = await bridge.resumeOffer(id, f.kind); } catch {}
+  const f = panes[id]; if (f.kind !== 'terminal') { let o = null; try { o = await bridge.resumeOffer(id, f.kind); } catch { o = { at: 0 }; } /* no answer is not "nothing to continue": wait for a click */
     if (o && typeof o.at === 'number' && Number.isFinite(o.at) && panes[id]) { f.offer = { at: o.at, gone: o.gone === true }; updatePane(id); renderSidebar(); renderTopbar(); return false; } }
   return startTerm(id);
 }
@@ -51,7 +51,7 @@ async function start() {
     setupDone = setupFromState(z.setup); /* anything else (missing, damaged) means: show it */
     if (z.tips && typeof z.tips === 'object' && ['claude', 'codex'].includes(z.tips.provider)) tipsPrefs = { on: z.tips.on === true, provider: z.tips.provider };
     if (z.diagnosis && Array.isArray(z.diagnosis.checked)) diagPrefs = { checked: DIAG_IDS.filter(id => z.diagnosis.checked.includes(id)) };
-    const ok = (z.order || []).filter(id => /^w\d+$/.test(id) && z.panes?.[id] && typeof z.panes[id].folder === 'string' && ['claude', 'codex', 'terminal'].includes(z.panes[id].kind));
+    const ok = [...new Set(Array.isArray(z.order) ? z.order : [])].filter(id => typeof id === 'string' && /^w\d+$/.test(id) && z.panes?.[id] && typeof z.panes[id].folder === 'string' && ['claude', 'codex', 'terminal'].includes(z.panes[id].kind));
     ok.forEach(id => { const { folder, kind } = z.panes[id], project = typeof z.panes[id].project === 'string' ? z.panes[id].project : folder; panes[id] = { id, folder, project, kind, name: projectName(project), icon: iconOfProject(project), label: typeof z.panes[id].label === 'string' ? z.panes[id].label.slice(0, 60) : '', topic: '', state: kind === 'codex' ? 'unknown' : 'ready', since: Date.now(), agents: 0, branch: '', model: '', context: null, changes: null, alive: true }; });
     counter = Math.max(counter, ...ok.map(id => +id.slice(1))); /* never hand out a number that a pane already has */
     order = ok; tree = z.tree && isValidTree(z.tree, ok) && ids(z.tree).length === ok.length ? z.tree : ok.length ? buildLayout('grid', ok, ok[0], 1200, 800) : null; layout = z.layout || null;

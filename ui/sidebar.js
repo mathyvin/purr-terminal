@@ -50,10 +50,12 @@ const nextLimits = () => ({ both: 'claude', claude: 'codex', codex: 'both' })[li
 /* ---------- Entries ---------- */
 const sidebarFrozen = () => sidebarHover || !!document.activeElement?.closest?.('#sidebar .session, #sidebar .proj-head');
 /* Windows in order of opening, grouped by project. A project keeps its place for as long as one of its windows is open. */
+/* A project keeps its place until its last window is closed */
+let projectOrder = [];
 function projectGroups() {
   const g = new Map();
   for (const id of order) { const f = panes[id], k = projectKey(f.project); if (!g.has(k)) g.set(k, { key: k, project: f.project, ids: [] }); g.get(k).ids.push(id); }
-  return [...g.values()];
+  projectOrder = [...projectOrder.filter(k => g.has(k)), ...[...g.keys()].filter(k => !projectOrder.includes(k))]; return projectOrder.map(k => g.get(k));
 }
 function importanceIds() {
   const live = [...order].sort((a, b) => RANK[panes[a].state] - RANK[panes[b].state] || order.indexOf(a) - order.indexOf(b));
@@ -108,6 +110,6 @@ $('#sidebar').addEventListener('keydown', e => {
 });
 /* Order by importance holds still while the pointer is on the list or an entry has the focus, and catches up afterwards */
 function catchUp() { if (deferredRender && !sidebarFrozen()) renderSidebar(); }
-$('#sidebar').addEventListener('pointerover', e => { sidebarHover = !!e.target.closest?.('.sessions'); });
+$('#sidebar').addEventListener('pointerover', e => { const was = sidebarHover; sidebarHover = !!e.target.closest?.('.sessions'); if (was && !sidebarHover) catchUp(); });
 $('#sidebar').addEventListener('pointerleave', () => { sidebarHover = false; catchUp(); });
 $('#sidebar').addEventListener('focusout', () => setTimeout(catchUp, 0));

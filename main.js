@@ -132,10 +132,10 @@ function registerBridge() {
       if (o.resume === true) {
         const e = memory.get(o.id); if (!e || e.kind !== o.kind || !resumable(e)) return { ok: false, gone: true, error: 'sessionGone' };
         folder = e.folder; launch = launchArgs({ kind: o.kind, session: e.session });
-      } else { if (o.fresh === true) memory.forget(o.id); launch = launchArgs({ kind: o.kind, mode: o.mode }); }
+      } else launch = launchArgs({ kind: o.kind, mode: o.mode });
     }
     bumpSeq(o.id); const file = hooks.register(o.id, folder, o.kind), r = sessions.start(o.id, { ...o, kind: shellKind, folder, launch, language: checkLanguage(o.language) }, hooks, file);
-    if (!r.ok) hooks.remove(o.id); else { r.folder = folder; folderOf.set(o.id, folder); kindOf.set(o.id, o.kind); cwds.set(o.id, folder); rules?.touch(); }
+    if (!r.ok) hooks.remove(o.id); else { if (o.fresh === true && o.kind !== 'terminal') memory.forget(o.id); /* only now: a start that failed must not cost the old session */ r.folder = folder; folderOf.set(o.id, folder); kindOf.set(o.id, o.kind); cwds.set(o.id, folder); rules?.touch(); }
     return r;
   });
   /* The interface tells its language at the start and whenever it changes */
@@ -313,7 +313,7 @@ else {
     hooks.onEvent = (id, e, data) => { tips.hook(id, e, data); if (e === 'UserPromptSubmit') topicChanged(id, topics.prompt(id, data.prompt, topicContext(id), (() => { try { return os.userInfo().username; } catch { return ''; } })())); if (e === 'SessionEnd') topicChanged(id, topics.end(id)); if (e !== 'PostToolUse' && e !== 'Stop') return; clearTimeout(changeTimers.get(id)); changeTimers.set(id, setTimeout(async () => { changeTimers.delete(id); const o = folderOf.get(id), n = seqOf(id); if (!o) return; const r = await changes.get(o); if (!quitting && seqOf(id) === n) send('changes', id, changes.summary(r)); }, 500)); };
     hooks.onLimits = l => { send('limits', l); if (tips.enabled) tips.emit(); try { writeJson(limitsFile(), l); } catch {} };
     await hooks.start();
-    sessions = new Sessions(path.join(ud, 'shell'), send, (id, code) => { hooks.remove(id); forget(id); send('ended', id, code); });
+    sessions = new Sessions(path.join(ud, 'shell'), send, (id, code) => { hooks.remove(id); forget(id); send('ended', id, code); }); sessions.onProblem = e => logError('Hook launcher', e);
     sessions.onAnswer = id => hooks.answer(id);
     registerBridge(); createWindow();
     if (process.env.TERMINAL_TEST_THROW === '1') setTimeout(() => { throw new Error('deliberately thrown error (test runs only)'); }, 1500); /* switch for test runs only: proves that error.log and the check for it work */

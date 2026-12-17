@@ -75,13 +75,17 @@ async function startTerm(id, opts = {}) {
   term.attachCustomKeyEventHandler(e => keyFilter(id, e));
   host.addEventListener('paste', e => { e.preventDefault(); e.stopPropagation(); pasteText(id, e.clipboardData?.getData('text/plain') || ''); }, true);
   fitPane(id, true);
-  const r = await bridge.start({ id, folder: f.folder, kind: f.kind, cols: term.cols, rows: term.rows, resume: opts.resume === true, fresh: opts.fresh === true, mode: typeof opts.mode === 'string' ? opts.mode : 'normal', ...(typeof opts.signIn === 'string' && opts.signIn ? { signIn: opts.signIn } : {}), language: textLanguage() });
+  const asked = { cols: term.cols, rows: term.rows }, r = await bridge.start({ id, folder: f.folder, kind: f.kind, ...asked, resume: opts.resume === true, fresh: opts.fresh === true, mode: typeof opts.mode === 'string' ? opts.mode : 'normal', ...(typeof opts.signIn === 'string' && opts.signIn ? { signIn: opts.signIn } : {}), language: textLanguage() }).catch(e => ({ ok: false, error: 'shell', detail: String(e?.message || '').slice(0, 300) }));
   if (!panes[id] || TERM[id] !== t) { if (r.ok) bridge.end(id); return false; } /* closed in the meantime: end the late PTY at once */
   if (r.gone) { term.dispose(); delete TERM[id]; f.offer = { ...(f.offer || { at: Date.now() }), gone: true }; updatePane(id); renderSidebar(); return false; } /* the session is gone: say so and offer a new start */
-  if (r.ok && r.folder) f.folder = r.folder; /* continuing starts in the folder of the session */
+  if (r.ok && r.folder && r.folder !== f.folder) { f.folder = r.folder; save(); } /* continuing starts in the folder of the session */
   if (r.ok && f.offer) { f.offer = null; renderSidebar(); renderTopbar(); }
-  if (!r.ok) { f.alive = false; term.write(`\r\n\x1b[2m${tx('err.' + (TEXTS['err.' + r.error] ? r.error : 'invalid'), { detail: typeof r.detail === 'string' ? r.detail : '' })}\x1b[0m\r\n`); updatePane(id); return false; }
-  t.started = true; f.alive = true; updatePane(id); return true;
+  if (!r.ok) {
+    const why = tx('err.' + (TEXTS['err.' + r.error] ? r.error : 'invalid'), { detail: typeof r.detail === 'string' ? r.detail : '' });
+    if (f.offer) { term.dispose(); delete TERM[id]; f.offer = { ...f.offer, error: why }; updatePane(id); return false; } /* the card stays and says why, nothing is left behind for the next try */
+    f.alive = false; term.write(`\r\n\x1b[2m${why}\x1b[0m\r\n`); updatePane(id); return false;
+  }
+  t.started = true; if (term.cols !== asked.cols || term.rows !== asked.rows) bridge.resize(id, term.cols, term.rows); /* the size changed while the shell was starting */ f.alive = true; updatePane(id); return true;
 }
 /* Follow the size in bundles (about 50 ms). The ResizeObserver is part of painting and does not fire in a hidden or minimized window: when the app itself changes a size, it calls this directly. */
 function fitSoon(id) { const t = TERM[id]; if (!t) return; clearTimeout(t.timer); t.timer = setTimeout(() => fitPane(id), 50); }

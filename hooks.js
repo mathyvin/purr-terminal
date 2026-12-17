@@ -144,11 +144,11 @@ class HookServer {
     }
     if (important || now - this.limitsSentAt > 20000) { if (Object.keys(this.limits).length) { this.limitsSentAt = now; this.onLimits?.(this.limits); } }
   }
-  receiveStatus(id, q, reply) {
+  receiveStatus(id, q, reply, token) {
     let total = 0; const parts = [];
     q.on('data', d => { total += d.length; if (total <= 65536) parts.push(d); });
     q.on('error', () => reply(400));
-    q.on('end', () => { try { if (total <= 65536) this.reportStatus(id, checkStatus(JSON.parse(Buffer.concat(parts).toString('utf8')))); } catch {} reply(200); });
+    q.on('end', () => { if (this.tokens.get(id) !== token) return reply(403); try { if (total <= 65536) this.reportStatus(id, checkStatus(JSON.parse(Buffer.concat(parts).toString('utf8')))); } catch {} reply(200); });
   }
   /* The session is over: later status reports with its session_id are ignored. If the event has none, the one reported last is meant. */
   markSessionEnded(id, data) {
@@ -177,18 +177,20 @@ class HookServer {
     if (q.method !== 'POST') { q.resume(); return reply(405); }
     const expected = m && this.tokens.get(m[1]), given = Buffer.from(String(q.headers['x-terminal-token'] || ''));
     if (!expected || given.length !== expected.length || !crypto.timingSafeEqual(given, Buffer.from(expected))) { q.resume(); return reply(403); }
-    if (m[2] === 'StatusLine' && this.states.has(m[1])) return this.receiveStatus(m[1], q, reply);
+    if (m[2] === 'StatusLine' && this.states.has(m[1])) return this.receiveStatus(m[1], q, reply, expected);
     if (!this.states.has(m[1]) || !ACCEPTED.includes(m[2])) { q.resume(); return reply(404); }
     let total = 0; const parts = [];
     q.on('data', d => { total += d.length; if (total <= MAX_BODY) parts.push(d); });
     q.on('error', () => reply(400));
     q.on('end', () => {
+      if (this.tokens.get(m[1]) !== expected) return reply(403); /* the window was closed while the body arrived, and another one may have its number now */
       try {
         /* The event is already in the path, a body that is too large or broken does not change that */
         let data = {}; if (total <= MAX_BODY) { try { data = JSON.parse(Buffer.concat(parts).toString('utf8')) || {}; } catch {} }
         if (typeof data !== 'object' || Array.isArray(data)) data = {};
         /* Report the state first, then answer: this way the interface already knows when the answer gets back */
         const prev = this.states.get(m[1]), sid = isText(data.session_id) ? data.session_id : null;
+        if (sid && (m[2] === 'SessionStart' || m[2] === 'UserPromptSubmit')) this.endedSessions.get(m[1])?.delete(sid); /* an ended session that was continued in the same window counts again */
         if (m[2] === 'SessionEnd' && sid) { this.markSessionEnded(m[1], data); const current = this.sessionOf.get(m[1]); if (current && current !== sid) return reply(200); } /* end of a session other than the current one: values and state stay */
         else if (sid && !this.endedSessions.get(m[1])?.has(sid)) { this.sessionOf.set(m[1], sid); this.noteSession(m[1], sid); } /* every event names the current session */
         if (prev) {

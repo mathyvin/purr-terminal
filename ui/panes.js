@@ -43,18 +43,18 @@ const modeText = m => m && m !== 'default' ? tx('mode.real.' + m) : '';
 /* After a restart: a calm card instead of a terminal. Nothing is started before a click, the keys of the card never reach a shell. */
 function renderOffer(e, f) {
   const box = e.querySelector('.offer'), o = f.offer; box.hidden = !o; e.querySelector('.term').hidden = !!o;
-  const sig = o ? JSON.stringify([o.at, !!o.gone, f.label, textLanguage()]) : ''; if (box._sig === sig) return; box._sig = sig;
+  const when = o && o.at ? tx('resume.when', { time: pastText(o.at / 1000) }) : '', why = o?.error ? `<p class="offer-text" role="alert">${esc(o.error)}</p>` : '', sig = o ? JSON.stringify([when, why, !!o.gone, f.label, textLanguage()]) : ''; /* with the text of the time: after midnight it changes */ if (box._sig === sig) return; box._sig = sig;
   if (!o) { box.innerHTML = ''; return; }
   box.innerHTML = o.gone
-    ? `<p class="offer-text">${esc(tx('resume.gone'))}</p><div class="actions"><button class="btn main" data-cmd="freshSession">${esc(tx('resume.fresh'))}</button></div>`
-    : `${f.label ? `<h3>${esc(f.label)}</h3>` : ''}<p class="offer-text">${esc(tx('resume.when', { time: pastText(o.at / 1000) }))}</p><div class="actions"><button class="btn main" data-cmd="resumeSession">${ic('history', 'sm')}${esc(tx('resume.go'))}</button><button class="btn" data-cmd="freshSession">${esc(tx('resume.fresh'))}</button></div><p class="offer-note">${esc(tx('resume.note'))}</p>`;
+    ? `<p class="offer-text">${esc(tx('resume.gone'))}</p>${why}<div class="actions"><button class="btn main" data-cmd="freshSession">${esc(tx('resume.fresh'))}</button></div>`
+    : `${f.label ? `<h3>${esc(f.label)}</h3>` : ''}${when ? `<p class="offer-text">${esc(when)}</p>` : ''}${why}<div class="actions"><button class="btn main" data-cmd="resumeSession">${ic('history', 'sm')}${esc(tx('resume.go'))}</button><button class="btn" data-cmd="freshSession">${esc(tx('resume.fresh'))}</button></div><p class="offer-note">${esc(tx('resume.note'))}</p>`;
 }
 const offerIds = () => order.filter(id => panes[id]?.offer);
 /* Continue (resume) or start new (fresh) one window that is waiting after a restart */
 async function continuePane(id, resume) {
   const f = panes[id]; if (!f?.offer || f.starting) return false; f.starting = true;
   try {
-    if (resume) { const o = await bridge.resumeOffer(id, f.kind); if (!panes[id]) return false; if (!o || o.gone) { f.offer = { ...f.offer, gone: true }; updatePane(id); renderSidebar(); renderTopbar(); return false; } }
+    if (resume) { const o = await bridge.resumeOffer(id, f.kind).catch(() => undefined); /* no answer: the start itself decides */ if (!panes[id]) return false; if (o === null || o?.gone) { f.offer = { ...f.offer, gone: true }; updatePane(id); renderSidebar(); renderTopbar(); return false; } }
     el[id].querySelector('.offer').hidden = true; el[id].querySelector('.term').hidden = false; /* the terminal needs its size before it starts */
     const ok = await startTerm(id, resume ? { resume: true } : { fresh: true });
     if (ok && panes[id]) { loadBranch(id); renderTopbar(); if (active === id && !$('dialog[open]')) focusTerminal(id); }

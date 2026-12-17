@@ -75,7 +75,7 @@ class Sessions {
   }
   /* Executable and arguments of the shell. Untested on macOS.
      launch: the arguments the program is started with (continuing or approval mode). They come from resume.js and are checked again here: letters, digits and hyphens only, each one in single quotes. The start goes through the same functions claude and codex, so hooks and status line apply. */
-  shell(kind, launch = [], language = 'en') {
+  shell(kind, launch = [], language = 'en', id = 'w0') {
     if (!Array.isArray(launch) || launch.length > 6 || !launch.every(a => typeof a === 'string' && SAFE_ARG.test(a))) throw new Error('unsafe launch arguments');
     const tail = launch.map(a => " '" + a + "'").join('');
     if (WIN) {
@@ -84,21 +84,22 @@ class Sessions {
       const script = (PS_FUNCTION + PS_CODEX).replace('@@NOT_FOUND_claude@@', notFound('claude')).replace('@@NOT_FOUND_codex@@', notFound('codex')) + (kind === 'claude' ? '; claude' + tail : kind === 'codex' ? '; codex' + tail : '');
       return { file: windowsShell(), args: ['-NoLogo', '-NoExit', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], env: {} };
     }
-    const sh = process.env.SHELL || '/bin/zsh', cwdHook = '__t_key="$TERMINAL_OSC"; unset TERMINAL_OSC; __t_report() { printf \'\\033]7777;%s;%s\\007\' "$__t_key" "$(printf %s "$PWD" | base64 | tr -d \'\\n\')"; }; ' + (/zsh$/.test(process.env.SHELL || '/bin/zsh') ? 'precmd_functions+=(__t_report); ' : 'PROMPT_COMMAND="__t_report${PROMPT_COMMAND:+;$PROMPT_COMMAND}"; '), /* macOS and Linux: untested */
+    const own = process.env.SHELL || '', sh = /\/(zsh|bash)$/.test(own) ? own : process.platform === 'darwin' ? '/bin/zsh' : '/bin/bash', cwdHook = '__t_key="$TERMINAL_OSC"; unset TERMINAL_OSC; __t_report() { printf \'\\033]7777;%s;%s\\007\' "$__t_key" "$(printf %s "$PWD" | base64 | tr -d \'\\n\')"; }; ' + (/zsh$/.test(sh) ? 'precmd_functions+=(__t_report); ' : 'PROMPT_COMMAND="__t_report${PROMPT_COMMAND:+;$PROMPT_COMMAND}"; '), /* macOS and Linux: untested */
       fn = cwdHook + '\nclaude() { __t_report; case "$1" in auth) command claude "$@";; *) command claude --settings "$TERMINAL_SETTINGS" "$@";; esac; }\n' + SH_CODEX, start = kind === 'claude' ? '\nclaude' + tail + '\n' : kind === 'codex' ? '\ncodex' + tail + '\n' : '\n';
-    fs.mkdirSync(this.shellDir, { recursive: true });
+    /* One folder per window: the start file names what this window starts (session, approval mode). Shared, two quick starts would get each other's. Other shells (fish) do not know these files, then zsh or bash is taken. */
+    const dir = path.join(this.shellDir, 'start', String(id).replace(/[^a-z0-9]/gi, '')); fs.mkdirSync(dir, { recursive: true });
     if (/zsh$/.test(sh)) {
-      fs.writeFileSync(path.join(this.shellDir, '.zshrc'), `ZDOTDIR="$HOME"\n[ -f "$HOME/.zshrc" ] && source "$HOME/.zshrc"\n${fn}${start}`);
-      return { file: sh, args: ['-l'], env: { ZDOTDIR: this.shellDir } };
+      fs.writeFileSync(path.join(dir, '.zshrc'), `ZDOTDIR="$HOME"\n[ -f "$HOME/.zshrc" ] && source "$HOME/.zshrc"\n${fn}${start}`);
+      return { file: sh, args: ['-l'], env: { ZDOTDIR: dir } };
     }
-    const rc = path.join(this.shellDir, 'bashrc'); fs.writeFileSync(rc, `[ -f "$HOME/.bashrc" ] && source "$HOME/.bashrc"\n${fn}${start}`);
+    const rc = path.join(dir, 'bashrc'); fs.writeFileSync(rc, `[ -f "$HOME/.bashrc" ] && source "$HOME/.bashrc"\n${fn}${start}`);
     return { file: sh, args: ['--rcfile', rc, '-i'], env: {} };
   }
   start(id, { folder, kind, cols, rows, launch, language }, hooks, settings) {
     let st; try { st = fs.statSync(folder); } catch {}
     if (!st || !st.isDirectory()) return { ok: false, error: 'folderGone' };
-    try { this.writeHookLauncher(); } catch {} /* for every window: codex can be typed by hand anywhere */
-    let s; try { s = this.shell(kind, launch, language); } catch (e) { return { ok: false, error: 'invalid' }; }
+    try { this.writeHookLauncher(); } catch (e) { this.onProblem?.(e); } /* for every window: codex can be typed by hand anywhere */
+    let s; try { s = this.shell(kind, launch, language, id); } catch (e) { return { ok: false, error: 'invalid' }; }
     let p; try {
       p = pty.spawn(s.file, s.args, { name: 'xterm-256color', cols: cols, rows: rows, cwd: folder, env: { ...this.environment(id, hooks, settings), ...s.env }, useConpty: true });
     } catch (e) { return { ok: false, error: 'shell', detail: String(e.message).slice(0, 300) }; }

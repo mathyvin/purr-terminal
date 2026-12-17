@@ -25,7 +25,7 @@ function scoreName(name) {
 }
 function scoreText(text) {
   const tokens = wordsOfText(text).slice(0, 4000), score = {};
-  for (const t of tokens) for (const [icon, words] of Object.entries(WORDS)) for (const w of words) if (t === bare(w) || (!w.endsWith('!') && w.length >= 5 && t.startsWith(w))) score[icon] = (score[icon] || 0) + 1;
+  for (const t of tokens) for (const [icon, words] of Object.entries(WORDS)) if (words.some(w => t === bare(w) || (!w.endsWith('!') && w.length >= 5 && t.startsWith(w)))) score[icon] = (score[icon] || 0) + 1; /* a word counts once per picture */
   return score;
 }
 const hashOf = name => { let h = 0; for (const c of String(name).toLowerCase()) h = (h * 31 + c.charCodeAt(0)) >>> 0; return h; };
