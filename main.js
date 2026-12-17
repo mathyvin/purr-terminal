@@ -16,6 +16,7 @@ const { Tips } = require('./tips');
 const { Advisor } = require('./advisor');
 const { findSkills } = require('./skills');
 const { Diagnosis, IDS: DIAGNOSIS_IDS } = require('./diagnosis');
+const { Rules } = require('./rules');
 
 const MAC = process.platform === 'darwin';
 const BACKGROUND = '#080808', BAR = '#101010', SYMBOL = '#a3a3a3', BAR_PX = 40;
@@ -30,6 +31,7 @@ const TEST_CLIPBOARD = process.env.TERMINAL_TEST_CLIPBOARD === '1'; let fakeClip
 const copyText = t => TEST_CLIPBOARD ? (fakeClipboard = t) : clipboard.writeText(t), readClipboard = () => TEST_CLIPBOARD ? fakeClipboard : clipboard.readText();
 const changes = new Changes(), folderOf = new Map(), changeTimers = new Map(); /* pane id -> folder, only the main process decides which folder is queried */
 let win = null, hooks = null, sessions = null, quitting = false, tips = null, advisor = null, diagnosis = null, diagAdvisor = null;
+let rules = null; /* shared rules for Claude and Codex (rules.js) */
 const typedAt = new Map(); /* pane id -> when the user typed last (only kept while the tips are on) */
 /* One number per pane, raised on folder change, session end and close. Answers to queries that started with an older number are dropped (STALE).
    If a query of the same kind with the same number is already running for a pane, no second one starts, both share the answer. */
@@ -38,11 +40,12 @@ const seqs = new Map(), inflight = new Map(), cwds = new Map(), STALE = Object.f
 const seqOf = id => seqs.get(id) || 0, bumpSeq = id => { seqs.set(id, seqOf(id) + 1); return seqOf(id); };
 function once(kind, id, fn) { const k = kind + id, l = inflight.get(k); if (l && l.n === seqOf(id)) return l.p; const p = fn().finally(() => { if (inflight.get(k)?.p === p) inflight.delete(k); }); inflight.set(k, { n: seqOf(id), p }); return p; }
 /* A pane is over (ended, session gone, interface reloaded): forget everything about it */
-function forget(id) { tips?.forgetPane(id); typedAt.delete(id); bumpSeq(id); folderOf.delete(id); cwds.delete(id); clearTimeout(changeTimers.get(id)); changeTimers.delete(id); changes.forget(id); }
+function forget(id) { rules?.touch(); tips?.forgetPane(id); typedAt.delete(id); bumpSeq(id); folderOf.delete(id); cwds.delete(id); clearTimeout(changeTimers.get(id)); changeTimers.delete(id); changes.forget(id); }
 const stateFile = () => path.join(app.getPath('userData'), 'state.json');
 const limitsFile = () => path.join(app.getPath('userData'), 'limits.json');
 const boundsFile = () => path.join(app.getPath('userData'), 'window.json');
 const tipsFile = () => path.join(app.getPath('userData'), 'tips.json');
+const rulesFile = () => path.join(app.getPath('userData'), 'rules.json');
 const readJson = (p, fallback) => { try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch { return fallback; } };
 function writeJson(p, obj) { const t = p + '.tmp'; fs.writeFileSync(t, JSON.stringify(obj)); fs.renameSync(t, p); }
 const send = (channel, ...a) => { try { if (win && !win.isDestroyed() && !win.webContents.isDestroyed()) win.webContents.send(channel, ...a); } catch {} };
@@ -97,7 +100,7 @@ function registerBridge() {
     if (!o || typeof o !== 'object' || !isId(o.id) || typeof o.folder !== 'string' || o.folder.length > 1000 || !['claude', 'terminal'].includes(o.kind) || !isInt(o.cols, 1, 1000) || !isInt(o.rows, 1, 500)) return { ok: false, error: 'Ungültige Angaben.' };
     if (sessions.has(o.id)) return { ok: false, error: 'Läuft schon.' };
     bumpSeq(o.id); const file = hooks.register(o.id, o.folder), r = sessions.start(o.id, o, hooks, file);
-    if (!r.ok) hooks.remove(o.id); else { folderOf.set(o.id, o.folder); cwds.set(o.id, o.folder); }
+    if (!r.ok) hooks.remove(o.id); else { folderOf.set(o.id, o.folder); cwds.set(o.id, o.folder); rules?.touch(); }
     return r;
   });
   handle('write', (id, d, byUser) => { if (isId(id) && typeof d === 'string' && d.length <= 1 << 20 && typeof byUser === 'boolean') { if (byUser && tips?.enabled) typedAt.set(id, Date.now()); sessions.input(id, d, byUser); } });
@@ -109,7 +112,7 @@ function registerBridge() {
     if (cwds.get(id) !== o) { cwds.set(id, o); bumpSeq(id); } const n = seqOf(id);
     if (CWD_DELAY) await new Promise(ok => setTimeout(ok, CWD_DELAY)); /* test runs only */
     const project = await projectOf(o); if (seqOf(id) !== n || !folderOf.has(id)) return null;
-    folderOf.set(id, project); bumpSeq(id); /* once more at the actual swap: a query from the gap before it carried the new number with the old project */
+    folderOf.set(id, project); bumpSeq(id); rules?.touch(); /* once more at the actual swap: a query from the gap before it carried the new number with the old project */
     return { folder: o, project };
   });
   handle('changes', id => !isId(id) || !folderOf.has(id) ? STALE : once('a', id, async () => { const n = seqOf(id), r = await changes.get(folderOf.get(id)); return seqOf(id) === n ? changes.summary(r) : STALE; }));
@@ -161,6 +164,14 @@ function registerBridge() {
     return diagnosis.start({ ids: o.ids, paneId: o.paneId, skill: typeof o.skill === 'string' && o.skill.length <= 100 ? o.skill : '', text: typeof o.text === 'string' && o.text.length <= 6000 ? o.text : '', from: o.from === 'text' ? 'text' : 'last' });
   });
   handle('diagnosisCancel', () => diagnosis.cancel());
+  /* Shared rules: the interface names a project (it must be one with an open window) and the choices, everything else is decided and checked here */
+  handle('rulesState', () => rules.snapshot());
+  handle('rulesConfigure', o => rules.configure(o));
+  handle('rulesOpen', key => typeof key === 'string' && key.length < 1000 ? rules.open(key) : null);
+  handle('rulesPreview', (key, token, choices) => typeof key === 'string' && typeof token === 'string' ? rules.preview(key, token, choices) : null);
+  handle('rulesApply', (key, token, choices) => typeof key === 'string' && typeof token === 'string' ? rules.apply(key, token, choices) : { ok: false, error: 'none' });
+  handle('rulesUndo', (key, id) => typeof key === 'string' && typeof id === 'string' ? rules.undo(key, id) : { ok: false, error: 'none' });
+  handle('rulesMute', key => typeof key === 'string' ? rules.mute(key) : false);
   handle('folderExists', o => { try { return typeof o === 'string' && fs.statSync(o).isDirectory(); } catch { return false; } });
 }
 
@@ -207,7 +218,12 @@ else {
       projectOf: id => folderOf.get(id) || '', valuesOf: id => ({ values: hooks?.values.get(id) || null, extras: hooks?.extrasOf(id) || null }), lastTaskOf: id => tips.lastTask(id),
       skillsFor: project => findSkills({ program: 'claude', home: skillHome, project: project || null }), onChange: s => send('diagnosis', s)
     });
-    hooks = new HookServer(path.join(ud, 'hooks'), (id, st, info) => { if (info.calling) sessions?.approval(id); send('state', id, st); });
+    let hasCodex = null; /* looked up once */
+    rules = new Rules({
+      quietMs: /^\d+$/.test(process.env.TERMINAL_TEST_RULES_QUIET || '') ? +process.env.TERMINAL_TEST_RULES_QUIET : 60000, codexInstalled: () => hasCodex ??= !!advisor.available().codex, dataDir: ud, home: skillHome, projectsOf: () => [...new Set(folderOf.values())], memory: { load: () => readJson(rulesFile(), null), save: o => writeJson(rulesFile(), o) }, onChange: (s, ev) => send('rules', s, ev),
+      busyOf: project => [...folderOf].some(([id, f]) => { const z = f === project && hooks?.stateOf(id); return !!z && (z.state === 'working' || z.state === 'waiting' || z.agents?.length > 0); })
+    });
+    hooks = new HookServer(path.join(ud, 'hooks'), (id, st, info) => { if (info.calling) sessions?.approval(id); send('state', id, st); rules?.touch(); });
     /* Remember the account limits across restarts, with their age. They are checked on load just like on receipt. */
     const stored = readJson(limitsFile(), {}); for (const kind of ['fiveHour', 'week']) { const l = stored?.[kind]; if (l && typeof l.pct === 'number' && l.pct >= 0 && l.pct <= 100 && Number.isInteger(l.resets) && l.resets > 1e9 && l.resets < 4e9 && Number.isFinite(l.at) && l.at > 1e12 && l.at <= Date.now() + 60000) hooks.limits[kind] = { pct: l.pct, resets: l.resets, at: l.at }; }
     hooks.onValues = (id, w) => { send('values', id, w); tips.values(id, w); };
@@ -227,6 +243,7 @@ else {
     try { if (win && !win.isDestroyed()) win.hide(); } catch {}
     try { advisor?.cancel(); } catch {}
     try { diagnosis?.cancel(); diagAdvisor?.cancel(); } catch {}
+    try { rules?.close(); } catch {}
     try { hooks?.close(); } catch {}
     try { await Promise.race([sessions?.endAll(), new Promise(ok => setTimeout(ok, 10000))]); } catch {}
     if (relaunchWanted) { try { app.releaseSingleInstanceLock(); app.relaunch(); } catch {} }

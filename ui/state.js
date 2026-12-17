@@ -1,6 +1,6 @@
 'use strict';
 /* Shared state of the interface and how it is saved. Only what should come back after a restart is saved. */
-const DEFAULTS = { fontSize: 14, ui: 1, pixelIcons: 'mono', sidebar: 'full', dimIdle: true, avatar: 'russ', avatarColored: false, avatarMoves: true, showBranch: true, showChanges: true, showModel: true, showContext: true, sidebarWidth: 240, observerWidth: 320 };
+const DEFAULTS = { fontSize: 14, ui: 1, pixelIcons: 'mono', sidebar: 'full', dimIdle: true, avatar: 'russ', avatarColored: false, avatarMoves: true, showBranch: true, showChanges: true, showModel: true, showContext: true, rulesAuto: true, sidebarWidth: 240, observerWidth: 320 };
 const UI_SCALES = [.9, 1, 1.1, 1.25, 1.5];
 let settings = { ...DEFAULTS };
 const panes = {}, el = {};
