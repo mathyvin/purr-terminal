@@ -1,7 +1,7 @@
 'use strict';
 /* Stand-in for the claude and codex programs in test runs (TERMINAL_TEST_CLAUDE / TERMINAL_TEST_CODEX point to this file).
    It writes down what it gets (arguments, input, working folder, environment names) and answers as mode.json in FAKE_AI_DIR says.
-   mode.json: { answer, byMarker, draft, raw, delayMs, exit, stderr, claudeError, split, failed }. failed: codex reports turn.failed after the answer. split: the output comes in two pieces, cut in the middle of the last umlaut (the answer the app reads comes last). */
+   mode.json: { holdFile, answer, byMarker, draft, raw, delayMs, exit, stderr, claudeError, split, failed }. failed: codex reports turn.failed after the answer. split: the output comes in two pieces, cut in the middle of the last umlaut (the answer the app reads comes last). */
 const fs = require('node:fs');
 const path = require('node:path');
 const dir = process.env.FAKE_AI_DIR;
@@ -29,5 +29,6 @@ process.stdin.on('end', () => {
     }
     process.exit(mode.exit ?? 0);
   };
-  mode.delayMs ? setTimeout(respond, mode.delayMs) : respond();
+  if (mode.holdFile) { const t0 = Date.now(), poll = () => fs.existsSync(mode.holdFile) || Date.now() - t0 > 60000 ? respond() : setTimeout(poll, 50); poll(); } /* holdFile: answers only when this file exists (a test decides when) */
+  else mode.delayMs ? setTimeout(respond, mode.delayMs) : respond();
 });

@@ -80,7 +80,7 @@ function findProgram(name, searchPath = process.env.PATH || '') {
 /* How a found file is started: a script runs with our own executable as Node (only for that call), everything else directly */
 function launcher(file, execPath = process.execPath) { return /\.(?:js|cjs|mjs)$/i.test(file) ? { file: execPath, lead: [file], node: true } : { file, lead: [], node: false }; }
 
-const claudeArgs = () => ['-p', '--model', 'haiku', '--tools', '', '--safe-mode', '--no-session-persistence', '--disable-slash-commands', '--strict-mcp-config', '--output-format', 'json'];
+const claudeArgs = (model = 'haiku') => ['-p', '--model', model, '--tools', '', '--safe-mode', '--no-session-persistence', '--disable-slash-commands', '--strict-mcp-config', '--output-format', 'json'];
 const codexArgs = schemaFile => ['exec', '--ephemeral', '--ignore-user-config', '--ignore-rules', '--skip-git-repo-check', '--sandbox', 'read-only', '-c', 'model_reasoning_effort="low"', '--json', '--output-schema', schemaFile, '-'];
 
 /* What a program printed, as an answer object. Returns { ok: true, data } or { ok: false, error }. */
@@ -113,11 +113,11 @@ class Advisor {
   schemaFile(kind, schema) { fs.mkdirSync(this.schemaFolder, { recursive: true }); const f = path.join(this.schemaFolder, kind + '.json'); fs.writeFileSync(f, JSON.stringify(schema)); return f; }
   /* kind: 'advice' or 'draft'. Returns { ok: true, data } or { ok: false, error } with error one of notfound, busy, timeout, cancelled, limit, login, bad, error. */
   /* prompt: instruction plus material, schema: the shape of the answer (default by kind). Can be cancelled with cancel(). */
-  run(provider, kind, prompt, schema = kind === 'draft' ? DRAFT_SCHEMA : ADVICE_SCHEMA) {
+  run(provider, kind, prompt, schema = kind === 'draft' ? DRAFT_SCHEMA : ADVICE_SCHEMA, model = 'haiku') {
     if (this.job) return Promise.resolve({ ok: false, error: 'busy' });
     const file = this.fileFor(provider); if (!file) return Promise.resolve({ ok: false, error: 'notfound' });
     const l = launcher(file, this.execPath); let args;
-    try { fs.mkdirSync(this.cwd, { recursive: true }); args = provider === 'claude' ? [...l.lead, ...claudeArgs(), '--json-schema', JSON.stringify(schema)] : [...l.lead, ...codexArgs(this.schemaFile(kind, schema))]; } catch { return Promise.resolve({ ok: false, error: 'error' }); }
+    try { fs.mkdirSync(this.cwd, { recursive: true }); args = provider === 'claude' ? [...l.lead, ...claudeArgs(model), '--json-schema', JSON.stringify(schema)] : [...l.lead, ...codexArgs(this.schemaFile(kind, schema))]; } catch { return Promise.resolve({ ok: false, error: 'error' }); }
     const env = cleanEnv(); if (l.node) env.ELECTRON_RUN_AS_NODE = '1';
     return new Promise(done => {
       let c, out = '', err = '', timer; const job = this.job = { child: null, end: r => { if (this.job !== job) return; this.job = null; clearTimeout(timer); done(r); } }, end = job.end; /* only the first end counts, a late one never touches the next call */

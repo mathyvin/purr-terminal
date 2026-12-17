@@ -29,7 +29,7 @@ async function start() {
   limits = (await bridge.limits()) || {}; platform = await bridge.platform(); document.body.classList.toggle('mac', platform === 'darwin');
   const z = await bridge.loadState();
   if (z && z.v === 1) {
-    settings = { ...DEFAULTS, ...z.settings }; recent = Array.isArray(z.recent) ? z.recent.filter(x => typeof x === 'string').slice(0, 8) : []; profiles = Array.isArray(z.profiles) ? z.profiles : []; projectIcons = checkIcons(z.icons);
+    settings = { ...DEFAULTS, ...z.settings }; recent = Array.isArray(z.recent) ? z.recent.filter(x => typeof x === 'string').slice(0, 8) : []; profiles = Array.isArray(z.profiles) ? z.profiles : []; projectIcons = checkIcons(z.icons); syncOwn();
     counter = Number.isInteger(z.counter) ? z.counter : 0;
     if (z.tips && typeof z.tips === 'object' && ['claude', 'codex'].includes(z.tips.provider)) tipsPrefs = { on: z.tips.on === true, provider: z.tips.provider };
     if (z.diagnosis && Array.isArray(z.diagnosis.checked)) diagPrefs = { checked: DIAG_IDS.filter(id => z.diagnosis.checked.includes(id)) };

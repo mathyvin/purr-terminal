@@ -12,5 +12,5 @@ contextBridge.exposeInMainWorld('bridge', Object.freeze({
   tipsConfigure: call('tipsConfigure'), tipsAvailable: call('tipsAvailable'), tipsState: call('tipsState'), tipsAction: call('tipsAction'), onTips: listen('tips'),
   title: call('title'), cleanLabel: call('cleanLabel'), onTopic: listen('topic'), pickIcon: call('pickIcon'), codexLimits: call('codexLimits'), suggestProjects: call('suggestProjects'),
   rulesState: call('rulesState'), rulesConfigure: call('rulesConfigure'), rulesOpen: call('rulesOpen'), rulesPreview: call('rulesPreview'), rulesApply: call('rulesApply'), rulesUndo: call('rulesUndo'), rulesMute: call('rulesMute'), onRules: listen('rules'),
-  diagnosisState: call('diagnosisState'), diagnosisChoices: call('diagnosisChoices'), diagnosisStart: call('diagnosisStart'), diagnosisCancel: call('diagnosisCancel'), onDiagnosis: listen('diagnosis')
+  diagnosisState: call('diagnosisState'), diagnosisChoices: call('diagnosisChoices'), diagnosisStart: call('diagnosisStart'), diagnosisCancel: call('diagnosisCancel'), picturesDraw: call('picturesDraw'), picturesCancel: call('picturesCancel'), onDiagnosis: listen('diagnosis')
 }));

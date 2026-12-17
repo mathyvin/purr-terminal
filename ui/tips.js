@@ -29,14 +29,14 @@ async function tipsSetProvider(p) {
 let tipsAsking = false; /* a second click or a key repeat while the answer is on its way must not open it twice */
 let tipsDialogMode = { kind: 'tips', then: null }; /* 'diagnosis': the same question, but the tips are not switched on, and the start goes on afterwards */
 async function openTipsDialog(kind = 'tips', then = null) {
-  const d = $('#tipsDialog'); if (d.open || tipsAsking) return; tipsAsking = true; tipsDialogMode = { kind: kind === 'diagnosis' ? 'diagnosis' : 'tips', then };
+  const d = $('#tipsDialog'); if (d.open || tipsAsking) return; tipsAsking = true; tipsDialogMode = { kind: kind === 'diagnosis' || kind === 'pictures' ? kind : 'tips', then };
   let available; try { available = await bridge.tipsAvailable(); } finally { tipsAsking = false; } if (d.open) return;
   const choice = p => `<button class="choice" data-provider="${p}" ${available[p] ? '' : 'disabled'}><span class="choice-name">${TIPS_NAMES[p]}</span><span class="choice-note">${available[p] ? tx('tips.uses', { name: TIPS_NAMES[p] }) : tx('tips.notInstalled.short')}</span></button>`;
-  const forDiagnosis = tipsDialogMode.kind === 'diagnosis';
-  d.setAttribute('aria-label', tx(forDiagnosis ? 'diag.question.aria' : 'tips.question.aria'));
-  d.innerHTML = `<header><h2>${esc(tx(forDiagnosis ? 'diag.question' : 'tips.question'))}</h2>${iconButton('closeTips', 'x', tx('tips.close'), 'small')}</header>
+  const forDiagnosis = tipsDialogMode.kind !== 'tips', own = tipsDialogMode.kind === 'pictures' ? 'pic' : 'diag'; /* diagnosis and pictures: only the provider is chosen */
+  d.setAttribute('aria-label', tx(forDiagnosis ? own + '.question.aria' : 'tips.question.aria'));
+  d.innerHTML = `<header><h2>${esc(tx(forDiagnosis ? own + '.question' : 'tips.question'))}</h2>${iconButton('closeTips', 'x', tx('tips.close'), 'small')}</header>
     <div class="choices">${choice('claude')}${choice('codex')}</div>
-    <p class="fine">${esc(tx(forDiagnosis ? 'diag.fine' : 'tips.fine'))}</p>
+    <p class="fine">${esc(tx(forDiagnosis ? own + '.fine' : 'tips.fine'))}</p>
     <div class="actions"><button class="btn" data-tips-cancel>${esc(tx('tips.cancel'))}</button></div>`;
   $$('.menu:popover-open').forEach(x => x.hidePopover()); d.showModal(); d.querySelector('[data-tips-cancel]').focus(); /* like every question: the safe answer has the focus */
 }
@@ -45,7 +45,7 @@ $('#tipsDialog').addEventListener('click', async e => {
   if (e.target === d || e.target.closest('[data-tips-cancel], [data-cmd="closeTips"]')) return d.close();
   if (p && TIPS_NAMES[p]) {
     const mode = tipsDialogMode; d.close();
-    if (mode.kind === 'diagnosis') { tipsPrefs = { ...tipsPrefs, provider: p }; save(); await tipsApply(); mode.then?.(); return; } /* only the provider is chosen, the tips stay as they were */
+    if (mode.kind !== 'tips') { tipsPrefs = { ...tipsPrefs, provider: p }; save(); await tipsApply(); mode.then?.(); return; } /* only the provider is chosen, the tips stay as they were */
     tipsPrefs = { on: true, provider: p }; save(); await tipsApply();
   }
 });

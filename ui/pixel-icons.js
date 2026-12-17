@@ -43,6 +43,8 @@ const PIXEL_ICONS = {
     f: { g: [198, '#6bbf5a'], G: [140, '#3f8f3b'], p: [122, '#b0693f'], P: [88, '#8a4f2e'] }, a: 'hop' }
 };
 
+/* Own pictures (drawn by a model, checked in the main process), filled from projectIcons.custom: id -> { p: rows, f: letter -> [gray, color] } */
+const CUSTOM_ICONS = {};
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 function toneOf(f, tone) {
   const c = [1, 3, 5].map(i => parseInt(f[1].slice(i, i + 2), 16));
@@ -66,7 +68,7 @@ function drawPixels(cv, grid, colors, tone, opt = {}) {
 /* Resting image per state: dimmed means asleep, shifted means error */
 const RESTING = { limit: { light: .58 }, paused: { light: .58 }, ready: { light: .58 }, error: { shift: 1 } };
 function drawIcon(cv, icon, z, tone, opt = {}) {
-  const b = PIXEL_ICONS[icon]; if (!b) { cv.getContext('2d').clearRect(0, 0, 12, 12); return; }
+  const b = PIXEL_ICONS[icon] || CUSTOM_ICONS[icon]; if (!b) { cv.getContext('2d').clearRect(0, 0, 12, 12); return; }
   let r = b.p;
   if (opt.pixels && Array.isArray(opt.pixels)) { r = r.map(x => [...x]); opt.pixels.forEach(([x, y, c]) => r[y][x] = c); }
   drawPixels(cv, r, b.f, icon === 'logo' ? 'mono' : tone, { ...RESTING[z], ...opt });
@@ -77,6 +79,6 @@ function motionFrames(icon, z, building) {
   if (z === 'done') return Array.from({ length: 18 }, (_, i) => ({ shine: i, ms: 22 }));
   if (z === 'error') return [1, -1, 2, -1, 1].map(shift => ({ shift, ms: 70 }));
   if (z === 'limit' || z === 'paused') return [1, .88, .76, .66].map(light => ({ light, ms: 90 }));
-  const a = PIXEL_ICONS[icon]?.a, f = a === 'hop' || !a ? [{ lift: 0 }, { lift: 1 }, { lift: 0 }, { lift: 1 }] : a.map(b => ({ pixels: b }));
+  const a = (PIXEL_ICONS[icon] || CUSTOM_ICONS[icon])?.a, f = a === 'hop' || !a ? [{ lift: 0 }, { lift: 1 }, { lift: 0 }, { lift: 1 }] : a.map(b => ({ pixels: b }));
   return [...f, ...(z === 'waiting' && a !== 'hop' ? [{ lift: 1 }, { lift: 0 }] : [])].map(o => ({ ...o, ms: 110 }));
 }

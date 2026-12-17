@@ -349,6 +349,20 @@ dialog::backdrop { background: rgb(0 0 0 / .5); }
 .picker h3 { padding: .375rem var(--sp2) 2px; color: var(--text-2); font-size: var(--fs-small); font-weight: 400; display: flex; justify-content: space-between; } .picker h3 span { color: var(--text-1); }
 .picker hr { border: 0; border-top: 1px solid var(--line); margin: var(--sp1) calc(-1 * var(--sp1)); }
 .icon-grid { grid-template-columns: repeat(8, 1fr); }
+.picker { max-width: calc(100vw - 12px); }
+.own-cell { position: relative; display: grid; } .own-cell > button:first-child { width: 100%; }
+.avatars .own-x { position: absolute; top: 0; right: 0; width: 14px; height: 14px; display: grid; place-items: center; border-radius: var(--radius-small); color: var(--text-2); background: var(--app); opacity: 0; }
+.own-cell:hover .own-x, .avatars .own-x:focus-visible { opacity: 1; } .avatars .own-x:hover { color: var(--text-1); }
+.draw { padding: var(--sp1) var(--sp2) var(--sp2); display: flex; flex-direction: column; gap: var(--sp1); }
+.draw input { width: 100%; height: 2rem; padding: 0 var(--sp2); background: var(--input-active); border: 1px solid var(--line); border-radius: var(--radius-small); user-select: text; }
+.draw input:focus-visible { border-color: var(--line-focus); outline: none; }
+.draw-note { color: var(--text-2); font-size: var(--fs-small); line-height: 1.45; }
+.draw-actions { display: flex; align-items: center; gap: var(--sp2); margin-top: var(--sp1); }
+.cands { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--sp1); margin: var(--sp1) 0; }
+.cand { display: flex; flex-direction: column; align-items: center; gap: var(--sp1); padding: var(--sp2) var(--sp1); border-radius: var(--radius-small); border: 1px solid var(--line); color: var(--text-1); min-width: 0; }
+.cand:hover, .cand:focus-visible { background: var(--hover); outline: none; border-color: var(--line-focus); }
+.cand span { font-size: var(--fs-small); color: var(--text-2); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pixel.big { width: 72px; height: 72px; }
 #renameDialog { width: min(24rem, calc(100vw - 2rem)); margin: 14vh auto 0; padding: var(--sp4); border-radius: 8px; box-shadow: 0 8px 24px rgb(0 0 0 / .45); }
 #renameDialog h2 { font-size: var(--fs-title); font-weight: 600; margin-bottom: var(--sp1); }
 #renameDialog input { width: 100%; height: 2rem; padding: 0 var(--sp2); background: var(--input-active); border: 1px solid var(--line); border-radius: var(--radius-small); user-select: text; }

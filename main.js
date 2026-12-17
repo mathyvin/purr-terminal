@@ -19,6 +19,7 @@ const { Tips } = require('./tips');
 const { Advisor } = require('./advisor');
 const { findSkills } = require('./skills');
 const { Diagnosis, IDS: DIAGNOSIS_IDS } = require('./diagnosis');
+const { PictureMaker, checkStored: checkOwnPictures } = require('./pictures');
 const { Rules } = require('./rules');
 
 const MAC = process.platform === 'darwin';
@@ -35,7 +36,7 @@ protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: t
 const TEST_CLIPBOARD = process.env.TERMINAL_TEST_CLIPBOARD === '1'; let fakeClipboard = '';
 const copyText = t => TEST_CLIPBOARD ? (fakeClipboard = t) : clipboard.writeText(t), readClipboard = () => TEST_CLIPBOARD ? fakeClipboard : clipboard.readText();
 const changes = new Changes(), folderOf = new Map(), changeTimers = new Map(); /* pane id -> folder, only the main process decides which folder is queried */
-let codexRead = null, win = null, hooks = null, sessions = null, quitting = false, tips = null, advisor = null, diagnosis = null, diagAdvisor = null;
+let codexRead = null, win = null, hooks = null, sessions = null, quitting = false, tips = null, advisor = null, diagnosis = null, diagAdvisor = null, picAdvisor = null, pictureMaker = null;
 let rules = null; /* shared rules for Claude and Codex (rules.js) */
 const typedAt = new Map(); /* pane id -> when the user typed last (only kept while the tips are on) */
 const topics = new Topics(); /* the automatic topic of each window, only in memory */
@@ -150,7 +151,8 @@ function registerBridge() {
   handle('limits', () => hooks.limits);
   handle('paneState', id => isId(id) ? hooks.stateOf(id) || null : null);
   handle('chooseFolder', async () => { const r = await dialog.showOpenDialog(win, { properties: ['openDirectory'], title: 'Ordner für das Terminal wählen' }); return r.canceled ? null : r.filePaths[0]; });
-  handle('loadState', () => readJson(stateFile(), null));
+  /* Saved own pictures go through the same strict check as a fresh answer */
+  handle('loadState', () => { const s = readJson(stateFile(), null); if (s && typeof s === 'object' && s.icons && typeof s.icons === 'object') s.icons = { ...s.icons, custom: checkOwnPictures(s.icons.custom) }; return s; });
   handle('saveState', o => { if (o && typeof o === 'object' && JSON.stringify(o).length < 2e6) writeJson(stateFile(), o); });
   handle('ack', (id, n) => { if (isId(id) && Number.isInteger(n) && n >= 0) sessions.ack(id, n); });
   handle('copy', t => { if (typeof t === 'string' && t.length < 1e6) copyText(t); });
@@ -163,10 +165,17 @@ function registerBridge() {
   handle('platform', () => process.platform);
   /* Tips: the interface only sets the switch and the provider and asks for actions. Prompts never go there, only finished tips. */
   handle('tipsConfigure', o => {
-    if (!o || typeof o !== 'object') return tips.snapshot(); const before = tips.epoch; tips.configure({ enabled: o.enabled === true, provider: typeof o.provider === 'string' ? o.provider : '' });
-    if (tips.epoch !== before) advisor.cancel(); if (!tips.enabled) typedAt.clear(); return tips.snapshot();
+    if (!o || typeof o !== 'object') return tips.snapshot(); const before = tips.epoch, was = tips.provider; tips.configure({ enabled: o.enabled === true, provider: typeof o.provider === 'string' ? o.provider : '' });
+    if (tips.epoch !== before) advisor.cancel(); if (tips.provider !== was) pictureMaker?.cancel(); if (!tips.enabled) typedAt.clear(); return tips.snapshot();
   });
   handle('tipsAvailable', () => advisor.available());
+  /* Own pictures: the interface names the window and the typed wish; project, provider and the text for the model are decided here. Only checked pictures go back. */
+  handle('picturesDraw', async (id, text) => {
+    if (!isId(id) || !folderOf.has(id) || (text !== '' && typeof text !== 'string') || text.length > 400) return { status: 'nopane' };
+    const provider = tips.provider; if (!provider) return { status: 'noprovider', provider };
+    const r = await pictureMaker.draw({ project: folderOf.get(id), provider, description: text }); return { ...r, provider };
+  });
+  handle('picturesCancel', () => { pictureMaker?.cancel(); });
   handle('tipsState', () => tips.snapshot());
   handle('tipsAction', async (action, arg) => {
     const tipId = typeof arg === 'string' && /^t\d{1,9}$/.test(arg) ? arg : null;
@@ -240,6 +249,9 @@ else {
       projectOf: id => folderOf.get(id) || '', valuesOf: id => ({ values: hooks?.values.get(id) || null, extras: hooks?.extrasOf(id) || null }), lastTaskOf: id => tips.lastTask(id),
       skillsFor: project => findSkills({ program: 'claude', home: skillHome, project: project || null }), onChange: s => send('diagnosis', s)
     });
+    /* Own pictures: their own program runner too, the same chosen provider and the same counter of the day */
+    picAdvisor = new Advisor({ folder: path.join(ud, 'pictures-run'), overrides: advisor.overrides });
+    pictureMaker = new PictureMaker({ userName: (() => { try { return os.userInfo().username; } catch { return ''; } })(), advise: (provider, prompt, schema, model) => picAdvisor.run(provider, 'pictures', prompt, schema, model), cancelAdvice: now => picAdvisor.cancel(now), countCall: provider => tips.countCall(provider) });
     let hasCodex = null; /* looked up once */
     rules = new Rules({
       quietMs: /^\d+$/.test(process.env.TERMINAL_TEST_RULES_QUIET || '') ? +process.env.TERMINAL_TEST_RULES_QUIET : 60000, codexInstalled: () => hasCodex ??= !!advisor.available().codex, dataDir: ud, home: skillHome, projectsOf: () => [...new Set(folderOf.values())], memory: { load: () => readJson(rulesFile(), null), save: o => writeJson(rulesFile(), o) }, onChange: (s, ev) => send('rules', s, ev),
@@ -265,7 +277,7 @@ else {
     quitting = true; for (const u of changeTimers.values()) clearTimeout(u);
     try { if (win && !win.isDestroyed()) win.hide(); } catch {}
     try { advisor?.cancel(); } catch {}
-    try { diagnosis?.cancel(); diagAdvisor?.cancel(); } catch {}
+    try { diagnosis?.cancel(); diagAdvisor?.cancel(); pictureMaker?.cancel(); } catch {}
     try { rules?.close(); } catch {}
     try { hooks?.close(); } catch {}
     try { await Promise.race([sessions?.endAll(), new Promise(ok => setTimeout(ok, 10000))]); } catch {}
@@ -274,5 +286,5 @@ else {
   })();
   app.on('before-quit', e => { if (!readyToQuit) { e.preventDefault(); shutDown().then(() => app.quit()); } });
   app.on('window-all-closed', () => { shutDown().then(() => app.quit()); });
-  process.on('exit', () => { try { advisor?.cancel(true); } catch {} try { diagAdvisor?.cancel(true); } catch {} try { sessions?.endRestSync(); } catch {} });
+  process.on('exit', () => { try { advisor?.cancel(true); } catch {} try { diagAdvisor?.cancel(true); } catch {} try { picAdvisor?.cancel(true); } catch {} try { sessions?.endRestSync(); } catch {} });
 }
