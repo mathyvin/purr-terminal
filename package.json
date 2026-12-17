@@ -7,7 +7,9 @@
   "private": true,
   "scripts": {
     "start": "electron main.js",
-    "test": "node test/run.mjs"
+    "test": "node test/run.mjs",
+    "dist:win": "electron-builder --win --publish never",
+    "dist:mac": "electron-builder --mac --publish never"
   },
   "dependencies": {
     "@xterm/addon-fit": "0.11.0",
@@ -17,7 +19,8 @@
     "node-pty": "1.2.0-beta.19"
   },
   "devDependencies": {
-    "electron": "45.8.0"
+    "electron": "45.8.0",
+    "electron-builder": "26.18.0"
   },
   "license": "GPL-3.0-or-later"
 }

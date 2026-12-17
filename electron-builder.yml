@@ -1,0 +1,43 @@
+# Installers. Windows: npm run dist:win, macOS: npm run dist:mac (only on a Mac, DMGs cannot be built elsewhere). The result lies in dist/.
+appId: io.github.mathyvin.purr
+productName: Purr
+copyright: GPL-3.0-or-later
+directories: { output: dist, buildResources: assets }
+# Only what the app needs. Nothing is published or looked up on the net.
+files:
+  - "*.js"
+  - ui/**
+  - assets/**
+  - LICENSE
+  - package.json
+  - "!**/*.pdb"
+  - "!node_modules/node-pty/{deps,src,scripts,third_party,typings}/**"
+  - "!node_modules/node-pty/build/**"
+publish: null
+# node-pty brings ready-made modules for every system (Node-API), so nothing is compiled
+npmRebuild: false
+asar: true
+# Programs and native modules cannot be started from inside the archive. The two scripts are run by other programs (Codex, Claude Code).
+asarUnpack:
+  - node_modules/node-pty/**
+win:
+  target: [{ target: nsis, arch: [x64] }]
+  icon: assets/purr.ico
+  artifactName: Purr-Setup-${version}.${ext}
+  files: ["!node_modules/node-pty/prebuilds/{darwin,linux,win32-arm64}*/**"]
+nsis:
+  oneClick: true
+  perMachine: false
+  createDesktopShortcut: true
+  shortcutName: Purr
+  runAfterFinish: true
+  # The settings under %APPDATA%\Purr stay when the app is removed
+  deleteAppDataOnUninstall: false
+mac:
+  target: [{ target: dmg, arch: [arm64, x64] }]
+  icon: assets/purr.png
+  category: public.app-category.developer-tools
+  artifactName: Purr-${version}-${arch}.${ext}
+  # No Apple certificate yet: ad-hoc signature, the first start has to be allowed in the system settings
+  identity: "-"
+  files: ["!node_modules/node-pty/prebuilds/{win32,linux}*/**"]
