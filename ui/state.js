@@ -1,0 +1,16 @@
+'use strict';
+/* Shared state of the interface and how it is saved. Only what should come back after a restart is saved. */
+const DEFAULTS = { fontSize: 14, ui: 1, pixelIcons: 'mono', sidebar: 'full', dimIdle: true, avatar: 'russ', avatarColored: false, avatarMoves: true, showBranch: true, showChanges: true, showModel: true, showContext: true, sidebarWidth: 240, observerWidth: 320 };
+const UI_SCALES = [.9, 1, 1.1, 1.25, 1.5];
+let settings = { ...DEFAULTS };
+const panes = {}, el = {};
+let order = [], tree = null, active = null, maximized = null, previousLayout = null, layout = null, focusMode = false, observerOpen = false;
+let counter = 0, recent = [], profiles = [], platform = 'win32', successUntil = 0, loading = true;
+const leaf = id => ({ id }), split = (dir, a, b, r = .5) => ({ dir, r, a, b });
+
+let saveTimer;
+const snapshot = () => ({ v: 1, tree, order, active, counter, layout, settings, recent, profiles, panes: Object.fromEntries(order.map(id => [id, { folder: panes[id].folder, project: panes[id].project, kind: panes[id].kind }])) });
+function save() { if (loading) return; clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, 300); }
+function saveNow() { if (loading) return Promise.resolve(); clearTimeout(saveTimer); return bridge.saveState(snapshot()); }
+function updateSettings(o) { Object.assign(settings, o); applySettings(); save(); }
+function rememberFolder(o) { recent = [o, ...recent.filter(x => x !== o)].slice(0, 8); }

@@ -1,0 +1,182 @@
+'use strict';
+/* Commands, menus, palette, dialogs, hints and tooltips. */
+const COMMANDS = {
+  palette: { label: 'Befehle und Terminals', icon: 'search', keys: 'C S p', run: () => openPalette(), silent: true },
+  nextCall: { label: 'Zum nächsten Terminal, das dich braucht', icon: 'arrow-right', keys: 'C S a', run: focusNextCall, available: () => waitingPanes().length },
+  new: { label: 'Neues Terminal', icon: 'plus', keys: 'C S s', macKeys: ['C t', 'C S s'], run: () => openNewDialog() },
+  splitRight: { label: 'Nach rechts teilen', icon: 'square-split-horizontal', keys: ['C S e', 'C S d', 'A C ArrowRight'], macKeys: ['C d', 'C S e', 'C K ArrowRight'], run: () => active && openNewDialog(active, 'x'), available: () => active },
+  splitLeft: { label: 'Nach links teilen', icon: 'square-split-horizontal', keys: 'A C ArrowLeft', macKeys: 'C K ArrowLeft', run: () => active && openNewDialog(active, 'x', true), available: () => active },
+  splitDown: { label: 'Nach unten teilen', icon: 'square-split-vertical', keys: ['C S o', 'A C ArrowDown'], macKeys: ['C S d', 'C S o', 'C K ArrowDown'], run: () => active && openNewDialog(active, 'y'), available: () => active },
+  splitUp: { label: 'Nach oben teilen', icon: 'square-split-vertical', keys: 'A C ArrowUp', macKeys: 'C K ArrowUp', run: () => active && openNewDialog(active, 'y', true), available: () => active },
+  maximize: { label: 'Maximieren oder zurück', icon: 'maximize-2', keys: 'C S Enter', run: () => toggleMaximize(), available: () => active },
+  close: { label: 'Terminal schließen', icon: 'x', keys: 'C S x', macKeys: ['C w', 'C S x'], run: () => active && closePane(active), available: () => active },
+  previous: { label: 'Zum vorherigen Terminal', icon: 'arrow-left', macKeys: 'C [', run: () => cyclePane(-1), available: () => order.length > 1 },
+  next: { label: 'Zum nächsten Terminal', icon: 'arrow-right', macKeys: 'C ]', run: () => cyclePane(1), available: () => order.length > 1 },
+  fontLarger: { label: 'Terminalschrift größer', icon: 'plus', keys: ['C =', 'C +', 'C S +'], run: () => stepFont(1) },
+  fontSmaller: { label: 'Terminalschrift kleiner', icon: 'minus', keys: 'C -', run: () => stepFont(-1) },
+  fontReset: { label: 'Terminalschrift auf 14 px', icon: 'minus', keys: 'C 0', run: () => stepFont(0) },
+  sidebar: { label: 'Seitenleiste ein- oder ausblenden', icon: 'panel-left', keys: 'C S b', run: () => { if (focusMode) { focusMode = false; if (settings.sidebar !== 'off') return renderAll(); } if (settings.sidebar === 'off') return updateSettings({ sidebar: sidebarBefore }); sidebarBefore = settings.sidebar; updateSettings({ sidebar: 'off' }); } },
+  focusMode: { label: 'Fokusmodus', icon: 'focus', keys: 'C S f', run: () => { focusMode = !focusMode; renderAll(); focusTerminal(active); } },
+  observer: { label: 'Beobachter', icon: 'eye', keys: 'C S l', run: () => { observerOpen = focusMode ? true : !observerOpen; focusMode = false; renderAll(); if (!observerOpen) focusTerminal(active); } },
+  layoutGrid: { label: 'Layout: Raster, passend zur Breite', icon: 'layout-grid', run: () => setLayout('grid'), available: () => order.length },
+  layoutColumns: { label: 'Layout: Spalten', icon: 'columns-3', run: () => setLayout('columns'), available: () => order.length },
+  layoutRows: { label: 'Layout: Zeilen', icon: 'rows-2', run: () => setLayout('rows'), available: () => order.length },
+  layoutMain: { label: 'Layout: Aktives groß, andere daneben', icon: 'layout-panel-left', run: () => setLayout('main'), available: () => order.length },
+  layoutBack: { label: 'Vorheriges Layout', icon: 'undo-2', keys: 'C S z', run: restoreLayout },
+  settings: { label: 'Einstellungen', icon: 'settings-2', keys: 'C ,', run: () => { const m = $('#settingsMenu'); m.matches(':popover-open') ? m.hidePopover() : m.showPopover(); } },
+  changes: { label: 'Noch nicht committete Änderungen ansehen', icon: 'file-diff', run: () => openSheet(), available: () => active && panes[active]?.changes },
+  layout: { label: 'Layout', icon: 'layout-grid', run: () => {}, silent: true }
+};
+const isMac = () => platform === 'darwin';
+/* Shortcuts in a placeholder notation: C = Ctrl (Mac: Cmd), S = Shift, A = Alt (Mac: Option), K = Ctrl on the Mac. In a list the first one is displayed.
+   Windows specialty: Ctrl+D stays free (ends the shell and Claude Code), and so do Ctrl+Shift+- and Ctrl+_ (undo in Claude Code). */
+const keysFor = b => { const x = isMac() ? (b.macKeys ?? b.keys) : b.keys; return x ? [].concat(x) : []; };
+const keysLabel = b => {
+  const s = keysFor(COMMANDS[b] || {})[0]; if (!s) return '';
+  const mac = { C: '⌘', S: '⇧', A: '⌥', K: '⌃', Enter: '↩', ArrowLeft: '←', ArrowRight: '→', ArrowUp: '↑', ArrowDown: '↓' }, win = { C: 'Ctrl', S: 'Shift', A: 'Alt', ArrowLeft: '←', ArrowRight: '→', ArrowUp: '↑', ArrowDown: '↓' };
+  return isMac() ? s.split(' ').map(x => mac[x] || x.toUpperCase()).join('') : s.split(' ').map(x => win[x] || x.toUpperCase()).join(' ');
+};
+const ARROWS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+function shortcutOf(e) {
+  const mac = isMac(); if (e.getModifierState?.('AltGraph')) return null; /* AltGr (Ctrl+Alt) does not count */
+  if (!(mac ? e.metaKey : e.ctrlKey) || (!mac && e.metaKey)) return null;
+  const mods = ['C', e.shiftKey && 'S', e.altKey && 'A', mac && e.ctrlKey && 'K'].filter(Boolean).sort().join('');
+  const t = e.code === 'Comma' ? ',' : e.key.length === 1 ? e.key.toLowerCase() : e.key;
+  if (ARROWS[e.key] && (mods === 'CS' || (mac && mods === 'AC'))) return { neighbor: ARROWS[e.key] }; /* switch panes */
+  for (const [k, b] of Object.entries(COMMANDS)) for (const s of keysFor(b)) { const p = s.split(' '); if (p.at(-1) === t && p.slice(0, -1).sort().join('') === mods) return { command: k }; }
+  return null;
+}
+addEventListener('keydown', e => {
+  const k = shortcutOf(e); if (!k) return; e.preventDefault(); e.stopPropagation();
+  if (k.neighbor) return !$('dialog[open]') && focusNeighbor(...k.neighbor);
+  if ($('#ask').open || ($('dialog[open]') && k.command !== 'palette')) return; const b = COMMANDS[k.command]; if (!b.available || b.available()) b.run();
+}, true);
+
+/* ---------- Dialogs ---------- */
+let resolveAsk;
+function ask({ title, text, yes, no }) {
+  const d = $('#ask'); if (d.open) return Promise.resolve(false); d.returnValue = ''; d.innerHTML = `<h2>${esc(title)}</h2><p>${esc(text)}</p><div class="actions"><button class="btn" data-answer="no">${esc(no)}</button><button class="btn main" data-answer="yes">${esc(yes)}</button></div>`;
+  return new Promise(ok => { resolveAsk = ok; d.showModal(); d.querySelector('[data-answer="no"]').focus(); });
+}
+/* The answer comes right on the click or on Esc, not only with the close event: Chrome reports that with the next frame, and a hidden or minimized window paints none. */
+function answerDialog(yes) { const ok = resolveAsk; resolveAsk = null; if ($('#ask').open) $('#ask').close(); ok?.(yes); }
+$('#ask').addEventListener('click', e => { const w = e.target.closest('[data-answer]')?.dataset.answer; if (w) answerDialog(w === 'yes'); });
+$('#ask').addEventListener('cancel', e => { e.preventDefault(); answerDialog(false); });
+$('#ask').addEventListener('close', () => { if (!$('#ask').open) answerDialog(false); });
+
+const cyclePane = d => { if (order.length > 1) focusPane(order[(order.indexOf(active) + d + order.length) % order.length]); };
+/* Terminal font in steps of 1 px, same setting and same limits as in the menu */
+function stepFont(d) { const g = d === 0 ? 14 : clamp(settings.fontSize + d, 11, 24); if (g !== settings.fontSize) updateSettings({ fontSize: g }); toast(`Terminalschrift ${g} px`); }
+let newKind = 'claude', newTarget = { id: null, dir: null, before: false };
+const normPath = p => { const t = String(p).replace(/[\\/]+$/, ''); return platform === 'win32' ? t.toLowerCase() : t; };
+/* One question for "new terminal", "split right" and "split down". Pane and direction are fixed on opening, even if choosing takes longer. */
+function openNewDialog(target = active, dir = null, before = false) {
+  const d = $('#newDialog'); if (d.open) return; $$('.menu:popover-open').forEach(x => x.hidePopover());
+  newTarget = { id: panes[target] ? target : null, dir, before }; if (panes[newTarget.id]) newKind = panes[newTarget.id].kind; renderNewDialog(); d.showModal(); $('#newDialog [data-same], #newDialog [data-folder], #newDialog [data-cmd="choose"]')?.focus();
+}
+function renderNewDialog() {
+  const d = $('#newDialog'), f = panes[newTarget.id], project = f ? f.project || f.folder : null, others = recent.filter(o => !project || normPath(o) !== normPath(project));
+  d.innerHTML = `<header><h2>Neues Terminal</h2>${iconButton('close', 'x', 'Schließen', 'small')}</header>
+    <div class="item"><span>Art</span><div class="seg" role="group">${[['claude', 'Claude'], ['terminal', 'Terminal']].map(([k, t]) => `<button data-kind="${k}" aria-pressed="${newKind === k}">${t}</button>`).join('')}</div></div>
+    ${f ? `<h3>Gleiches Projekt</h3><button class="item" data-same data-folder="${esc(f.folder)}" data-tip="${esc(f.folder)}">${pixelIcon(newTarget.id)}<span>${esc(f.name)}</span><kbd>${esc(f.folder.length > 38 ? '…' + f.folder.slice(-36) : f.folder)}</kbd></button>` : ''}
+    <h3>Anderes Projekt</h3>${others.map(o => `<button class="item" data-folder="${esc(o)}" data-tip="${esc(o)}">${ic('folder')}<span>${esc(projectName(o))}</span><kbd>${esc(o.length > 38 ? '…' + o.slice(-36) : o)}</kbd></button>`).join('')}
+    <div class="dialog-foot"><button class="btn" data-cmd="choose">${ic('folder', 'sm')}Anderen Ordner wählen</button></div>`;
+  drawIcons();
+}
+async function openWith(folder, kind = newKind, z = newTarget) { /* kind and target are fixed at the click, even if there is waiting before it */
+  $('#newDialog').close(); if (!await bridge.folderExists(folder)) { recent = recent.filter(x => x !== folder); save(); return toast('Der Ordner ist nicht mehr da'); }
+  await openPane(folder, kind, z.id && panes[z.id] ? z.id : active, z.dir, undefined, z.before);
+}
+$('#newDialog').addEventListener('click', async e => {
+  const q = s => e.target.closest(s); let x;
+  if (e.target === $('#newDialog') || q('[data-cmd="close"]')) return $('#newDialog').close();
+  if (x = q('[data-kind]')) { newKind = x.dataset.kind; renderNewDialog(); return $(`#newDialog [data-kind="${newKind}"]`).focus(); }
+  if (x = q('[data-folder]')) return openWith(x.dataset.folder);
+  if (q('[data-cmd="choose"]')) { const kind = newKind, z = newTarget, o = await bridge.chooseFolder(); if (o) openWith(o, kind, z); }
+});
+/* Arrow keys choose, Enter takes. The Enter is consumed here so that no key press reaches the terminal. */
+$('#newDialog').addEventListener('keydown', e => {
+  const l = $$('#newDialog [data-folder], #newDialog [data-cmd="choose"]'), i = l.indexOf(document.activeElement), d = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+  if (d) { e.preventDefault(); if (l.length) l[i < 0 ? (d > 0 ? 0 : l.length - 1) : (i + d + l.length) % l.length].focus(); } /* without a selection, arrow up jumps to the last entry */
+  else if (e.key === 'Enter' && e.target.matches('button')) { e.preventDefault(); e.stopPropagation(); e.target.click(); }
+});
+$('#newDialog').addEventListener('close', () => setTimeout(() => { if (!$('dialog[open]')) focusTerminal(active); }, 60));
+
+/* ---------- Palette ---------- */
+let hits = [], selected = 0;
+function openPalette() {
+  if ($('#ask').open) return; const p = $('#palette'); if (p.open) return p.close(); $$('.menu:popover-open').forEach(x => x.hidePopover());
+  p.innerHTML = `<label>${ic('search')}<input id="search" placeholder="Terminal oder Befehl" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="true" aria-controls="hits"></label><div id="hits" role="listbox"></div>`;
+  selected = 0; search(''); p.showModal(); const i = $('#search'); i.oninput = () => { selected = 0; search(i.value); };
+  i.onkeydown = e => { const d = { ArrowDown: 1, ArrowUp: -1 }[e.key]; if (d && hits.length) { e.preventDefault(); selected = (selected + d + hits.length) % hits.length; search(i.value); } if (e.key === 'Enter') { e.preventDefault(); pick(selected); } };
+}
+function search(q) {
+  const w = q.toLowerCase().split(/\s+/).filter(Boolean), matches = t => w.every(x => t.toLowerCase().includes(x));
+  const s = [...waitingPanes(), ...order.filter(id => panes[id].state !== 'waiting')].filter(id => matches(panes[id].name + ' ' + stateText(panes[id]))).map(id => ({ group: 'Terminals', html: `${pixelIcon(id)}<span>${esc(panes[id].name)}</span>${glyph(panes[id].state)}<kbd class="num">${esc(stateText(panes[id]))}</kbd>`, run: () => focusPane(id) }));
+  const b = Object.entries(COMMANDS).filter(([, x]) => !x.silent && (!x.available || x.available()) && matches(x.label)).map(([k, x]) => ({ group: 'Befehle', html: `${ic(x.icon)}<span>${x.label}</span><kbd>${keysLabel(k)}</kbd>`, run: x.run }));
+  const p = profiles.filter(x => matches('Profil ' + x.name)).map(x => ({ group: 'Profile', html: `${ic('layout-panel-left')}<span>${esc(x.name)}</span><kbd>Layout</kbd>`, run: () => loadProfile(x.name) }));
+  hits = [...s, ...p, ...b]; let g = '';
+  $('#hits').innerHTML = hits.map((t, i) => `${t.group !== g ? `<h3>${g = t.group}</h3>` : ''}<button class="item" role="option" tabindex="-1" data-index="${i}" aria-selected="${i === selected}">${t.html}</button>`).join('') || '<p class="empty">Nichts gefunden</p>';
+  drawIcons(); $('#hits [aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
+}
+function pick(i) { const t = hits[i]; $('#palette').close(); t?.run(); }
+$('#palette').addEventListener('click', e => { if (e.target === $('#palette')) return $('#palette').close(); const i = e.target.closest('[data-index]'); if (i) pick(+i.dataset.index); });
+$('#palette').addEventListener('pointermove', e => { const i = e.target.closest('[data-index]'); if (i && +i.dataset.index !== selected) { selected = +i.dataset.index; $$('#hits [data-index]').forEach(x => x.setAttribute('aria-selected', +x.dataset.index === selected)); } });
+$('#palette').addEventListener('close', () => focusTerminal(active));
+
+/* ---------- Menus ---------- */
+const seg = (k, l) => `<div class="seg" role="group">${l.map(([v, t]) => `<button data-setting="${k}" data-value="${v}" aria-pressed="${String(settings[k]) === String(v)}">${t}</button>`).join('')}</div>`;
+const stepper = (k, text, value) => `<div class="item"><span>${text}</span><div class="seg"><button data-step="${k}" data-delta="-1" aria-label="${text} kleiner">${ic('minus', 'sm')}</button><output class="num">${value}</output><button data-step="${k}" data-delta="1" aria-label="${text} größer">${ic('plus', 'sm')}</button></div></div>`;
+const checkItem = (k, t) => `<button class="item" data-toggle="${k}" role="menuitemcheckbox" aria-checked="${settings[k]}"><span>${t}</span>${settings[k] ? ic('check') : ''}</button>`;
+const commandItem = (b, t, on) => `<button class="item" data-cmd="${b}">${ic(COMMANDS[b].icon)}<span>${t || COMMANDS[b].label}</span>${on ? ic('check') : `<kbd>${keysLabel(b)}</kbd>`}</button>`;
+const avatarPicker = () => `<h3>Beobachter-Katze und Freunde<span>${avatarName()}</span></h3><div class="avatars" role="radiogroup" aria-label="Avatar">${AVATARS.list.map(a => `<button role="radio" data-pick-avatar="${a.id}" aria-checked="${a.id === settings.avatar}" aria-label="${a.name}, ${a.kind}" data-tip="${a.name}" data-tip2="${a.motto}">${avatarCanvas(24, a.id)}</button>`).join('')}</div>${checkItem('avatarColored', 'Dezent farbig')}${checkItem('avatarMoves', 'Bewegt sich')}`;
+let addingProfile = false;
+function layoutMenu() {
+  const z = (b, t, kind) => `<button class="item" data-cmd="${b}">${ic(COMMANDS[b].icon)}<span>${t}</span><kbd class="num">${order.length ? sizeTextFor(kind) : ''}</kbd>${layout === kind ? ic('check') : '<i class="slot"></i>'}</button>`;
+  return `<h3>Aufteilung<em>Zeichen × Zeilen</em></h3>${z('layoutGrid', 'Raster', 'grid')}${z('layoutMain', 'Aktives groß', 'main')}${z('layoutColumns', 'Spalten', 'columns')}${z('layoutRows', 'Zeilen', 'rows')}<hr>${commandItem('maximize', maximized ? 'Zurück zum Layout' : 'Aktives maximieren')}${commandItem('layoutBack')}<hr>
+    <h3>Eigene Profile</h3>${profiles.map(p => `<div class="item profile"><button data-load-profile="${esc(p.name)}">${esc(p.name)}</button><button class="icon-btn small" data-delete-profile="${esc(p.name)}" data-tip="Profil löschen" aria-label="Profil ${esc(p.name)} löschen">${ic('x', 'sm')}</button></div>`).join('')}
+    ${addingProfile ? `<form class="item profile-form"><input id="profileName" maxlength="40" placeholder="Name, dann Enter" aria-label="Name des Profils" autocomplete="off"></form>` : `<button class="item" data-new-profile>${ic('plus')}<span>Dieses Layout speichern</span></button>`}`;
+}
+const MENUS = {
+  settingsMenu: () => `${stepper('fontSize', 'Terminalschrift', settings.fontSize + ' px')}${stepper('ui', 'Oberfläche', Math.round(settings.ui * 100) + ' %')}<hr>
+    <h3>Seitenleiste</h3><div class="item">${seg('sidebar', [['full', 'Breit'], ['icons', 'Schmal'], ['off', 'Aus']])}</div>
+    <h3>Fußzeile im Claude-Fenster</h3>${checkItem('showBranch', 'Branch')}${checkItem('showChanges', 'Änderungen')}${checkItem('showModel', 'Modell')}${checkItem('showContext', 'Kontext')}<hr>
+    <h3>Pixelzeichen</h3><div class="item">${seg('pixelIcons', [['mono', 'Grau'], ['muted', 'Matt'], ['color', 'Farbig'], ['off', 'Aus']])}</div><hr>
+    ${avatarPicker()}<hr>${checkItem('dimIdle', 'Ruhende Terminals abdunkeln')}${commandItem('focusMode', null, focusMode)}${commandItem('palette')}`,
+  layoutMenu: layoutMenu
+};
+function renderMenu(m) { const o = m.scrollTop; m.innerHTML = MENUS[m.id](); m.scrollTop = o; drawAvatars(); }
+const MENU_BUTTON = { settingsMenu: '[data-cmd="settings"]', layoutMenu: '[data-cmd="layout"]' };
+$$('.menu').forEach(m => {
+  m.addEventListener('beforetoggle', e => { const q = $('#topbar ' + MENU_BUTTON[m.id]); q?.setAttribute('aria-expanded', e.newState === 'open'); if (e.newState !== 'open' || !q) return; renderMenu(m); const r = q.getBoundingClientRect(); m.style.top = r.bottom + 4 + 'px'; m.style.right = Math.max(8, innerWidth - r.right) + 'px'; });
+  m.addEventListener('toggle', e => { if (e.newState === 'closed') { addingProfile = false; if (!$('dialog[open]')) focusTerminal(active); } });
+  m.addEventListener('click', e => {
+    const q = s => e.target.closest(s); let x;
+    if (m.id === 'layoutMenu') {
+      if (x = q('[data-load-profile]')) { m.hidePopover(); return loadProfile(x.dataset.loadProfile); } if (x = q('[data-delete-profile]')) { deleteProfile(x.dataset.deleteProfile); return renderMenu(m); }
+      if (q('[data-new-profile]')) { addingProfile = true; renderMenu(m); const i = $('#profileName'); i.focus(); i.form.onsubmit = ev => { ev.preventDefault(); saveProfile(i.value); m.hidePopover(); }; return; }
+    }
+    if (x = q('[data-pick-avatar]')) updateSettings({ avatar: x.dataset.pickAvatar });
+    else if (x = q('[data-step]')) { const d = +x.dataset.delta; updateSettings(x.dataset.step === 'ui' ? { ui: UI_SCALES[clamp(UI_SCALES.indexOf(settings.ui) + d, 0, UI_SCALES.length - 1)] } : { fontSize: clamp(settings.fontSize + d, 11, 24) }); }
+    else if (x = q('[data-setting]')) updateSettings({ [x.dataset.setting]: x.dataset.value });
+    else if (x = q('[data-toggle]')) updateSettings({ [x.dataset.toggle]: !settings[x.dataset.toggle] });
+    else if (x = q('[data-cmd]')) { m.hidePopover(); return COMMANDS[x.dataset.cmd].run(); } else return;
+    renderMenu(m); const r = $('#topbar ' + MENU_BUTTON[m.id])?.getBoundingClientRect(); if (r) m.style.top = r.bottom + 4 + 'px';
+  });
+  m.addEventListener('keydown', e => { const d = { ArrowDown: 1, ArrowUp: -1 }[e.key]; if (!d || e.target.matches('input')) return; e.preventDefault(); const l = [...m.querySelectorAll('button')]; l[(l.indexOf(document.activeElement) + d + l.length) % l.length].focus(); });
+});
+let toastTimer;
+function toast(t) { const m = $('#toast'); clearTimeout(toastTimer); m.innerHTML = `<span>${esc(t)}</span>`; if (!m.matches(':popover-open')) m.showPopover(); toastTimer = setTimeout(() => m.hidePopover(), 3200); }
+
+/* ---------- Tooltips ---------- */
+let tipTimer, tipLast = 0;
+const NO_SHORTCUT = ['closeObserver', 'choose', 'close'];
+function showTip(k) {
+  const t = $('#tip'), b = k.dataset.cmd, s = b && COMMANDS[b] && !NO_SHORTCUT.includes(b) && !k.closest('dialog') ? keysLabel(b) : ''; const second = k.dataset.tip2; t.classList.toggle('long', !!second); t.innerHTML = `<div><span>${esc(k.dataset.tip)}</span>${s ? `<kbd>${s}</kbd>` : ''}</div>${second ? `<small>${esc(second)}</small>` : ''}`; t.showPopover();
+  const r = k.getBoundingClientRect(), q = t.getBoundingClientRect(), sideways = k.closest('.sidebar'); t.style.left = (sideways ? $('#sidebar').getBoundingClientRect().right + 8 : clamp(r.left + r.width / 2 - q.width / 2, 6, innerWidth - q.width - 6)) + 'px'; t.style.top = (sideways ? r.top + r.height / 2 - q.height / 2 : r.bottom + 6 + q.height > innerHeight ? r.top - q.height - 6 : r.bottom + 6) + 'px';
+}
+function hideTip() { clearTimeout(tipTimer); if ($('#tip').matches(':popover-open')) { $('#tip').hidePopover(); tipLast = Date.now(); } }
+const tipNeeded = k => k.isConnected && !(k.matches('.session') && sidebarMode() !== 'icons' && k.querySelector('.name').scrollHeight <= k.querySelector('.name').clientHeight + 1);
+addEventListener('pointerover', e => { const k = e.target.closest?.('[data-tip]'); hideTip(); if (k && !e.buttons) tipTimer = setTimeout(() => tipNeeded(k) && showTip(k), Date.now() - tipLast < 300 ? 0 : 450); });
+addEventListener('pointerdown', hideTip, true); addEventListener('blur', hideTip); document.addEventListener('mouseleave', hideTip); document.addEventListener('visibilitychange', hideTip);
+addEventListener('focusin', e => { hideTip(); if (e.target.matches('[data-tip]:focus-visible')) tipTimer = setTimeout(() => tipNeeded(e.target) && showTip(e.target), 300); });

@@ -1,0 +1,136 @@
+'use strict';
+/* The real terminals: one PTY per pane, shell setup, clean environment, bundled output. */
+const pty = require('node-pty');
+const fs = require('node:fs');
+const path = require('node:path');
+const { execFile, execFileSync } = require('node:child_process');
+const { branchOf } = require('./git');
+
+const WIN = process.platform === 'win32';
+/* inherited from a surrounding Claude session: must not reach the new shell */
+const INHERITED = /^(CLAUDECODE|CLAUDE_CODE_.*|CLAUDE_AGENT_SDK_.*|CLAUDE_PROJECT_DIR|CLAUDE_ENV_FILE|ELECTRON_RUN_AS_NODE|ELECTRON_NO_ATTACH_CONSOLE)$/i;
+const FLUSH_MS = 8, HIGH_WATER = 256 * 1024, LOW_WATER = 64 * 1024; /* back pressure: from HIGH_WATER unacknowledged characters on, the PTY is paused */
+const GUARD_MS = 1200, LOCK_MS = 500;
+/* Complete replies of the terminal: device queries, cursor position, mode, focus, OSC and DCS. Everything else is user input. */
+const TERMINAL_REPLY = /^(\x1b\[(\?[\d;]*c|>[\d;]*c|\d+;\d+R|\?\d+;\d+\$y|[IO])|\x1bP[^\r\n\x1b]{0,200}\x1b\\|\x1b\][^\r\n\x07\x1b]{0,200}(\x07|\x1b\\))$/;
+
+function findInPath(name) {
+  for (const d of (process.env.PATH || '').split(path.delimiter)) { const p = path.join(d, name); try { if (fs.statSync(p).isFile()) return p; } catch {} }
+  return null;
+}
+function windowsShell() {
+  return findInPath('pwsh.exe') || path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+}
+/* The function claude calls the real executable with our settings file. That way a claude typed by hand reports too. */
+const PS_CWD = `$global:__tk = $env:TERMINAL_OSC; Remove-Item Env:TERMINAL_OSC -ErrorAction SilentlyContinue; function global:__tReport { try { $p = $ExecutionContext.SessionState.Path.CurrentFileSystemLocation.ProviderPath; if ($p -and $global:__tk) { [Console]::Out.Write("$([char]27)]7777;$($global:__tk);$([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($p)))$([char]7)") } } catch {} }; $global:__tOrig = $function:prompt; function global:prompt { $r = & $global:__tOrig; __tReport; $r }; `;
+const PS_FUNCTION = PS_CWD + `function claude { __tReport; $c = Get-Command claude -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1; if (-not $c) { Write-Host 'claude wurde nicht gefunden.'; return }; & $c.Source --settings $env:TERMINAL_SETTINGS @args }`;
+
+class Sessions {
+  constructor(shellDir, send, onEnd) {
+    this.shellDir = shellDir; this.send = send; this.onEnd = onEnd; this.list = new Map(); this.onAnswer = null; this.alive = new Set(); this.ending = new Set();
+    /* The quiet period of the typing guard runs out even when nothing more comes in */
+    setInterval(() => { for (const [id, e] of this.list) if (e.guard && Date.now() - e.lastAttempt >= GUARD_MS) this.setGuard(id, e, false); }, 100).unref();
+  }
+  setGuard(id, e, on) { if (e.guard !== on) { e.guard = on; if (!on) this.hint(id, e, false); } }
+  hint(id, e, on) { if (e.hint !== on) { e.hint = on; this.send('guard', id, on); } }
+  /* All input to the PTY goes through here. While the guard is on, only replies of the terminal itself get through.
+     Keys that were held back extend the quiet period and are never sent later. */
+  input(id, d, byUser) {
+    const e = this.list.get(id); if (!e) return false; const now = Date.now();
+    if (!byUser && !TERMINAL_REPLY.test(d)) byUser = true; /* only what looks like a complete reply counts as one */
+    if (e.guard && now - e.lastAttempt < GUARD_MS) { if (!byUser) { e.pty.write(d); return true; } e.lastAttempt = now; this.hint(id, e, true); return false; }
+    if (e.guard) this.setGuard(id, e, false);
+    if (byUser) { e.lastInput = now; if (/^(\r|[1-9]|\x1b)$/.test(d)) this.onAnswer?.(id); }
+    e.pty.write(d); return true;
+  }
+  /* An approval or question has opened. Called before the HTTP answer goes out to Claude.
+     For at least LOCK_MS no user input gets through, even if nothing was typed before. */
+  approval(id) {
+    const e = this.list.get(id); if (!e) return; const now = Date.now();
+    e.lastAttempt = Math.max(e.lastAttempt, e.lastInput, now - GUARD_MS + LOCK_MS); e.guard = true; /* never shorter than a quiet period already running, not even after keys were held back */
+    if (now - e.lastInput < GUARD_MS) this.hint(id, e, true);
+  }
+  environment(id, hooks, settings) {
+    const env = {};
+    for (const [k, v] of Object.entries(process.env)) if (!INHERITED.test(k) && v !== undefined) env[k] = v;
+    return Object.assign(env, {
+      TERM: 'xterm-256color', COLORTERM: 'truecolor', TERM_PROGRAM: 'terminal-app', TERM_PROGRAM_VERSION: '0.2.0',
+      TERMINAL_PANE: id, TERMINAL_OSC: hooks.oscOf(id), TERMINAL_HOOK_TOKEN: hooks.tokenOf(id), TERMINAL_HOOK_URL: `${hooks.base}/h/${id}/`, TERMINAL_SETTINGS: settings
+    });
+  }
+  /* Executable and arguments of the shell. Untested on macOS. */
+  shell(kind) {
+    if (WIN) {
+      const script = PS_FUNCTION + (kind === 'claude' ? '; claude' : '');
+      return { file: windowsShell(), args: ['-NoLogo', '-NoExit', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], env: {} };
+    }
+    const sh = process.env.SHELL || '/bin/zsh', cwdHook = '__t_key="$TERMINAL_OSC"; unset TERMINAL_OSC; __t_report() { printf \'\\033]7777;%s;%s\\007\' "$__t_key" "$(printf %s "$PWD" | base64 | tr -d \'\\n\')"; }; ' + (/zsh$/.test(process.env.SHELL || '/bin/zsh') ? 'precmd_functions+=(__t_report); ' : 'PROMPT_COMMAND="__t_report${PROMPT_COMMAND:+;$PROMPT_COMMAND}"; '), /* macOS and Linux: untested */
+      fn = cwdHook + '\nclaude() { __t_report; command claude --settings "$TERMINAL_SETTINGS" "$@"; }', start = kind === 'claude' ? '\nclaude\n' : '\n';
+    fs.mkdirSync(this.shellDir, { recursive: true });
+    if (/zsh$/.test(sh)) {
+      fs.writeFileSync(path.join(this.shellDir, '.zshrc'), `ZDOTDIR="$HOME"\n[ -f "$HOME/.zshrc" ] && source "$HOME/.zshrc"\n${fn}${start}`);
+      return { file: sh, args: ['-l'], env: { ZDOTDIR: this.shellDir } };
+    }
+    const rc = path.join(this.shellDir, 'bashrc'); fs.writeFileSync(rc, `[ -f "$HOME/.bashrc" ] && source "$HOME/.bashrc"\n${fn}${start}`);
+    return { file: sh, args: ['--rcfile', rc, '-i'], env: {} };
+  }
+  start(id, { folder, kind, cols, rows }, hooks, settings) {
+    let st; try { st = fs.statSync(folder); } catch {}
+    if (!st || !st.isDirectory()) return { ok: false, error: 'Der Ordner ist nicht mehr da.' };
+    const s = this.shell(kind);
+    let p; try {
+      p = pty.spawn(s.file, s.args, { name: 'xterm-256color', cols: cols, rows: rows, cwd: folder, env: { ...this.environment(id, hooks, settings), ...s.env }, useConpty: true });
+    } catch (e) { return { ok: false, error: 'Die Shell ließ sich nicht starten: ' + e.message }; }
+    let markEnded; const e = { ended: new Promise(ok => { markEnded = ok; }), markEnded: () => markEnded(), done: false, pty: p, buffer: '', timer: null, closed: false, pending: 0, paused: false, lastInput: 0, lastAttempt: 0, guard: false, hint: false };
+    const flush = () => { e.timer = null; if (e.buffer) { const d = e.buffer; e.buffer = ''; e.pending += d.length; this.send('data', id, d); if (e.pending > HIGH_WATER && !e.paused) { e.paused = true; try { p.pause(); } catch {} } } };
+    p.onData(d => { e.buffer += d; if (!e.timer) e.timer = setTimeout(flush, FLUSH_MS); });
+    p.onExit(({ exitCode }) => { e.done = true; this.alive.delete(e); e.markEnded(); clearTimeout(e.timer); flush(); if (this.list.get(id) === e) { this.list.delete(id); this.onEnd(id, exitCode); } });
+    this.list.set(id, e);
+    return { ok: true, pid: p.pid };
+  }
+  resize(id, c, r) { try { this.list.get(id)?.pty.resize(c, r); } catch {} }
+  has(id) { return this.list.has(id); }
+  /* The interface has processed n characters: once there is room again, the PTY continues */
+  ack(id, n) { const e = this.list.get(id); if (!e) return; e.pending = Math.max(0, e.pending - n); if (e.paused && e.pending < LOW_WATER) { e.paused = false; try { e.pty.resume(); } catch {} } }
+  /* Is something still running in the shell? Then a child process hangs off it. */
+  isRunning(id) {
+    const e = this.list.get(id); if (!e) return Promise.resolve(false);
+    /* null means unknown. The interface then asks rather than ending silently. */
+    return new Promise(ok => {
+      if (WIN) execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `(Get-CimInstance Win32_Process -Filter 'ParentProcessId=${e.pty.pid}' | Measure-Object).Count`], { windowsHide: true, timeout: 8000 }, (err, out) => { const n = Number(String(out).trim()); ok(err || !Number.isInteger(n) ? null : n > 0); });
+      else execFile('pgrep', ['-P', String(e.pty.pid)], { timeout: 3000 }, (err, out) => ok(err ? (err.code === 1 ? false : null) : String(out).trim().length > 0));
+    });
+  }
+  /* End the process tree. Windows: taskkill /T, otherwise children such as claude.exe stay behind. Resolves once the shell is gone (onExit, 3 s limit). */
+  end(id) { const e = this.list.get(id); if (!e) return Promise.resolve(); this.list.delete(id); clearTimeout(e.timer); return this.endGroup([e]); }
+  /* When the app quits: all at once (one taskkill with all PIDs), then wait for every onExit together. node-pty 1.2.0-beta.19 copes with that, 1.1.0 crashed.
+     Panes that are just being closed one by one are included: the app waits for them too. */
+  endAll() { const all = [...this.list.values()]; for (const e of all) clearTimeout(e.timer); this.list.clear(); return Promise.all([this.endGroup(all), ...this.ending]); }
+  endGroup(entries) {
+    if (!entries.length) return Promise.resolve();
+    const p = this.runEndGroup(entries); this.ending.add(p); const drop = () => this.ending.delete(p); p.then(drop, drop); return p;
+  }
+  async runEndGroup(entries) {
+    for (const e of entries) this.alive.add(e);
+    /* the whole tree first: once the shell is gone, its children (claude.exe, ping.exe) can no longer be found */
+    if (WIN) await this.taskkill(entries);
+    for (const e of entries) { try { e.pty.kill(); } catch {} if (!WIN) { try { process.kill(-e.pty.pid, 'SIGKILL'); } catch {} } }
+    await Promise.race([Promise.all(entries.map(e => e.ended)), new Promise(ok => setTimeout(ok, 3000).unref())]);
+    await this.endRest(entries);
+  }
+  taskkill(entries) { return new Promise(ok => { try { execFile('taskkill', [...entries.flatMap(e => ['/PID', String(e.pty.pid)]), '/T', '/F'], { windowsHide: true, timeout: 8000 }, () => ok()); } catch { ok(); } }); }
+  /* Last resort: end whatever of this group is still alive after the time limit, with one shared, non-blocking call */
+  async endRest(entries) {
+    const rest = entries.filter(e => !e.done); if (!rest.length) return;
+    if (WIN) await this.taskkill(rest);
+    for (const e of rest) { try { e.pty.kill(); } catch {} }
+  }
+  /* Only at the very end of the process (process.on('exit')), where nothing asynchronous can run any more: the rest one after another, blocking */
+  endRestSync() {
+    for (const e of [...this.alive]) { if (e.done) continue; try { if (WIN) execFileSync('taskkill', ['/PID', String(e.pty.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore', timeout: 5000 }); } catch {} try { e.pty.kill(); } catch {} }
+  }
+  ids() { return [...this.list.keys()]; }
+  pids() { return [...this.list.values()].map(e => e.pty.pid); }
+}
+
+module.exports = { Sessions, branchOf, PS_CWD };

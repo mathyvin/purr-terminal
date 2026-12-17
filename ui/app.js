@@ -1,0 +1,46 @@
+'use strict';
+/* Assembly and start. */
+function renderActive() { for (const id in el) el[id].classList.toggle('active', id === active); $$('.session').forEach(x => { x.classList.toggle('selected', x.dataset.id === active); x.toggleAttribute('aria-current', x.dataset.id === active); }); }
+function renderAll() {
+  document.body.classList.toggle('focus-mode', focusMode); renderObserverPane(); renderSidebar(); Object.keys(el).forEach(updatePane); renderTopbar(); renderEmpty(); arrange(); save();
+}
+/* One pixel of an icon always covers whole device pixels, otherwise they come out unevenly wide */
+const pixelSize = size => { const d = devicePixelRatio || 1; return Math.max(1, Math.round(size * settings.ui * d / 12)) * 12 / d; };
+function applySettings() {
+  const r = document.documentElement.style; r.setProperty('--s', settings.ui); r.setProperty('--fs-terminal', settings.fontSize + 'px');
+  r.setProperty('--px-large', pixelSize(24) + 'px'); r.setProperty('--px-small', pixelSize(12) + 'px'); applyWidths(); measureFont();
+  document.body.classList.toggle('icons-off', settings.pixelIcons === 'off'); document.body.classList.toggle('calm', settings.dimIdle); document.body.classList.toggle('mac', platform === 'darwin');
+  bridge.titleBarHeight(40 * settings.ui); applyOptions(); renderAll();
+}
+/* The time spent in a state keeps counting */
+setInterval(() => { for (const id of order) { const f = panes[id]; if (f.state === 'ready') continue; const e = el[id]?.querySelector('.duration'); if (e) e.textContent = ' · ' + durationOf(f); } if (observerOpen) renderObserver(); renderSidebar(); }, 15000);
+new ResizeObserver(() => arrange(true)).observe($('#stage')); addEventListener('resize', () => { renderSidebar(); fitAll(); });
+document.fonts.ready.then(() => { measureFont(); applyOptions(); });
+
+/* Closing the app window: if something is still running in terminals, the app asks */
+bridge.onCloseRequest(async () => {
+  bridge.closeAlive(); saveNow(); if ($('#ask').open) return; /* save right away: the check below takes time, and every change should already be on disk */
+  const l = await Promise.all(order.map(id => panes[id]?.alive === false ? false : bridge.isRunning(id))), n = l.filter(x => x !== false).length; let ok = true;
+  if (n) ok = await ask({ title: 'Terminal beenden?', text: `${n === 1 ? 'In einem Terminal läuft' : `In ${n} Terminals läuft`} noch etwas. Beim Beenden wird alles darin geschlossen.`, yes: 'Beenden', no: 'Abbrechen' });
+  if (ok) await saveNow(); bridge.closeAnswer(ok);
+});
+
+async function start() {
+  limits = (await bridge.limits()) || {}; platform = await bridge.platform(); document.body.classList.toggle('mac', platform === 'darwin');
+  const z = await bridge.loadState();
+  if (z && z.v === 1) {
+    settings = { ...DEFAULTS, ...z.settings }; recent = Array.isArray(z.recent) ? z.recent.filter(x => typeof x === 'string').slice(0, 8) : []; profiles = Array.isArray(z.profiles) ? z.profiles : [];
+    counter = Number.isInteger(z.counter) ? z.counter : 0;
+    const ok = (z.order || []).filter(id => /^w\d+$/.test(id) && z.panes?.[id] && typeof z.panes[id].folder === 'string' && ['claude', 'terminal'].includes(z.panes[id].kind));
+    ok.forEach(id => { const { folder, kind } = z.panes[id], project = typeof z.panes[id].project === 'string' ? z.panes[id].project : folder; panes[id] = { id, folder, project, kind, name: projectName(project), icon: iconFor(project), state: 'ready', since: Date.now(), agents: 0, branch: '', model: '', context: null, changes: null, alive: true }; });
+    counter = Math.max(counter, ...ok.map(id => +id.slice(1))); /* never hand out a number that a pane already has */
+    order = ok; tree = z.tree && isValidTree(z.tree, ok) && ids(z.tree).length === ok.length ? z.tree : ok.length ? buildLayout('grid', ok, ok[0], 1200, 800) : null; layout = z.layout || null;
+    active = ok.includes(z.active) ? z.active : ok[0] || null;
+  }
+  order.forEach(buildPane); applySettings(); loading = false; arrange(true);
+  await nextFrame(); arrange(true);
+  /* Each start is guarded on its own: a closed or faulty pane does not hold up the others */
+  for (const id of [...order]) { if (!panes[id]) continue; try { if (await startTerm(id) && panes[id]) loadBranch(id); } catch (e) { console.error('Start von ' + id + ' fehlgeschlagen', e); } }
+  if (active && panes[active] && !$('dialog[open]')) focusTerminal(active); save();
+}
+start();

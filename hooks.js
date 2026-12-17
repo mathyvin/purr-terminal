@@ -1,0 +1,177 @@
+'use strict';
+/* Receives the Claude Code hooks: local HTTP server, one settings file and one token per pane, state machine.
+   The server always answers at once with an empty 200, so Claude never waits and never gets a decision from us. */
+const http = require('node:http');
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
+const { findStatusLine, gitBash } = require('./statusline');
+
+/* According to the docs SessionStart has no HTTP hooks, that is why it is missing here. */
+const EVENTS = ['UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'PermissionRequest', 'Notification',
+  'Stop', 'StopFailure', 'Interrupt', 'SubagentStart', 'SubagentStop', 'SessionEnd'];
+const MAX_BODY = 1024 * 1024;
+const NOTIFY_CALLS = new Set(['permission_prompt', 'elicitation_dialog', 'elicitation_url_dialog']);
+
+const initialState = () => ({ state: 'ready', since: Date.now(), agents: [], pending: [] });
+const isText = v => typeof v === 'string' && v.length > 0 && v.length < 200;
+const agentOf = d => isText(d.agent_id) ? d.agent_id : '';
+/* PermissionRequest has no tool_use_id. Events that belong together are recognized by agent, tool and input. The whole input goes into the key (as a hash), not just its beginning. */
+function requestKey(d) {
+  let input = ''; try { input = crypto.createHash('sha256').update(JSON.stringify(d.tool_input ?? null) ?? 'null').digest('hex'); } catch {}
+  return agentOf(d) + '|' + (isText(d.tool_name) ? d.tool_name : '') + '|' + input;
+}
+
+/* Pure mapping event -> state, separate from the server so it can be tested on its own.
+   Pending approvals are kept in a list: only when none is left does "waiting" become "working" again. */
+function transition(prev, event, data = {}, now = Date.now()) {
+  const f = { ...prev, agents: [...prev.agents], pending: [...prev.pending] }, agent = agentOf(data);
+  const setState = z => { if (f.state !== z) { f.state = z; f.since = now; } };
+  /* An event from a subagent only clears that agent's approvals */
+  const settle = z => { f.pending = agent ? f.pending.filter(o => o.agent !== agent) : []; setState(f.pending.length ? 'waiting' : z); };
+  switch (event) {
+    case 'UserPromptSubmit': settle('working'); break;
+    case 'PreToolUse': if (!f.pending.length) setState('working'); break; /* it fires before the approval, after that it must not overwrite it */
+    case 'PostToolUse': case 'PostToolUseFailure': { const i = f.pending.findIndex(o => o.k === requestKey(data)); if (i >= 0) f.pending.splice(i, 1); if (!f.pending.length) setState('working'); break; }
+    case 'PermissionRequest': { /* identical parallel requests count separately, a provisional entry from Notification is replaced */
+      const v = f.pending.findIndex(o => o.provisional); if (v >= 0) f.pending.splice(v, 1);
+      f.pending.push({ k: requestKey(data), agent }); setState('waiting'); break; }
+    case 'Notification': if (NOTIFY_CALLS.has(data.notification_type)) { if (!f.pending.length) f.pending.push({ k: 'n:' + data.notification_type, agent: '', provisional: true }); setState('waiting'); } break;
+    case 'Stop': settle('done'); break;
+    case 'StopFailure': settle(data.error === 'rate_limit' ? 'limit' : 'error'); break; /* usage limit reached, ends with the next UserPromptSubmit */
+    case 'Interrupt': settle('ready'); break;
+    case 'SubagentStart': if (isText(data.agent_id) && !f.agents.includes(data.agent_id)) f.agents.push(data.agent_id); break;
+    case 'SubagentStop': { /* this agent's pending approvals are settled too */
+      const i = isText(data.agent_id) ? f.agents.indexOf(data.agent_id) : -1; if (i >= 0) f.agents.splice(i, 1);
+      if (agent) { const n = f.pending.length; f.pending = f.pending.filter(o => o.agent !== agent); if (n && !f.pending.length && f.state === 'waiting') setState('working'); }
+      break; }
+    case 'SessionEnd': f.pending = []; f.agents = []; setState('ready'); break;
+  }
+  return f;
+}
+/* Checks the status line report. Nothing of it is passed on unchecked, nonsense becomes null. */
+const intIn = (v, a, b) => typeof v === 'number' && Number.isFinite(v) && Number.isInteger(v) && v >= a && v <= b ? v : null;
+const percent = v => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 100 ? v : null;
+const HORIZON = { fiveHour: 12 * 3600, week: 9 * 86400 };
+function checkLimit(l, kind, now) {
+  if (!l || typeof l !== 'object') return null; const pct = percent(l.pct), r = typeof l.resets === 'number' && Number.isFinite(l.resets) ? Math.floor(l.resets) : null;
+  const s = Math.floor(now / 1000); if (pct === null || r === null || r < s - 86400 || r > s + HORIZON[kind]) return null; return { pct, resets: r };
+}
+function checkStatus(b, now = Date.now()) {
+  const o = b && typeof b === 'object' && !Array.isArray(b) ? b : {}; let model = null;
+  if (typeof o.model === 'string') { const t = o.model.replace(/[\u0000-\u001f\u007f]/g, '').trim(); if (t.length >= 1 && t.length <= 40) model = t; }
+  const k = o.context && typeof o.context === 'object' ? o.context : {}, pct = percent(k.pct);
+  const sessionId = typeof o.sessionId === 'string' && o.sessionId.length > 0 && o.sessionId.length <= 200 ? o.sessionId : null;
+  return { ...(sessionId ? { sessionId } : {}), model, context: pct === null ? null : { pct, tokens: intIn(k.tokens, 0, 1e8), size: intIn(k.size, 1000, 1e8) }, fiveHour: checkLimit(o.fiveHour, 'fiveHour', now), week: checkLimit(o.week, 'week', now) };
+}
+
+/* Does the event call for the user's attention? Then the typing guard applies, even if an approval was already pending. */
+const callsUser = (e, d) => e === 'PermissionRequest' || (e === 'Notification' && NOTIFY_CALLS.has(d.notification_type));
+
+/* The statusLine command: electron.exe as node for this call only. On Windows Claude Code runs it with Git Bash if installed, otherwise with PowerShell. */
+function statusLineCommand(exe = process.execPath) {
+  const script = path.join(__dirname, 'statusline.js');
+  if (process.platform === 'win32' && !gitBash()) { const q = t => "'" + t.replace(/'/g, "''") + "'"; return `$env:ELECTRON_RUN_AS_NODE='1'; & ${q(exe)} ${q(script)}`; }
+  const q = t => "'" + t.replace(/\\/g, '/').replace(/'/g, "'\\''") + "'"; /* Git Bash and macOS: single quotes, forward slashes */
+  return `ELECTRON_RUN_AS_NODE=1 ${q(exe)} ${q(script)}`;
+}
+
+class HookServer {
+  constructor(folder, onChange) {
+    this.folder = folder; this.onChange = onChange;
+    this.states = new Map(); this.tokens = new Map(); this.port = 0;
+    this.osc = new Map(); this.values = new Map(); this.limits = {}; this.onEvent = null; this.onValues = null; this.onLimits = null; this.limitsSentAt = 0; /* display data from the status line */
+    this.endedSessions = new Map(); this.sessionOf = new Map(); /* per pane: sessions that are over, and the one reported last */
+    fs.mkdirSync(folder, { recursive: true });
+    this.server = http.createServer((q, a) => { try { this.handle(q, a); } catch { try { a.headersSent || (a.writeHead(500, { 'Content-Length': 0 }), a.end()); } catch {} } });
+    this.server.requestTimeout = 5000; this.server.headersTimeout = 5000;
+  }
+  start() {
+    return new Promise((ok, fail) => { this.server.once('error', fail); this.server.listen(0, '127.0.0.1', () => { this.port = this.server.address().port; ok(); }); });
+  }
+  get base() { return `http://127.0.0.1:${this.port}`; }
+  fileFor(id) { return path.join(this.folder, id + '.json'); }
+  tokenOf(id) { return this.tokens.get(id); }
+  /* Creates state, token and settings file for a pane. The file holds no token, only the name of the environment variable. */
+  register(id, folder) {
+    this.osc.set(id, crypto.randomBytes(16).toString('hex')); this.states.set(id, initialState()); this.tokens.set(id, crypto.randomBytes(24).toString('hex'));
+    const hooks = Object.fromEntries(EVENTS.map(e => [e, [{ hooks: [{ type: 'http', url: `${this.base}/h/${id}/${e}`, timeout: 5,
+      headers: { 'X-Terminal-Token': '$TERMINAL_HOOK_TOKEN' }, allowedEnvVars: ['TERMINAL_HOOK_TOKEN'] }] }]]));
+    /* The status line calls our script, which then runs the user's own. The user's padding and refreshInterval are kept. */
+    const own = findStatusLine(folder), statusLine = { type: 'command', command: statusLineCommand() };
+    for (const k of ['padding', 'refreshInterval']) if (typeof own?.[k] === 'number') statusLine[k] = own[k];
+    fs.writeFileSync(this.fileFor(id), JSON.stringify({ hooks, statusLine }, null, 2));
+    return this.fileFor(id);
+  }
+  oscOf(id) { return this.osc.get(id); }
+  /* Each step is guarded on its own: an error in one must not keep the settings file from being removed */
+  remove(id) { for (const step of [() => fs.rmSync(this.fileFor(id), { force: true }), () => this.clearValues(id), () => this.osc.delete(id), () => this.states.delete(id), () => this.tokens.delete(id), () => this.endedSessions.delete(id), () => this.sessionOf.delete(id)]) { try { step(); } catch {} } }
+  clearValues(id) { if (this.values.delete(id)) this.onValues?.(id, null); }
+  /* Take over a status line report. The context belongs to the pane, the limits to the account: the latest value wins, except one from an older period. */
+  reportStatus(id, w, now = Date.now()) {
+    if (!this.states.has(id)) return;
+    if (w.sessionId) { if (this.endedSessions.get(id)?.has(w.sessionId)) return; this.sessionOf.set(id, w.sessionId); } /* late report of a session that is over: set nothing any more */
+    const prev = this.values.get(id), next = { model: w.model ?? prev?.model ?? null, context: w.context };
+    if (JSON.stringify(prev) !== JSON.stringify(next)) { this.values.set(id, next); this.onValues?.(id, next); }
+    let important = false;
+    for (const kind of ['fiveHour', 'week']) {
+      const n = w[kind]; if (!n) continue; const a = this.limits[kind];
+      if (a && n.resets + 60 < a.resets) continue; /* comes from an older period */
+      if (a && n.resets === a.resets && n.pct <= a.pct) { if (n.pct === a.pct) a.at = now; continue; } /* same period: the higher value counts, otherwise an idle pane would report an older, lower one */
+      important = true; this.limits[kind] = { pct: n.pct, resets: n.resets, at: now };
+    }
+    if (important || now - this.limitsSentAt > 20000) { if (Object.keys(this.limits).length) { this.limitsSentAt = now; this.onLimits?.(this.limits); } }
+  }
+  receiveStatus(id, q, reply) {
+    let total = 0; const parts = [];
+    q.on('data', d => { total += d.length; if (total <= 65536) parts.push(d); });
+    q.on('error', () => reply(400));
+    q.on('end', () => { try { if (total <= 65536) this.reportStatus(id, checkStatus(JSON.parse(Buffer.concat(parts).toString('utf8')))); } catch {} reply(200); });
+  }
+  /* The session is over: later status reports with its session_id are ignored. If the event has none, the one reported last is meant. */
+  markSessionEnded(id, data) {
+    const s = isText(data.session_id) ? data.session_id : this.sessionOf.get(id); if (!s) return;
+    const m = this.endedSessions.get(id) || this.endedSessions.set(id, new Set()).get(id); m.add(s); if (m.size > 20) m.delete(m.values().next().value);
+  }
+  stateOf(id) { return this.states.get(id); }
+  /* The user answered with Enter, a digit or Esc: the oldest pending approval counts as answered. Later hooks correct this. */
+  answer(id) {
+    const prev = this.states.get(id); if (!prev || !prev.pending.length) return;
+    const next = { ...prev, pending: prev.pending.slice(1) }; if (!next.pending.length && next.state === 'waiting') { next.state = 'working'; next.since = Date.now(); }
+    this.states.set(id, next); this.onChange(id, next, { event: 'Answer', calling: false });
+  }
+  handle(q, a) {
+    const reply = code => { if (!a.headersSent) { a.writeHead(code, { 'Content-Length': 0, Connection: 'close' }); a.end(); } };
+    const m = /^\/h\/(w\d{1,6})\/([A-Za-z]{3,30})$/.exec(q.url || '');
+    if (q.method !== 'POST') { q.resume(); return reply(405); }
+    const expected = m && this.tokens.get(m[1]), given = Buffer.from(String(q.headers['x-terminal-token'] || ''));
+    if (!expected || given.length !== expected.length || !crypto.timingSafeEqual(given, Buffer.from(expected))) { q.resume(); return reply(403); }
+    if (m[2] === 'StatusLine' && this.states.has(m[1])) return this.receiveStatus(m[1], q, reply);
+    if (!this.states.has(m[1]) || !EVENTS.includes(m[2])) { q.resume(); return reply(404); }
+    let total = 0; const parts = [];
+    q.on('data', d => { total += d.length; if (total <= MAX_BODY) parts.push(d); });
+    q.on('error', () => reply(400));
+    q.on('end', () => {
+      try {
+        /* The event is already in the path, a body that is too large or broken does not change that */
+        let data = {}; if (total <= MAX_BODY) { try { data = JSON.parse(Buffer.concat(parts).toString('utf8')) || {}; } catch {} }
+        if (typeof data !== 'object' || Array.isArray(data)) data = {};
+        /* Report the state first, then answer: this way the interface already knows when the answer gets back */
+        const prev = this.states.get(m[1]), sid = isText(data.session_id) ? data.session_id : null;
+        if (m[2] === 'SessionEnd' && sid) { this.markSessionEnded(m[1], data); const current = this.sessionOf.get(m[1]); if (current && current !== sid) return reply(200); } /* end of a session other than the current one: values and state stay */
+        else if (sid && !this.endedSessions.get(m[1])?.has(sid)) this.sessionOf.set(m[1], sid); /* every event names the current session */
+        if (prev) {
+          const next = transition(prev, m[2], data), calling = callsUser(m[2], data); this.states.set(m[1], next); if (m[2] === 'SessionEnd') { this.markSessionEnded(m[1], data); this.clearValues(m[1]); this.sessionOf.delete(m[1]); } this.onEvent?.(m[1], m[2]);
+          if (calling || next.state !== prev.state || next.agents.length !== prev.agents.length || next.pending.length !== prev.pending.length) this.onChange(m[1], next, { event: m[2], calling });
+        }
+      } catch {}
+      reply(200);
+    });
+  }
+  close() {
+    for (const id of [...this.states.keys()]) this.remove(id);
+    this.server.closeAllConnections?.(); this.server.close();
+  }
+}
+
+module.exports = { HookServer, transition, initialState, EVENTS, checkStatus, statusLineCommand };

@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Terminal</title>
+<link rel="stylesheet" href="app://lib/xterm/css/xterm.css">
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="topbar" id="topbar"></header>
+<div class="main">
+  <nav class="sidebar" id="sidebar" aria-label="Terminals"></nav>
+  <main class="stage" id="stage" aria-label="Terminals"></main>
+  <aside class="observer" id="observer" hidden></aside>
+</div>
+<div id="settingsMenu" class="menu" popover></div>
+<div id="layoutMenu" class="menu" popover></div>
+<div id="toast" popover="manual" role="status"></div>
+<dialog id="palette" aria-label="Befehle und Terminals"></dialog>
+<dialog id="newDialog" aria-label="Neues Terminal"></dialog>
+<dialog id="sheet" aria-label="Noch nicht committete Änderungen"></dialog>
+<dialog id="ask" aria-label="Rückfrage"></dialog>
+<div id="tip" popover="manual" role="tooltip"></div>
+<script src="app://lib/xterm/lib/xterm.js"></script>
+<script src="app://lib/addon-fit/lib/addon-fit.js"></script>
+<script src="app://lib/addon-webgl/lib/addon-webgl.js"></script>
+<script src="app://lib/addon-unicode11/lib/addon-unicode11.js"></script>
+<script src="icons.js"></script>
+<script src="pixel-icons.js"></script>
+<script src="avatars.js"></script>
+<script src="helpers.js"></script>
+<script src="state.js"></script>
+<script src="layout.js"></script>
+<script src="terminal.js"></script>
+<script src="panes.js"></script>
+<script src="panels.js"></script>
+<script src="menus.js"></script>
+<script src="changes-sheet.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,48 @@
+'use strict';
+/* Small helpers and the states every pane can have. */
+const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const ic = (n, k = '') => `<svg class="ic ${k}" viewBox="0 0 24 24" aria-hidden="true">${LUCIDE[n]}</svg>`;
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+const wait = ms => new Promise(r => setTimeout(r, ms));
+/* Waits for the next frame, but at most 100 ms: a hidden or minimized window gets no frames, and opening a terminal must not depend on them. */
+const nextFrame = () => Promise.race([new Promise(r => requestAnimationFrame(r)), wait(100)]);
+
+/* The states from the hooks. Every shape is readable without color. */
+const STATES = { ready: { word: 'Bereit' }, working: { word: 'Arbeitet' }, waiting: { word: 'Braucht dich' }, done: { word: 'Fertig' }, error: { word: 'Fehler' }, limit: { word: 'Limit' } };
+const GLYPHS = {
+  working: '<circle cx="5" cy="5" r="3.25" fill="currentColor"/>',
+  waiting: '<circle cx="5" cy="5" r="2.75" fill="currentColor"/><circle cx="5" cy="5" r="4.75" fill="none" stroke="currentColor"/>',
+  done: '<circle cx="5" cy="5" r="4.25" fill="currentColor"/><path d="M3.1 5.1l1.4 1.4 2.5-2.9" fill="none" stroke="#0c0c0c" stroke-width="1.2"/>',
+  error: '<circle cx="5" cy="5" r="4.25" fill="currentColor"/><path d="M3.6 3.6l2.8 2.8M6.4 3.6L3.6 6.4" stroke="#0c0c0c" stroke-width="1.2"/>',
+  ready: '<circle cx="5" cy="5" r="1.5" fill="currentColor"/>'
+};
+const glyph = z => z === 'limit' ? `<svg class="glyph clock" viewBox="0 0 24 24" aria-hidden="true">${LUCIDE.clock}</svg>` : `<svg class="glyph ${z}" viewBox="0 0 10 10" aria-hidden="true">${GLYPHS[z]}</svg>`;
+/* How long in this state already */
+function durationText(since) {
+  const m = Math.floor((Date.now() - since) / 60000);
+  return m < 1 ? '< 1 min' : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`;
+}
+/* Usage limits of the account as the main process reports them: { fiveHour, week }, each { pct, resets (seconds), at (ms) } */
+let limits = {};
+const clockTime = s => new Date(s * 1000).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+const dayName = s => new Date(s * 1000).toLocaleDateString('de-DE', { weekday: 'long' });
+const sameDay = s => new Date(s * 1000).toDateString() === new Date().toDateString();
+const clockText = (s, withDay) => (withDay || !sameDay(s) ? dayName(s) + ' ' : '') + clockTime(s);
+const resetText = (s, withDay) => (withDay || !sameDay(s) ? dayName(s) + ' ' : '') + 'um ' + clockTime(s);
+const hasExpired = (l, now = Date.now()) => l.resets * 1000 <= now;
+function ageText(at, now = Date.now()) { const m = Math.floor((now - at) / 60000); return m < 1 ? 'gerade eben' : m < 60 ? `vor ${m} min` : m < 1440 ? `vor ${Math.floor(m / 60)} h ${m % 60} min` : `vor ${Math.floor(m / 1440)} Tagen`; }
+/* Until when does a reached limit last? Only if an exhausted window with a future end is known. */
+function limitUntil(now = Date.now()) {
+  const l = ['fiveHour', 'week'].map(k => limits[k]).filter(x => x && x.pct >= 100 && !hasExpired(x, now)).map(x => x.resets);
+  return l.length ? Math.max(...l) : null;
+}
+const untilText = f => { const s = limitUntil(); return s ? 'bis ' + clockText(s) : ''; };
+/* Duration or, for a limit, the time it ends */
+const durationOf = f => (f.state === 'limit' && untilText(f)) || durationText(f.since);
+const stateText = f => [STATES[f.state].word, f.state === 'ready' ? '' : durationOf(f)].filter(Boolean).join(' · ');
+const projectName = folder => folder.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || folder;
+/* A pane's pixel icon follows from the folder name and therefore stays the same */
+const ICONS = ['torii', 'chip', 'block', 'console', 'weather', 'music', 'book', 'map', 'receipts', 'camera'];
+const iconFor = folder => { let h = 0; for (const c of projectName(folder)) h = (h * 31 + c.charCodeAt(0)) >>> 0; return ICONS[h % ICONS.length]; };

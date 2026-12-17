@@ -1,0 +1,185 @@
+'use strict';
+/* Main process: window, strict security, bridge to the terminals. */
+const { app, BrowserWindow, ipcMain, dialog, protocol, net, session, clipboard, shell, Menu, screen } = require('electron');
+const path = require('node:path');
+const fs = require('node:fs');
+const { pathToFileURL } = require('node:url');
+const { HookServer } = require('./hooks');
+const { Sessions } = require('./sessions');
+const { branchOf } = require('./git');
+const { checkLink } = require('./links');
+const { Changes } = require('./changes');
+const { checkCwd, projectOf } = require('./cwd');
+const { migrate } = require('./migrate');
+
+const MAC = process.platform === 'darwin';
+const BACKGROUND = '#080808', BAR = '#101010', SYMBOL = '#a3a3a3', BAR_PX = 40;
+const ROOTS = { ui: path.join(__dirname, 'ui'), lib: path.join(__dirname, 'node_modules', '@xterm') };
+const CSP = "default-src 'none'; script-src app://ui app://lib; style-src app://ui app://lib 'unsafe-inline'; font-src app://ui; img-src app://ui data:; connect-src 'none'; base-uri 'none'; form-action 'none'";
+const ID = /^w\d{1,6}$/;
+
+protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
+
+/* In test runs (the switch is only set there) the clipboard lives in memory, the user's real one stays untouched */
+const TEST_CLIPBOARD = process.env.TERMINAL_TEST_CLIPBOARD === '1'; let fakeClipboard = '';
+const copyText = t => TEST_CLIPBOARD ? (fakeClipboard = t) : clipboard.writeText(t), readClipboard = () => TEST_CLIPBOARD ? fakeClipboard : clipboard.readText();
+const changes = new Changes(), folderOf = new Map(), changeTimers = new Map(); /* pane id -> folder, only the main process decides which folder is queried */
+let win = null, hooks = null, sessions = null, quitting = false;
+/* One number per pane, raised on folder change, session end and close. Answers to queries that started with an older number are dropped (STALE).
+   If a query of the same kind with the same number is already running for a pane, no second one starts, both share the answer. */
+const CWD_DELAY = process.env.TERMINAL_TEST_CWD_DELAY === '1' ? 1500 : 0; /* switch for test runs only: delays finding the project */
+const seqs = new Map(), inflight = new Map(), cwds = new Map(), STALE = Object.freeze({ stale: true });
+const seqOf = id => seqs.get(id) || 0, bumpSeq = id => { seqs.set(id, seqOf(id) + 1); return seqOf(id); };
+function once(kind, id, fn) { const k = kind + id, l = inflight.get(k); if (l && l.n === seqOf(id)) return l.p; const p = fn().finally(() => { if (inflight.get(k)?.p === p) inflight.delete(k); }); inflight.set(k, { n: seqOf(id), p }); return p; }
+/* A pane is over (ended, session gone, interface reloaded): forget everything about it */
+function forget(id) { bumpSeq(id); folderOf.delete(id); cwds.delete(id); clearTimeout(changeTimers.get(id)); changeTimers.delete(id); changes.forget(id); }
+const stateFile = () => path.join(app.getPath('userData'), 'state.json');
+const limitsFile = () => path.join(app.getPath('userData'), 'limits.json');
+const boundsFile = () => path.join(app.getPath('userData'), 'window.json');
+const readJson = (p, fallback) => { try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch { return fallback; } };
+function writeJson(p, obj) { const t = p + '.tmp'; fs.writeFileSync(t, JSON.stringify(obj)); fs.renameSync(t, p); }
+const send = (channel, ...a) => { try { if (win && !win.isDestroyed() && !win.webContents.isDestroyed()) win.webContents.send(channel, ...a); } catch {} };
+
+function endAllPanes() { for (const id of sessions.ids()) { hooks.remove(id); forget(id); sessions.end(id); } }
+
+function createWindow() {
+  const m = readJson(boundsFile(), {});
+  /* If the remembered position is no longer on any connected screen, the window opens centered */
+  const visible = Number.isFinite(m.x) && Number.isFinite(m.y) && Number.isFinite(m.width) && Number.isFinite(m.height) && screen.getAllDisplays().some(d => { const b = d.workArea; return m.x < b.x + b.width - 40 && m.x + m.width > b.x + 40 && m.y < b.y + b.height - 40 && m.y + 40 > b.y; });
+  if (!visible) { delete m.x; delete m.y; }
+  win = new BrowserWindow({
+    width: m.width || 1360, height: m.height || 860, x: m.x, y: m.y, minWidth: 640, minHeight: 420,
+    backgroundColor: BACKGROUND, show: false, title: 'Terminal',
+    titleBarStyle: MAC ? 'hiddenInset' : 'hidden',
+    ...(MAC ? {} : { titleBarOverlay: { color: BAR, symbolColor: SYMBOL, height: BAR_PX } }),
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false, devTools: !app.isPackaged }
+  });
+  if (m.max) win.maximize();
+  win.once('ready-to-show', () => process.env.TERMINAL_TEST_QUIET === '1' ? win.showInactive() : win.show()); /* switch for test runs only: the window does not take the focus from the user */
+  const wc = win.webContents;
+  wc.on('will-navigate', e => e.preventDefault());
+  wc.on('will-attach-webview', e => e.preventDefault());
+  wc.setWindowOpenHandler(() => ({ action: 'deny' }));
+  let timer; const saveBounds = () => { clearTimeout(timer); timer = setTimeout(() => { if (!win || win.isDestroyed() || win.isMinimized()) return; writeJson(boundsFile(), { ...win.getNormalBounds(), max: win.isMaximized() }); }, 400); };
+  win.on('resize', saveBounds); win.on('move', saveBounds);
+  /* Closing: if something is still running in a terminal, the interface asks. If it does not answer (crashed), the window closes after 4 seconds anyway. */
+  let closeTimer = null, closeAllowed = false, askedAt = 0, alive = false;
+  win.on('session-end', () => { closeAllowed = true; }); /* shutting down Windows is never blocked */
+  win.on('close', e => {
+    if (!closeAllowed && !quitting && !wc.isDestroyed() && !wc.isCrashed()) { e.preventDefault(); /* if the interface reported in but has not answered for 5 s, another click starts the request again */
+      if (!closeTimer || (alive && Date.now() - askedAt >= 5000)) { clearTimeout(closeTimer); alive = false; askedAt = Date.now(); wc.send('close-request'); closeTimer = setTimeout(() => { closeAllowed = true; win?.close(); }, 4000); } return; }
+    clearTimeout(timer); writeJson(boundsFile(), { ...win.getNormalBounds(), max: win.isMaximized() });
+  });
+  win.closing = { alive: () => { clearTimeout(closeTimer); alive = true; }, answer: yes => { clearTimeout(closeTimer); closeTimer = null; alive = false; if (yes === true) { closeAllowed = true; win.close(); } } };
+  /* Reloading the interface must not leave PTYs orphaned */
+  let loaded = false;
+  wc.on('did-start-navigation', d => { if (d.isMainFrame && !d.isSameDocument) { if (loaded) endAllPanes(); loaded = true; } });
+  wc.on('render-process-gone', () => endAllPanes());
+  win.on('closed', () => { win = null; });
+  win.loadURL('app://ui/index.html');
+}
+
+/* Only our own interface may use the bridge */
+const isTrusted = e => e.senderFrame?.url?.startsWith('app://ui/');
+function handle(channel, fn) { ipcMain.handle(channel, (e, ...a) => { if (!isTrusted(e)) throw new Error('not allowed'); return fn(...a); }); }
+const isId = id => typeof id === 'string' && ID.test(id);
+const isInt = (n, a, b) => Number.isInteger(n) && n >= a && n <= b;
+
+function registerBridge() {
+  handle('start', async o => {
+    if (!o || typeof o !== 'object' || !isId(o.id) || typeof o.folder !== 'string' || o.folder.length > 1000 || !['claude', 'terminal'].includes(o.kind) || !isInt(o.cols, 1, 1000) || !isInt(o.rows, 1, 500)) return { ok: false, error: 'Ungültige Angaben.' };
+    if (sessions.has(o.id)) return { ok: false, error: 'Läuft schon.' };
+    bumpSeq(o.id); const file = hooks.register(o.id, o.folder), r = sessions.start(o.id, o, hooks, file);
+    if (!r.ok) hooks.remove(o.id); else { folderOf.set(o.id, o.folder); cwds.set(o.id, o.folder); }
+    return r;
+  });
+  handle('write', (id, d, byUser) => { if (isId(id) && typeof d === 'string' && d.length <= 1 << 20 && typeof byUser === 'boolean') sessions.input(id, d, byUser); });
+  handle('resize', (id, c, r) => { if (isId(id) && isInt(c, 1, 1000) && isInt(r, 1, 500)) sessions.resize(id, c, r); });
+  handle('end', id => { if (!isId(id)) return; hooks.remove(id); forget(id); sessions.end(id); });
+  /* The folder the shell reports, after checking the key. Answer: { folder, project } or null (invalid or outdated). A folder other than the last one raises the pane's number. */
+  handle('reportFolder', async (id, d) => {
+    if (!isId(id) || !folderOf.has(id) || typeof d !== 'string') return null; const o = checkCwd(hooks.oscOf(id), d); if (!o) return null;
+    if (cwds.get(id) !== o) { cwds.set(id, o); bumpSeq(id); } const n = seqOf(id);
+    if (CWD_DELAY) await new Promise(ok => setTimeout(ok, CWD_DELAY)); /* test runs only */
+    const project = await projectOf(o); if (seqOf(id) !== n || !folderOf.has(id)) return null;
+    folderOf.set(id, project); bumpSeq(id); /* once more at the actual swap: a query from the gap before it carried the new number with the old project */
+    return { folder: o, project };
+  });
+  handle('changes', id => !isId(id) || !folderOf.has(id) ? STALE : once('a', id, async () => { const n = seqOf(id), r = await changes.get(folderOf.get(id)); return seqOf(id) === n ? changes.summary(r) : STALE; }));
+  /* The list for the changes sheet comes with a ticket. Patches are only handed out for it: the sheet stays with the snapshot it was opened with. */
+  handle('changeList', async id => {
+    if (!isId(id) || !folderOf.has(id)) return STALE; const n = seqOf(id), project = folderOf.get(id), r = await changes.get(project); if (seqOf(id) !== n) return STALE;
+    if (!r) return { nothing: true, project }; if (r.error) return { error: true, project };
+    return { project, fileCount: r.fileCount, plus: r.plus, minus: r.minus, atLeast: r.atLeast, incomplete: r.incomplete, ticket: changes.remember(id, r), files: r.files.map(x => ({ path: x.path, oldPath: x.oldPath || '', plus: x.plus, minus: x.minus, bin: x.bin, tooBig: !!x.tooBig, unreadable: !!x.unreadable, isNew: x.isNew })) };
+  });
+  handle('patch', (id, ticket, filePath) => isId(id) && typeof filePath === 'string' && filePath.length < 2000 ? changes.patch(id, ticket, filePath) : null);
+  handle('isRunning', id => isId(id) ? sessions.isRunning(id) : false);
+  handle('branch', id => !isId(id) || !folderOf.has(id) ? null : once('z', id, async () => { const n = seqOf(id), z = await branchOf(folderOf.get(id)); return seqOf(id) === n ? z : null; }));
+  handle('limits', () => hooks.limits);
+  handle('paneState', id => isId(id) ? hooks.stateOf(id) || null : null);
+  handle('chooseFolder', async () => { const r = await dialog.showOpenDialog(win, { properties: ['openDirectory'], title: 'Ordner für das Terminal wählen' }); return r.canceled ? null : r.filePaths[0]; });
+  handle('loadState', () => readJson(stateFile(), null));
+  handle('saveState', o => { if (o && typeof o === 'object' && JSON.stringify(o).length < 2e6) writeJson(stateFile(), o); });
+  handle('ack', (id, n) => { if (isId(id) && Number.isInteger(n) && n >= 0) sessions.ack(id, n); });
+  handle('copy', t => { if (typeof t === 'string' && t.length < 1e6) copyText(t); });
+  handle('clipboard', () => readClipboard().slice(0, 1e6));
+  handle('titleBarHeight', px => { if (!MAC && win && isInt(Math.round(px), 20, 120)) win.setTitleBarOverlay({ color: BAR, symbolColor: SYMBOL, height: Math.round(px) }); });
+  handle('link', t => { const r = checkLink(t); if (!r) return false; if (r.kind === 'external') shell.openExternal(r.target); else shell.showItemInFolder(r.target); return true; });
+  handle('closeAlive', () => win?.closing?.alive());
+  handle('closeAnswer', yes => win?.closing?.answer(yes));
+  handle('menuActive', () => Menu.getApplicationMenu() !== null);
+  handle('platform', () => process.platform);
+  handle('folderExists', o => { try { return typeof o === 'string' && fs.statSync(o).isDirectory(); } catch { return false; } });
+}
+
+/* Our own data folder. With main.js as the start file it would otherwise be called "Electron" and be shared with other programs. Tests pass their own. */
+if (!app.commandLine.hasSwitch('user-data-dir')) { app.setPath('userData', path.join(app.getPath('appData'), 'terminal-app')); migrate(path.join(app.getPath('appData'), 'eigenes-terminal'), app.getPath('userData')); }
+/* Write unexpected errors down instead of showing a window that stops everything. Only time and error text, no terminal content. */
+const errorLogFile = () => path.join(app.getPath('userData'), 'error.log');
+function logError(kind, f) { try { const p = errorLogFile(); if (fs.existsSync(p) && fs.statSync(p).size > 500000) fs.renameSync(p, p + '.old'); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.appendFileSync(p, `${new Date().toISOString()} ${kind}: ${f?.stack || f}\n`); } catch {} }
+process.on('uncaughtException', f => logError('Error', f)); process.on('unhandledRejection', f => logError('Promise', f));
+let quitPromise = null, readyToQuit = false;
+if (!app.requestSingleInstanceLock()) app.quit();
+else {
+  /* If the user starts the app while the old one is still cleaning up, the new start is not lost: after cleaning up, the old one releases the lock and relaunches. */
+  let relaunchWanted = false;
+  app.on('second-instance', () => { if (quitPromise) { relaunchWanted = true; return; } if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
+  app.whenReady().then(async () => {
+    protocol.handle('app', req => {
+      const u = new URL(req.url), root = ROOTS[u.hostname]; if (!root) return new Response('', { status: 404 });
+      const file = path.normalize(path.join(root, decodeURIComponent(u.pathname)));
+      if (!file.startsWith(root + path.sep)) return new Response('', { status: 403 });
+      return net.fetch(pathToFileURL(file).toString());
+    });
+    /* No default menu: it would claim Ctrl+W (close) and Ctrl+R (reload), even when the focus is not in the terminal */
+    Menu.setApplicationMenu(MAC ? Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }]) : null);
+    session.defaultSession.setPermissionRequestHandler((_w, _p, ok) => ok(false));
+    session.defaultSession.webRequest.onHeadersReceived((d, ok) => ok({ responseHeaders: { ...d.responseHeaders, 'Content-Security-Policy': [CSP] } }));
+    const ud = app.getPath('userData');
+    hooks = new HookServer(path.join(ud, 'hooks'), (id, st, info) => { if (info.calling) sessions?.approval(id); send('state', id, st); });
+    /* Remember the account limits across restarts, with their age. They are checked on load just like on receipt. */
+    const stored = readJson(limitsFile(), {}); for (const kind of ['fiveHour', 'week']) { const l = stored?.[kind]; if (l && typeof l.pct === 'number' && l.pct >= 0 && l.pct <= 100 && Number.isInteger(l.resets) && l.resets > 1e9 && l.resets < 4e9 && Number.isFinite(l.at) && l.at > 1e12 && l.at <= Date.now() + 60000) hooks.limits[kind] = { pct: l.pct, resets: l.resets, at: l.at }; }
+    hooks.onValues = (id, w) => send('values', id, w);
+    /* Recount after tool runs and answers, bundled: several events in quick succession give one query */
+    hooks.onEvent = (id, e) => { if (e !== 'PostToolUse' && e !== 'Stop') return; clearTimeout(changeTimers.get(id)); changeTimers.set(id, setTimeout(async () => { changeTimers.delete(id); const o = folderOf.get(id), n = seqOf(id); if (!o) return; const r = await changes.get(o); if (!quitting && seqOf(id) === n) send('changes', id, changes.summary(r)); }, 500)); };
+    hooks.onLimits = l => { send('limits', l); try { writeJson(limitsFile(), l); } catch {} };
+    await hooks.start();
+    sessions = new Sessions(path.join(ud, 'shell'), send, (id, code) => { hooks.remove(id); forget(id); send('ended', id, code); });
+    sessions.onAnswer = id => hooks.answer(id);
+    registerBridge(); createWindow();
+    if (process.env.TERMINAL_TEST_THROW === '1') setTimeout(() => { throw new Error('deliberately thrown error (test runs only)'); }, 1500); /* switch for test runs only: proves that error.log and the check for it work */
+  });
+  /* Shut down everything of ours cleanly: PTYs with their child processes, settings files, server */
+  /* The window disappears at once. Then: hook files gone (each step guarded on its own), after that the terminals, 10 s in total. */
+  const shutDown = () => quitPromise ||= (async () => {
+    quitting = true; for (const u of changeTimers.values()) clearTimeout(u);
+    try { if (win && !win.isDestroyed()) win.hide(); } catch {}
+    try { hooks?.close(); } catch {}
+    try { await Promise.race([sessions?.endAll(), new Promise(ok => setTimeout(ok, 10000))]); } catch {}
+    if (relaunchWanted) { try { app.releaseSingleInstanceLock(); app.relaunch(); } catch {} }
+    readyToQuit = true;
+  })();
+  app.on('before-quit', e => { if (!readyToQuit) { e.preventDefault(); shutDown().then(() => app.quit()); } });
+  app.on('window-all-closed', () => { shutDown().then(() => app.quit()); });
+  process.on('exit', () => { try { sessions?.endRestSync(); } catch {} });
+}

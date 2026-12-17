@@ -1,0 +1,91 @@
+/* Design system. All colors, sizes and durations are defined here only.
+   Principle: brightness orders, color reports. Amber belongs to the case "you are needed" alone. */
+
+@font-face { font-family: "Geist"; src: url("fonts/geist.woff2") format("woff2"); font-weight: 100 900; font-display: block; }
+@font-face { font-family: "JetBrains Mono"; src: url("fonts/jetbrains-mono.woff2") format("woff2"); font-weight: 100 800; font-display: block; }
+
+:root {
+  color-scheme: dark;
+
+  /* Scale of the interface. The terminal font is not affected. */
+  --s: 1;
+  font-size: calc(16px * var(--s));
+  --px-large: 24px;
+  --px-small: 12px;
+
+  /* Surfaces */
+  --app: #080808;
+  --terminal: #0c0c0c;
+  --sidebar: #101010;
+  --hover: #1a1a1a;
+  --selected: #202020;
+  --floating: #141414;
+  --head-bg: #121212;
+  --head-active: #1b1b1b;
+  --input-active: #141414;
+  --line: #262626;
+  --line-active: #555555;
+  --line-focus: #8c8c8c;
+
+  /* Text. --text-3 only for accessories (icons, line numbers), never for anything that has to be read. */
+  --text-1: #e5e5e5;
+  --text-2: #a3a3a3;
+  --text-3: #7f7f7f;
+
+  /* States */
+  --s-working: #6d8bab;
+  --s-waiting: #e3a33b;
+  --s-done: #6f9c79;
+  --s-error: #c66f69;
+  --s-idle: #8a8a8a;
+  --border-waiting: rgb(227 163 59 / .7);
+
+  /* Terminal palette, deliberately without amber. Body text slightly darker than the interface,
+     otherwise light text on black glares and looks bold. */
+  --t-text: #cdcdcd;
+  --t-number: #999999;
+  --t-red: #cc7b76;
+  --t-green: #86ab80;
+  --t-yellow: #b5ae98;
+  --t-blue: #86a3c3;
+  --t-violet: #ac95bd;
+  --t-cyan: #82aba9;
+  --t-claude: #a8958d;
+  --t-added-bg: rgb(134 171 128 / .11);
+  --t-removed-bg: rgb(204 123 118 / .11);
+
+  /* Type */
+  --ui: "Geist", "Inter", -apple-system, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --mono: "JetBrains Mono", "Geist Mono", "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+  /* Exactly three sizes outside the terminal: 12, 13, 16. Whatever should look more important gets weight or brightness. */
+  --fs-small: .75rem;
+  --fs-text: .8125rem;
+  --fs-title: 1rem;
+  --fs-terminal: 14px;
+  --lh-terminal: 1.25;
+
+  /* Spacing, 4px grid */
+  --sp1: .25rem;
+  --sp2: .5rem;
+  --sp3: .75rem;
+  --sp4: 1rem;
+  --sp6: 1.5rem;
+
+  /* Sizes */
+  --topbar: 2.5rem;
+  --head: 2.25rem;
+  --row: 2rem;
+  --gap: 6px;
+  --radius: 6px;
+  --radius-small: .25rem;
+  --sidebar-wide: 240px;
+  --sidebar-narrow: 3rem;
+  --observer-wide: 320px;
+  --docs-wide: 480px;
+
+  /* Motion */
+  --fast: 100ms;
+  --medium: 150ms;
+  --ease: cubic-bezier(.2, 0, 0, 1);
+}
+@media (prefers-reduced-motion: reduce) { :root { --fast: 0ms; --medium: 0ms; } }

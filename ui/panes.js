@@ -1,0 +1,163 @@
+'use strict';
+/* Panes on the stage: building, arranging, dividers, reordering, splitting, closing. */
+const iconButton = (command, icon, text, extra = '') => `<button class="icon-btn ${extra}" data-cmd="${command}" data-tip="${esc(text)}" aria-label="${esc(text)}">${ic(icon)}</button>`;
+const pixelIcon = id => `<canvas class="pixel" width="12" height="12" data-icon="${id}" aria-hidden="true"></canvas>`;
+
+function buildPane(id) {
+  const e = document.createElement('section'); e.className = 'pane'; e.dataset.id = id;
+  e.innerHTML = `<header class="head">${pixelIcon(id)}<h2></h2><span class="meta branch" hidden></span><div class="state"></div><button class="chip num" data-tip="Subagents laufen" hidden></button>
+    <div class="tools">${iconButton('splitRight', 'square-split-horizontal', 'Nach rechts teilen', 'small')}${iconButton('splitDown', 'square-split-vertical', 'Nach unten teilen', 'small')}${iconButton('maximize', 'maximize-2', 'Maximieren', 'small')}${iconButton('close', 'x', 'Schließen', 'small')}</div></header>
+    <div class="body"><div class="term"></div></div>
+    <footer class="foot" hidden><span class="hint" role="status" hidden></span><span class="spacer"></span><button class="meta changes" data-cmd="changes" hidden></button><span class="meta model" hidden></span><span class="context" hidden></span></footer>`;
+  /* A click that only fetches the pane should trigger nothing in the terminal */
+  e.addEventListener('pointerdown', ev => {
+    const wasActive = active === id; if (!wasActive) { active = id; renderActive(); if (TERM[id]) TERM[id].focusOnly = true; setTimeout(() => { if (TERM[id]) TERM[id].focusOnly = false; }, 400); }
+  }, true);
+  e.addEventListener('pointerup', () => setTimeout(() => { if (TERM[id]) TERM[id].focusOnly = false; }, 80));
+  $('#stage').append(e); el[id] = e;
+}
+
+function updatePane(id) {
+  const e = el[id], f = panes[id]; if (!e || !f) return; const concealed = maximized && maximized !== id;
+  e.className = `pane s-${f.state}${id === active ? ' active' : ''}${maximized === id ? ' maximized' : ''}${concealed ? ' gone' : ''}${f.alive === false ? ' ended' : ''}`;
+  e.setAttribute('aria-label', `${f.name}, ${stateText(f)}`);
+  const h2 = e.querySelector('h2'); h2.textContent = f.name; h2.dataset.tip = f.folder;
+  e.querySelector('.state').innerHTML = `${glyph(f.state)}<span class="word num">${STATES[f.state].word}${f.state === 'ready' ? '' : `<span class="duration"> · ${esc(durationOf(f))}</span>`}</span>`;
+  const ch = e.querySelector('.chip'); ch.hidden = !f.agents; ch.innerHTML = `${ic('bot', 'sm')}<span>${f.agents}</span>`; ch.dataset.tip2 = plural(f.agents, 'Subagent läuft', 'Subagents laufen'); ch.setAttribute('aria-label', ch.dataset.tip2);
+  const g = e.querySelector('[data-cmd="maximize"]'); g.innerHTML = ic(maximized === id ? 'minimize-2' : 'maximize-2'); g.dataset.tip = maximized === id ? 'Zurück zum Layout' : 'Maximieren'; g.setAttribute('aria-label', g.dataset.tip);
+  renderFooter(e, f);
+  drawIcons(id);
+}
+
+/* ---------- Footer: only for panes with Claude data, at most one terminal line high ---------- */
+/* Context as a ring. Stays neutral, gets lighter and stronger from 80 %. */
+const ring = p => `<svg class="ring${p >= 80 ? ' full' : ''}" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6"/><circle cx="8" cy="8" r="6" pathLength="100" stroke-dasharray="${p} 100" transform="rotate(-90 8 8)"/></svg>`;
+const formatNumber = n => Math.round(n).toLocaleString('de-DE');
+function contextTexts(k) {
+  const p = Math.round(k.pct), tokens = k.tokens ?? (k.size ? k.size * k.pct / 100 : null);
+  const detail = k.size && tokens !== null ? `Rund ${formatNumber(Math.round(tokens / 1000) * 1000)} von ${formatNumber(k.size)} Token. Gilt nur für diese Session.` : 'Gilt nur für diese Session.';
+  return { p, tip: `Kontext zu ${p} % belegt`, detail };
+}
+function renderFooter(e, f) {
+  const claude = !!(f.model || f.context), foot = e.querySelector('.foot'), wasHidden = foot.hidden;
+  const withBranch = settings.showBranch && !!f.branch, withModel = settings.showModel && !!f.model, withContext = settings.showContext && !!f.context, withHint = !!(f.guard || f.alive === false);
+  const z = e.querySelector('.branch'); z.hidden = !withBranch; z.innerHTML = withBranch ? `${ic('git-branch', 'sm')}<span>${esc(f.branch)}</span>` : ''; z.dataset.tip = 'Git-Branch';
+  const withChanges = claude && settings.showChanges && !!f.changes, chg = e.querySelector('.changes'); chg.hidden = !withChanges;
+  if (withChanges && f.changes.error) { chg.textContent = '?'; chg.dataset.tip = 'Änderungen: Konnte nicht gelesen werden'; chg.dataset.tip2 = 'Git hat nicht rechtzeitig oder gar nicht geantwortet.'; chg.setAttribute('aria-label', chg.dataset.tip); }
+  else if (withChanges) { const atLeast = f.changes.atLeast; chg.textContent = `${atLeast ? 'mind. ' : ''}+${f.changes.plus}${f.changes.minus ? ` −${f.changes.minus}` : ''}`; chg.dataset.tip = `Noch nicht committet: ${atLeast ? 'mindestens ' : ''}${plural(f.changes.fileCount, 'Datei', 'Dateien')}`; chg.dataset.tip2 = atLeast ? 'Eine Grenze wurde erreicht, es sind mindestens so viele.' : 'Zählt auch deine eigenen Änderungen.'; chg.setAttribute('aria-label', `${chg.dataset.tip}, ${atLeast ? 'mindestens ' : ''}${f.changes.plus} Zeilen neu, ${f.changes.minus} entfernt`); }
+  const m = e.querySelector('.model'); m.hidden = !withModel; m.textContent = withModel ? f.model : ''; m.dataset.tip = 'Modell';
+  const k = e.querySelector('.context'); k.hidden = !withContext;
+  if (withContext) { const t = contextTexts(f.context); k.innerHTML = `${ring(t.p)}<span class="meta">${t.p} %</span>`; k.dataset.tip = t.tip; k.dataset.tip2 = t.detail; k.setAttribute('role', 'img'); k.setAttribute('aria-label', `${t.tip}. ${t.detail}`); } else k.innerHTML = '';
+  const h = e.querySelector('.hint'); h.hidden = !withHint; h.textContent = f.alive === false ? 'Sitzung beendet' : 'Freigabe wartet, Eingabe kurz angehalten';
+  foot.hidden = !(withChanges || withModel || withContext || withHint); if (wasHidden !== foot.hidden) fitSoon(f.id); /* the footer changes the height of the terminal */
+}
+
+/* ---------- Pixel icons ---------- */
+function drawIcons(id, opt) { $$(`canvas[data-icon${id ? `="${id}"` : ''}]`).forEach(c => { const f = panes[c.dataset.icon]; c.dataset.icon === 'logo' ? drawIcon(c, 'logo', null, 'mono') : drawIcon(c, f?.icon, f?.state, settings.pixelIcons, opt); }); }
+const animations = {};
+function animate(id) {
+  clearTimeout(animations[id]); if (reducedMotion || settings.pixelIcons === 'off' || !panes[id]) return drawIcons(id);
+  const b = motionFrames(panes[id].icon, panes[id].state); let i = 0;
+  (function step() { if (!panes[id]) return; if (i >= b.length) { delete animations[id]; return drawIcons(id); } drawIcons(id, b[i]); animations[id] = setTimeout(step, b[i++].ms); })();
+}
+
+/* ---------- Arrangement ---------- */
+let rects = {};
+function arrange(instant) {
+  const b = $('#stage'), W = b.clientWidth, H = b.clientHeight, G = 6, handles = [];
+  if (instant) { b.classList.add('dragging'); requestAnimationFrame(() => requestAnimationFrame(() => { if (!b._dragging) b.classList.remove('dragging'); })); }
+  rects = {}; if (tree) (function place(n, x, y, w, h) {
+    if (n.id) { rects[n.id] = { x, y, w, h }; return; }
+    const horizontal = n.dir === 'x', l = (horizontal ? w : h) - G, a = Math.round(l * n.r);
+    if (horizontal) { place(n.a, x, y, a, h); handles.push({ n, x: x + a, y, w: G, h, s: x, l }); place(n.b, x + a + G, y, l - a, h); }
+    else { place(n.a, x, y, w, a); handles.push({ n, x, y: y + a, w, h: G, s: y, l }); place(n.b, x, y + a + G, w, l - a); }
+  })(tree, 0, 0, W, H);
+  if (maximized && el[maximized]) rects[maximized] = { x: 0, y: 0, w: W, h: H };
+  for (const [id, r] of Object.entries(rects)) if (el[id]) Object.assign(el[id].style, { left: r.x + 'px', top: r.y + 'px', width: r.w + 'px', height: r.h + 'px' });
+  const prev = $$('.handle');
+  handles.forEach((g, i) => { const d = prev[i] || newHandle(); d._g = g; d.className = `handle ${g.n.dir}${d._active ? ' active' : ''}`; d.hidden = !!maximized; d.setAttribute('aria-orientation', g.n.dir === 'x' ? 'vertical' : 'horizontal'); d.setAttribute('aria-valuenow', Math.round(g.n.r * 100)); Object.assign(d.style, { left: g.x + 'px', top: g.y + 'px', width: g.w + 'px', height: g.h + 'px' }); });
+  prev.slice(handles.length).forEach(d => d.remove()); fitAllSoon(); /* sizes have changed: do not wait for the ResizeObserver */
+}
+function newHandle() {
+  const d = document.createElement('div'); d.tabIndex = 0; d.setAttribute('role', 'separator'); d.setAttribute('aria-label', 'Größe ändern'); $('#stage').append(d);
+  const setRatio = v => { d._g.n.r = clamp(v, .12, .88); layout = null; arrange(true); };
+  d.onpointerdown = e => {
+    d.setPointerCapture(e.pointerId); d._active = true; $('#stage')._dragging = true; d.classList.add('active'); const q = $('#stage').getBoundingClientRect();
+    d.onpointermove = m => setRatio(((d._g.n.dir === 'x' ? m.clientX - q.left : m.clientY - q.top) - d._g.s - 3) / d._g.l);
+    d.onpointerup = d.onpointercancel = () => { d.onpointermove = null; d._active = false; $('#stage')._dragging = false; $('#stage').classList.remove('dragging'); d.classList.remove('active'); save(); };
+  };
+  d.ondblclick = () => { d._g.n.r = .5; arrange(); save(); };
+  d.onkeydown = e => { const s = { ArrowLeft: -.02, ArrowUp: -.02, ArrowRight: .02, ArrowDown: .02 }[e.key]; if (s) { e.preventDefault(); setRatio(d._g.n.r + s); save(); } };
+  return d;
+}
+
+/* ---------- New pane, splitting, closing ---------- */
+const MIN_W = 240, MIN_H = 120, GAP = 6;
+/* Where does another pane fit? The requested direction first, then the other one, then the largest pane. Null if nothing fits. */
+function splitSpot(target, dir) {
+  const fits = (r, d) => d === 'x' ? r.w >= 2 * MIN_W + GAP : r.h >= 2 * MIN_H + GAP, existing = id => ids(tree).includes(id) ? id : null;
+  const z = existing(target) || existing(active) || ids(tree)[0], r = rects[z] || { w: 2, h: 1 }, first = dir || (r.w >= r.h * 1.3 ? 'x' : 'y'), second = first === 'x' ? 'y' : 'x';
+  if (fits(r, first)) return { id: z, dir: first }; if (fits(r, second)) return { id: z, dir: second };
+  const bySize = Object.entries(rects).filter(([i]) => ids(tree).includes(i)).sort((p, q) => q[1].w * q[1].h - p[1].w * p[1].h);
+  for (const [i, q] of bySize) { const d = q.w >= q.h * 1.3 ? 'x' : 'y'; if (fits(q, d)) return { id: i, dir: d }; if (fits(q, d === 'x' ? 'y' : 'x')) return { id: i, dir: d === 'x' ? 'y' : 'x' }; }
+  return null;
+}
+async function openPane(folder, kind, target = null, dir = null, id = 'w' + (counter + 1), before = false) {
+  let spot = null; if (tree) { spot = splitSpot(target, dir); if (!spot) { toast('Zu wenig Platz für ein weiteres Terminal'); return null; } }
+  counter++; rememberFolder(folder); rememberLayout();
+  panes[id] = { id, folder, project: folder, kind, name: projectName(folder), icon: iconFor(folder), state: 'ready', since: Date.now(), agents: 0, branch: '', model: '', context: null, changes: null, alive: true };
+  order.push(id); maximized = null;
+  if (!tree) tree = leaf(id); else tree = replaceNode(tree, spot.id, n => before ? split(spot.dir, leaf(id), n) : split(spot.dir, n, leaf(id)));
+  layout = null; active = id; buildPane(id); renderAll(); save(); await nextFrame(); arrange(true);
+  if (await startTerm(id) && panes[id]) { loadBranch(id); if (active === id && !$('dialog[open]')) focusTerminal(id); } return id;
+}
+const splitPane = (id, dir) => panes[id] && openPane(panes[id].folder, panes[id].kind, id, dir);
+async function closePane(id, force) {
+  const f = panes[id]; if (!f) return;
+  if (!force && f.alive !== false && (await bridge.isRunning(id)) !== false) { if (!await ask({ title: `${f.name} schließen?`, text: f.kind === 'claude' ? 'In diesem Fenster läuft noch Claude oder ein anderer Befehl. Beim Schließen wird alles darin beendet.' : 'In diesem Fenster läuft noch ein Befehl. Beim Schließen wird er beendet.', yes: 'Schließen', no: 'Abbrechen' })) return focusTerminal(id); }
+  rememberLayout(); bridge.end(id); TERM[id]?.term.dispose(); delete TERM[id];
+  tree = replaceNode(tree, id, () => null); order = order.filter(x => x !== id); layout = null; if (maximized === id) maximized = null;
+  el[id]?.remove(); delete el[id]; delete panes[id]; clearTimeout(animations[id]);
+  if (active === id) active = ids(tree)[0] || null; renderAll(); save(); if (active) focusTerminal(active);
+}
+function focusTerminal(id) { if (id && TERM[id]) TERM[id].term.focus(); }
+function focusPane(id) { if (!panes[id]) return; if (maximized && maximized !== id) maximized = id; active = id; maximized ? renderAll() : renderActive(); focusTerminal(id); save(); }
+function toggleMaximize(id = active) { if (!panes[id]) return; maximized = maximized === id ? null : id; active = id; renderAll(); focusTerminal(id); }
+function focusNeighbor(dx, dy) {
+  if (!active || !rects[active]) return; const m = r => [r.x + r.w / 2, r.y + r.h / 2], [x, y] = m(rects[active]); let best = null, score = 1e9;
+  for (const [id, r] of Object.entries(rects)) { const [a, b] = m(r), v = (a - x) * dx + (b - y) * dy, q = Math.abs((a - x) * dy) + Math.abs((b - y) * dx); if (id !== active && v > 4 && v + q * 2 < score) { score = v + q * 2; best = id; } }
+  if (best) focusPane(best);
+}
+const waitingPanes = () => order.filter(id => panes[id].state === 'waiting');
+const focusNextCall = () => { const r = waitingPanes(); if (r.length) focusPane(r[(r.indexOf(active) + 1) % r.length]); };
+
+/* Grab panes by their header and rearrange them */
+$('#stage').addEventListener('pointerdown', e => {
+  const k = e.target.closest('.head'); if (!k || e.button || e.target.closest('button') || maximized) return;
+  const id = k.parentElement.dataset.id, sx = e.clientX, sy = e.clientY; let ghost, dropZone, target;
+  const onMove = m => {
+    if (!ghost) { if (Math.hypot(m.clientX - sx, m.clientY - sy) < 6) return; document.body.classList.add('moving'); el[id].classList.add('source'); ghost = document.createElement('div'); ghost.className = 'ghost'; ghost.innerHTML = pixelIcon(id) + esc(panes[id].name); document.body.append(ghost); drawIcons(id); dropZone = document.createElement('div'); dropZone.className = 'drop-zone'; dropZone.hidden = true; $('#stage').append(dropZone); }
+    ghost.style.left = m.clientX + 12 + 'px'; ghost.style.top = m.clientY + 8 + 'px';
+    const q = $('#stage').getBoundingClientRect(), x = m.clientX - q.left, y = m.clientY - q.top; target = null;
+    for (const [otherId, r] of Object.entries(rects)) if (otherId !== id && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h) {
+      const u = (x - r.x) / r.w, v = (y - r.y) / r.h, edge = [['l', u], ['r', 1 - u], ['t', v], ['b', 1 - v]].sort((a, b) => a[1] - b[1])[0], side = edge[1] < .25 ? edge[0] : 'swap'; target = { id: otherId, side };
+      const hw = r.w / 2, hh = r.h / 2, p = { l: [r.x, r.y, hw, r.h], r: [r.x + hw, r.y, hw, r.h], t: [r.x, r.y, r.w, hh], b: [r.x, r.y + hh, r.w, hh], swap: [r.x, r.y, r.w, r.h] }[side];
+      ['left', 'top', 'width', 'height'].forEach((s, i) => dropZone.style[s] = p[i] + 'px');
+    }
+    dropZone.hidden = !target;
+  };
+  const finishDrag = cancelled => {
+    removeEventListener('pointermove', onMove); removeEventListener('pointerup', onUp); removeEventListener('pointercancel', onCancel); removeEventListener('keydown', onEscape, true); if (!ghost) return; ghost.remove(); dropZone.remove(); document.body.classList.remove('moving'); el[id].classList.remove('source');
+    if (cancelled || !target) return; rememberLayout(); layout = null;
+    if (target.side === 'swap') { const t = target.id; (function w(n) { if (n.id) { n.id = n.id === id ? t : n.id === t ? id : n.id; return; } w(n.a); w(n.b); })(tree); }
+    else { tree = replaceNode(tree, id, () => null); const d = 'lr'.includes(target.side) ? 'x' : 'y', before = 'lt'.includes(target.side); tree = replaceNode(tree, target.id, n => before ? split(d, leaf(id), n) : split(d, n, leaf(id))); }
+    renderAll(); save();
+  };
+  const onUp = () => finishDrag(), onCancel = () => finishDrag(true), onEscape = t => { if (t.key === 'Escape') { t.preventDefault(); t.stopPropagation(); finishDrag(true); } };
+  addEventListener('pointermove', onMove); addEventListener('pointerup', onUp); addEventListener('pointercancel', onCancel); addEventListener('keydown', onEscape, true);
+});
+$('#stage').addEventListener('dblclick', e => { if (e.target.closest('.head') && !e.target.closest('button')) toggleMaximize(e.target.closest('.pane').dataset.id); });
+$('#stage').addEventListener('click', e => {
+  const id = e.target.closest('.pane')?.dataset.id, b = e.target.closest('[data-cmd]'); if (!id || !b) return;
+  ({ splitRight: () => openNewDialog(id, 'x'), splitDown: () => openNewDialog(id, 'y'), maximize: () => toggleMaximize(id), close: () => closePane(id), changes: () => openSheet(id) })[b.dataset.cmd]?.();
+});

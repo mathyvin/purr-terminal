@@ -1,0 +1,141 @@
+'use strict';
+/* One real terminal per pane: xterm.js in the interface, the PTY in the main process.
+   The protective rules for approvals live here too. */
+const TERM = {};
+const GUARD_MS = 1200, MAX_COLS = 1000, MAX_ROWS = 500; /* the same limits as in the main process */
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+function theme() {
+  const color = css('--t-text');
+  return {
+    background: css('--terminal'), foreground: color, cursor: css('--text-1'), cursorAccent: css('--terminal'), selectionBackground: 'rgb(255 255 255 / .2)',
+    black: css('--line-active'), red: css('--t-red'), green: css('--t-green'), yellow: css('--t-yellow'), blue: css('--t-blue'), magenta: css('--t-violet'), cyan: css('--t-cyan'), white: color,
+    brightBlack: css('--t-number'), brightRed: css('--t-red'), brightGreen: css('--t-green'), brightYellow: css('--t-yellow'), brightBlue: css('--t-blue'), brightMagenta: css('--t-violet'), brightCyan: css('--t-cyan'), brightWhite: css('--text-1')
+  };
+}
+const terminalOptions = () => ({ fontFamily: css('--mono'), fontSize: settings.fontSize, lineHeight: parseFloat(css('--lh-terminal')) || 1.25 });
+
+/* Links from the terminal (OSC 8): a normal click does nothing, Ctrl+click (macOS: Cmd+click) opens via the main process, which checks. */
+function openLink(text) { bridge.openLink(text); }
+function shortLink(text) {
+  try { const u = new URL(text); if (u.protocol === 'http:' || u.protocol === 'https:') { const p = u.pathname + u.search; return u.protocol + '//' + u.host + (p.length > 48 ? p.slice(0, 40) + '…' + p.slice(-6) : p === '/' ? '' : p); } if (u.protocol === 'file:') { const p = decodeURIComponent(u.pathname); return p.length > 60 ? '…' + p.slice(-58) : p; } } catch {}
+  return null;
+}
+const linkHandler = {
+  allowNonHttpProtocols: true, /* only for file:, the main process drops everything except http, https and local files */
+  activate(e, text) { if (isMac() ? e.metaKey : e.ctrlKey) openLink(text); },
+  hover(e, text) { const k = shortLink(text), t = $('#tip'); t.classList.remove('long'); t.innerHTML = `<div><span>${esc(k || 'Wird nicht geöffnet')}</span>${k ? `<kbd>${isMac() ? 'Cmd' : 'Strg'}+Klick öffnet</kbd>` : ''}</div>`; t.showPopover(); const q = t.getBoundingClientRect(); t.style.left = clamp(e.clientX + 8, 6, innerWidth - q.width - 6) + 'px'; t.style.top = (e.clientY + 22 + q.height > innerHeight ? e.clientY - q.height - 10 : e.clientY + 22) + 'px'; },
+  leave() { hideTip(); }
+};
+
+/* Key repeat and approvals (security relevant). A dialog or menu is often operated with Enter or Esc, the focus then goes into the terminal, and the repeat of the held key would confirm an approval there.
+   1. After a key that operated a dialog or menu (open when the key was pressed, or opened right after), its repeats go nowhere until keyup.
+   2. While an approval is pending in a pane, repeats of Enter, digits and Esc never reach the PTY there. Normal repeat (arrows, backspace, letters, Enter without an approval) stays. */
+const pressedKeys = new Set(), handledKeys = new Set();
+const dialogOpen = () => !!document.querySelector('dialog[open], .menu:popover-open');
+const keyOf = e => e.code || e.key;
+addEventListener('keydown', e => {
+  const k = keyOf(e);
+  if (!e.repeat) {
+    pressedKeys.add(k); if (dialogOpen()) handledKeys.add(k); else handledKeys.delete(k);
+    setTimeout(() => { if (pressedKeys.has(k) && dialogOpen()) handledKeys.add(k); }, 0); /* the key itself opened a dialog (activation runs after the event) */
+    return;
+  }
+  if (dialogOpen()) handledKeys.add(k); /* the key was already held before the dialog opened and a repeat operates it: block until keyup */
+  const f = panes[e.target.closest?.('.pane')?.dataset.id], approvalKey = f && f.state === 'waiting' && (e.key === 'Enter' || e.key === 'Escape' || /^[0-9]$/.test(e.key));
+  if (handledKeys.has(k) || approvalKey) { e.preventDefault(); e.stopImmediatePropagation(); }
+}, true);
+addEventListener('keyup', e => { const k = keyOf(e); pressedKeys.delete(k); handledKeys.delete(k); }, true);
+
+/* The only place where input goes to the PTY */
+/* Replies of the terminal itself (device queries, cursor position, focus) are not user input */
+const TERMINAL_REPLY = /^(\x1b\[(\?[\d;]*c|>[\d;]*c|\d+;\d+R|\?\d+;\d+\$y|[IO])|\x1bP[^\r\n\x1b]{0,200}\x1b\\|\x1b\][^\r\n\x07\x1b]{0,200}(\x07|\x1b\\))$/;
+function toPty(id, d) { bridge.write(id, d, !TERMINAL_REPLY.test(d)); }
+
+async function startTerm(id) {
+  if (!panes[id] || !el[id]) return false;
+  const f = panes[id], host = el[id].querySelector('.term');
+  const term = new Terminal({ ...terminalOptions(), theme: theme(), scrollback: 10000, allowProposedApi: true, cursorBlink: false, cursorInactiveStyle: 'outline', customGlyphs: true, macOptionIsMeta: true, linkHandler,
+    windowsPty: platform === 'win32' ? { backend: 'conpty', buildNumber: 22621 } : undefined });
+  const fit = new FitAddon.FitAddon(); term.loadAddon(fit);
+  const u = new Unicode11Addon.Unicode11Addon(); term.loadAddon(u); term.unicode.activeVersion = '11';
+  term.open(host);
+  term.parser.registerOscHandler(7777, d => { onFolderReport(id, d); return true; }); /* folder of the shell, checked in the main process */
+  try { const w = new WebglAddon.WebglAddon(); w.onContextLoss(() => w.dispose()); term.loadAddon(w); } catch {} /* falls back to the DOM renderer */
+  const t = TERM[id] = { term, fit, focusOnly: false, started: false, stuck: null, timer: null };
+  /* Bundled resize, about 50 ms */
+  new ResizeObserver(() => fitSoon(id)).observe(host);
+  term.onResize(({ cols, rows }) => { if (t.started) bridge.resize(id, cols, rows); });
+  term.onData(d => {
+    if (t.focusOnly && /^\x1b\[(<|M)/.test(d)) return; /* a click that only fetches the pane sends nothing */
+    toPty(id, d);
+  });
+  term.attachCustomKeyEventHandler(e => keyFilter(id, e));
+  host.addEventListener('paste', e => { e.preventDefault(); e.stopPropagation(); pasteText(id, e.clipboardData?.getData('text/plain') || ''); }, true);
+  fitPane(id, true);
+  const r = await bridge.start({ id, folder: f.folder, kind: f.kind, cols: term.cols, rows: term.rows });
+  if (!panes[id] || TERM[id] !== t) { if (r.ok) bridge.end(id); return false; } /* closed in the meantime: end the late PTY at once */
+  if (!r.ok) { f.alive = false; term.write(`\r\n\x1b[2m${r.error}\x1b[0m\r\n`); updatePane(id); return false; }
+  t.started = true; f.alive = true; updatePane(id); return true;
+}
+/* Follow the size in bundles (about 50 ms). The ResizeObserver is part of painting and does not fire in a hidden or minimized window: when the app itself changes a size, it calls this directly. */
+function fitSoon(id) { const t = TERM[id]; if (!t) return; clearTimeout(t.timer); t.timer = setTimeout(() => fitPane(id), 50); }
+function fitAllSoon() { Object.keys(TERM).forEach(fitSoon); }
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { arrange(true); fitAll(); } }); /* visible again: catch up once */
+function fitPane(id) { const t = TERM[id]; if (!t || !el[id] || el[id].classList.contains('gone') && !el[id].classList.contains('maximized')) return; try { if (el[id].querySelector('.term').clientWidth > 20) { const d = t.fit.proposeDimensions(); /* at most as much as the main process accepts */
+    if (d && Number.isFinite(d.cols) && Number.isFinite(d.rows)) { if (d.cols <= MAX_COLS && d.rows <= MAX_ROWS) t.fit.fit(); else { const c = Math.min(d.cols, MAX_COLS), r = Math.min(d.rows, MAX_ROWS); if (c !== t.term.cols || r !== t.term.rows) t.term.resize(c, r); } } } } catch {} updateRowHeight(id); }
+/* The footer is exactly as high as one terminal line, at most one line is lost */
+function updateRowHeight(id) { const t = TERM[id], s = el[id]?.querySelector('.xterm-screen'); if (!t || !s || !t.term.rows) return; const h = s.getBoundingClientRect().height / t.term.rows; if (h > 8 && Math.abs(h - (t.rowHeight || 0)) > .01) { t.rowHeight = h; el[id].style.setProperty('--row-px', h + 'px'); } }
+function fitAll() { Object.keys(TERM).forEach(id => fitPane(id)); }
+function applyOptions() { for (const t of Object.values(TERM)) Object.assign(t.term.options, terminalOptions(), { theme: theme() }); fitAll(); }
+
+/* Keys: app shortcuts and protection of approvals. Returns true if xterm should handle the key. */
+function keyFilter(id, e) {
+  const t = TERM[id];
+  if (e.type === 'keydown') {
+    if (shortcutOf(e)) return false;
+    const ctrl = e.ctrlKey && !e.altKey && !e.metaKey, k = e.key.toLowerCase();
+    if (ctrl && k === 'c' && t.term.hasSelection()) { bridge.copy(t.term.getSelection()); t.term.clearSelection(); return false; }
+    if (ctrl && k === 'v') { e.preventDefault(); bridge.clipboard().then(x => pasteText(id, x)); return false; } /* no ^V into the shell */
+  }
+  return true;
+}
+/* Pasting: several lines never submit themselves */
+function pasteText(id, text) {
+  const t = TERM[id]; if (!t) return;
+  text = text.replace(/\r\n?/g, '\n'); if (!text) return;
+  if (!t.term.modes.bracketedPasteMode) text = text.replace(/\n+$/, '').replace(/\n/g, ' ');
+  t.term.paste(text);
+}
+/* The main process holds the typing guard. Here there is only the hint about it. */
+bridge.onGuard((id, on) => { if (panes[id]) { panes[id].guard = on; updatePane(id); } });
+
+bridge.onData((id, d) => { const t = TERM[id]; if (t) t.term.write(d, () => bridge.ack(id, d.length)); else bridge.ack(id, d.length); });
+const bumpSeq = f => { f.seq = (f.seq || 0) + 1; }; /* one number per pane: answers that started with an older one are dropped */
+bridge.onEnd(id => { const f = panes[id]; if (!f) return; bumpSeq(f); f.alive = false; f.state = 'ready'; f.agents = 0; f.model = ''; f.context = null; f.changes = null; TERM[id]?.term.write('\r\n\x1b[2m[Sitzung beendet]\x1b[0m\r\n'); if (panes[id]) panes[id].guard = false; updatePane(id); renderSidebar(); renderTopbar(); });
+bridge.onState((id, st) => {
+  const f = panes[id]; if (!f) return; const before = f.state, isNew = st.state !== before;
+  Object.assign(f, { state: st.state, since: st.since, agents: st.agents.length });
+  if (isNew && st.state === 'done') successUntil = Date.now() + 4000;
+  updatePane(id); renderSidebar(); renderTopbar(); if (isNew) animate(id); if (observerOpen) renderObserver();
+  if (isNew && st.state === 'done') loadBranch(id);
+});
+/* Model and context come from the status line of Claude Code, null means: session over */
+bridge.onValues((id, w) => { const f = panes[id]; if (!f) return; const isNew = !f.model && !f.context; f.model = w?.model || ''; f.context = w?.context || null; if (!w) f.changes = null; updatePane(id); if (isNew && w) loadChanges(id); });
+/* Uncommitted changes: reported by the main process after tool runs, otherwise every 10 seconds, only for panes with Claude data */
+bridge.onChanges((id, a) => { const f = panes[id]; if (f && f.alive !== false && JSON.stringify(f.changes) !== JSON.stringify(a)) { f.changes = a; updatePane(id); } });
+/* The shell has reported its folder. Name, icon, branch and changes follow the project (Git root), not every subfolder. */
+async function onFolderReport(id, data) {
+  const r = await bridge.reportFolder(id, data), f = panes[id]; if (!r || !f) return;
+  const changed = f.folder !== r.folder; f.folder = r.folder;
+  if (f.project === r.project) { if (changed) { updatePane(id); loadBranch(id); loadChanges(id); } return save(); } /* the tooltip with the full path follows subfolders too */
+  bumpSeq(f); f.project = r.project; f.name = projectName(r.project); f.icon = iconFor(r.project); f.branch = ''; f.changes = null; rememberFolder(r.project);
+  updatePane(id); renderSidebar(); renderTopbar(); if (observerOpen) renderObserver(); loadBranch(id); loadChanges(id); save();
+}
+async function loadChanges(id) {
+  const f = panes[id]; if (!f || f.alive === false || !(f.model || f.context)) return; const n = f.seq, a = await bridge.changes(id), g = panes[id];
+  if (!g || g.seq !== n || a?.stale || g.alive === false) return; if (JSON.stringify(g.changes) !== JSON.stringify(a)) { g.changes = a; updatePane(id); }
+}
+/* Limits of the account: the latest value from all panes */
+bridge.onLimits(l => { limits = l || {}; renderSidebar(); order.forEach(id => panes[id]?.state === 'limit' && updatePane(id)); if (observerOpen) renderObserver(); });
+async function loadBranch(id) { const f = panes[id]; if (!f) return; const n = f.seq, z = await bridge.branch(id), g = panes[id]; if (!g || g.seq !== n || typeof z !== 'string') return; if (g.branch !== z) { g.branch = z; updatePane(id); } }
+setInterval(() => order.forEach(id => { loadBranch(id); loadChanges(id); }), 10000);
