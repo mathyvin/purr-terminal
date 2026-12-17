@@ -266,6 +266,7 @@ const TEXTS = {
   'foot.ended': { en: 'Session ended', de: 'Sitzung beendet' }, 'foot.guard': { en: 'Approval waiting, typing paused for a moment', de: 'Freigabe wartet, Eingabe kurz angehalten' },
   'term.ended': { en: '[Session ended]', de: '[Sitzung beendet]' },
   'link.none': { en: 'Will not be opened', de: 'Wird nicht geöffnet' }, 'link.click.mac': { en: 'Cmd+click opens', de: 'Cmd+Klick öffnet' }, 'link.click.win': { en: 'Ctrl+click opens', de: 'Strg+Klick öffnet' },
+  'quit.stuck': { en: 'Purr is not responding. Quit anyway?', de: 'Purr reagiert gerade nicht. Trotzdem beenden?' },
   'quit.title': { en: 'Quit Purr?', de: 'Purr beenden?' }, 'quit.yes': { en: 'Quit', de: 'Beenden' },
   'quit.one': { en: 'Something is still running in one terminal. Quitting closes everything in it.', de: 'In einem Terminal läuft noch etwas. Beim Beenden wird alles darin geschlossen.' },
   'quit.many': { en: 'Something is still running in {n} terminals. Quitting closes everything in them.', de: 'In {n} Terminals läuft noch etwas. Beim Beenden wird alles darin geschlossen.' },

@@ -77,6 +77,9 @@ await test('A call is announced once, calmly: its own polite region, no duration
   await useLanguage(a, 'de'); await post('PermissionRequest', BASH('three')); await until(a, async () => (await a.js('SAID.length')) === 2); equal((await a.js('SAID'))[1], say('aria.call', { name }, 'de'), 'the next call is said again, in German');
   await post('Interrupt'); await useLanguage(a, 'en'); await a.wait(300);
 });
+await test('Two windows that call at the same moment are both announced', async () => {
+  equal(await a.js(`(async () => { const l = order.slice(0, 2), old = l.map(id => panes[id].state); l.forEach(id => { panes[id].state = 'waiting'; announceCall(id); }); await new Promise(r => setTimeout(r, 200)); const t = document.querySelector('#announce').textContent; l.forEach((id, i) => { panes[id].state = old[i]; }); return l.every(id => t.includes(panes[id].name)) && t.split(${JSON.stringify(say('aria.call', { name: '' }).trim())}).length === 3; })()`), true, 'both are in the text');
+});
 await test('Counter-test: a duration that would be announced every few seconds is not in any live region', async () => {
   const live = await a.js(`[...document.querySelectorAll('[aria-live], [role="status"], [role="alert"]')].filter(e => e.id !== 'announce').map(e => e.id || e.className)`);
   check(live.length >= 1, 'control: the other live regions are found: ' + JSON.stringify(live));

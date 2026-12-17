@@ -47,10 +47,13 @@ addEventListener('keydown', e => {
 addEventListener('keyup', e => { const k = keyOf(e); pressedKeys.delete(k); handledKeys.delete(k); }, true);
 
 /* The spoken call: once when a pane starts to need the user, in its own quiet live region (no duration, no progress). Cleared first, so that the same words can be said again later. */
-let announceTimer;
+let announceTimer; const announceIds = new Set(); /* several at almost the same moment are said together */
 function announceCall(id) {
-  const f = panes[id], r = $('#announce'); if (!f || !r) return; const topic = topicOf(f); r.textContent = ''; clearTimeout(announceTimer);
-  announceTimer = setTimeout(() => { r.textContent = tx(topic ? 'aria.call.topic' : 'aria.call', { name: f.name, topic }); }, 60);
+  const r = $('#announce'); if (!panes[id] || !r) return; announceIds.add(id); r.textContent = ''; clearTimeout(announceTimer);
+  announceTimer = setTimeout(() => {
+    const l = [...announceIds].filter(x => panes[x]?.state === 'waiting'); announceIds.clear();
+    r.textContent = l.map(x => { const f = panes[x], topic = topicOf(f); return tx(topic ? 'aria.call.topic' : 'aria.call', { name: f.name, topic }); }).join('. ');
+  }, 60);
 }
 /* The text field of a terminal has a name of its own per window, in the language of the interface (xterm names it in English) */
 const nameTerminalField = id => { const f = panes[id], t = el[id]?.querySelector('.xterm-helper-textarea'); if (f && t) t.setAttribute('aria-label', tx('aria.terminal', { name: f.name })); };

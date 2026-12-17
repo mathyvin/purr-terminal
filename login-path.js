@@ -12,7 +12,10 @@ function readPath(out, mark) {
 const merge = (found, now) => [...new Set([...found, ...String(now || '').split(':').filter(Boolean)])].join(':');
 function askShell(shell, env, timeoutMs = 4000) {
   const mark = '@@purr-path@@';
-  return new Promise(done => { try { const c = execFile(shell, ['-lic', `printf '%s%s%s' '${mark}' "$PATH" '${mark}'`], { env, timeout: timeoutMs, killSignal: 'SIGKILL', maxBuffer: 1 << 20, encoding: 'utf8' }, (e, out) => done(readPath(out || '', mark))); c.stdin?.end(); } catch { done([]); } });
+  return new Promise(ok => {
+    let c; const done = l => { clearTimeout(deadline); ok(l); }, deadline = setTimeout(() => { try { c?.stdout?.destroy(); c?.stderr?.destroy(); c?.kill('SIGKILL'); } catch {} ok([]); }, timeoutMs + 500); /* a deadline of our own: a program started in the background by a start file can keep the output open for ever */
+    try { c = execFile(shell, ['-lic', `printf '%s%s%s' '${mark}' "$PATH" '${mark}'`], { env, timeout: timeoutMs, killSignal: 'SIGKILL', maxBuffer: 1 << 20, encoding: 'utf8' }, (e, out) => done(readPath(out || '', mark))); c.stdin?.end(); let got = ''; c.stdout.on('data', d => { got += d; const l = readPath(got, mark); if (l.length) done(l); }); /* both marks are there: no need to wait for the end */ } catch { done([]); }
+  });
 }
 async function completePath(env = process.env, platform = process.platform) {
   if (platform !== 'darwin' || env.TERM) return false;

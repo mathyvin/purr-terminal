@@ -1,7 +1,7 @@
 /* Test group: the faults found by the review of 17.12.2026, so that they do not come back. Runs alone with: npm test -- review
    Where a failing answer of the main process is needed, the function of the page is run with a stand-in for `bridge` (the real one cannot be replaced from the page). */
 import { rmSync } from 'node:fs'; import http from 'node:http';
-import { say, launch, mkdirSync, readFileSync, writeFileSync, createRequire, T, test, equal, check, makeState, quitApp, text, ready, command, until, finish } from './shared.mjs';
+import { say, launch, mkdirSync, readFileSync, writeFileSync, createRequire, T, test, equal, check, makeState, quitApp, closeWindow, appAlive, execFileSync, text, ready, command, until, finish } from './shared.mjs';
 const rq = createRequire(import.meta.url), { HookServer } = rq('../hooks.js'), RS = rq('../resume.js'), PK = rq('../pictures.js'), PI = rq('../project-icons.js');
 const ROOT = T + '/review', A = ROOT + '/proj-a', B = ROOT + '/proj-b', C = ROOT + '/proj-c', HOME = ROOT + '/home', U = ['11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222'];
 rmSync(ROOT, { recursive: true, force: true }); for (const d of [A, B, C, HOME + '/.claude/projects/p']) mkdirSync(d, { recursive: true });
@@ -74,5 +74,11 @@ await test('Setup: skipping while the choice of the tips is being applied leaves
 await quitApp(a);
 await test('A damaged order in state.json does not keep the app from starting, a double entry counts once', async () => {
   for (const [order, n] of [[{}, 0], ['w1', 0], [['w1', 'w1', 5, null, 'w2'], 2]]) { const b = await launch({ dataDir: T + '/ud-review-b', state: { ...STATE, tree: null, order, panes: { w1: { folder: A, kind: 'terminal' }, w2: { folder: B, kind: 'terminal' } } } }); check(await until(b, () => b.js('typeof loading !== "undefined" && loading === false'), 10000), 'started with ' + JSON.stringify(order)); equal([await b.js('order.length'), b.errors], [n, []], JSON.stringify(order)); await quitApp(b); }
+});
+await test('Closing while the interface does not answer: with something running the system asks, "Cancel" keeps the app, "Quit" ends it', async () => {
+  for (const [answer, stays] of [['1', true], ['0', false]]) {
+    const b = await launch({ dataDir: T + '/ud-review-c' + answer, state: makeState(['w1'], { id: 'w1' }), env: { TERMINAL_TEST_STUCK_ANSWER: answer } }); await b.wait(1500); await ready(b, 'w1'); await b.type('ping -n 90 127.0.0.1', 5); await b.press('Enter'); await b.wait(2500);
+    b.send('Runtime.evaluate', { expression: 'for (;;);' }); await b.wait(500); closeWindow(b); let gone = false; for (let i = 0; i < 60 && !gone; i++) { await b.wait(250); gone = !appAlive(b); } equal(gone, !stays, 'answer ' + answer); if (!gone) execFileSync('taskkill', ['/PID', String(b.proc.pid), '/T', '/F'], { stdio: 'ignore' });
+  }
 });
 finish();

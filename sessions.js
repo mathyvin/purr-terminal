@@ -86,17 +86,20 @@ class Sessions {
       return { file: windowsShell(), args: ['-NoLogo', '-NoExit', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], env: {} };
     }
     const own = process.env.SHELL || '', sh = /\/(zsh|bash)$/.test(own) ? own : process.platform === 'darwin' ? '/bin/zsh' : '/bin/bash', cwdHook = '__t_key="$TERMINAL_OSC"; unset TERMINAL_OSC; __t_report() { printf \'\\033]7777;%s;%s\\007\' "$__t_key" "$(printf %s "$PWD" | base64 | tr -d \'\\n\')"; }; ' + (/zsh$/.test(sh) ? 'precmd_functions+=(__t_report); ' : 'PROMPT_COMMAND="__t_report${PROMPT_COMMAND:+;$PROMPT_COMMAND}"; '), /* macOS and Linux: untested */
-      fn = cwdHook + '\nclaude() { __t_report; case "$1" in auth) command claude "$@";; *) command claude --settings "$TERMINAL_SETTINGS" "$@";; esac; }\n' + SH_CODEX, start = kind === 'claude' ? '\nclaude' + tail + '\n' : kind === 'codex' ? '\ncodex' + tail + '\n' : '\n';
+      /* an alias with the same name (alias claude='claude ...') would break the definition of the function, so it goes first, on a line of its own */
+      fn = 'unalias claude codex 2>/dev/null\n' + cwdHook + '\nclaude() { __t_report; case "$1" in auth) command claude "$@";; *) command claude --settings "$TERMINAL_SETTINGS" "$@";; esac; }\n' + SH_CODEX, start = kind === 'claude' ? '\nclaude' + tail + '\n' : kind === 'codex' ? '\ncodex' + tail + '\n' : '\n';
     /* One folder per window: the start file names what this window starts (session, approval mode). Shared, two quick starts would get each other's. Other shells (fish) do not know these files, then zsh or bash is taken. */
     const dir = path.join(this.shellDir, 'start', String(id).replace(/[^a-z0-9]/gi, '')); fs.mkdirSync(dir, { recursive: true });
     if (/zsh$/.test(sh)) {
       /* zsh reads all its start files from ZDOTDIR. Ours pass on to the user's, in the usual order, so a PATH set in .zshenv or .zprofile (Homebrew) counts. From .zshrc on ZDOTDIR is the user's own again. */
-      fs.writeFileSync(path.join(dir, '.zshenv'), '__t_dir="$ZDOTDIR"; ZDOTDIR="$HOME"\n[ -f "$HOME/.zshenv" ] && source "$HOME/.zshenv"\n__t_user="${ZDOTDIR:-$HOME}"; ZDOTDIR="$__t_dir"\n');
+      fs.writeFileSync(path.join(dir, '.zshenv'), '__t_dir="$ZDOTDIR"; ZDOTDIR="${TERMINAL_USER_ZDOTDIR:-$HOME}"; unset TERMINAL_USER_ZDOTDIR\n[ -f "$ZDOTDIR/.zshenv" ] && source "$ZDOTDIR/.zshenv"\n__t_user="${ZDOTDIR:-$HOME}"; ZDOTDIR="$__t_dir"\n');
       fs.writeFileSync(path.join(dir, '.zprofile'), '[ -f "$__t_user/.zprofile" ] && source "$__t_user/.zprofile"\nZDOTDIR="$__t_dir"\n');
       fs.writeFileSync(path.join(dir, '.zshrc'), `ZDOTDIR="\${__t_user:-$HOME}"; unset __t_dir __t_user\n[ -f "$ZDOTDIR/.zshrc" ] && source "$ZDOTDIR/.zshrc"\n${fn}${start}`);
-      return { file: sh, args: ['-l'], env: { ZDOTDIR: dir } };
+      return { file: sh, args: ['-l'], env: { ZDOTDIR: dir, TERMINAL_USER_ZDOTDIR: process.env.ZDOTDIR || '' } };
     }
-    const rc = path.join(dir, 'bashrc'); fs.writeFileSync(rc, `[ -f "$HOME/.bashrc" ] && source "$HOME/.bashrc"\n${fn}${start}`);
+    const rc = path.join(dir, 'bashrc'); fs.writeFileSync(rc, (process.platform === 'darwin' /* there every terminal window is a login shell */
+      ? '[ -f /etc/profile ] && source /etc/profile\nif [ -f "$HOME/.bash_profile" ]; then source "$HOME/.bash_profile"; elif [ -f "$HOME/.bash_login" ]; then source "$HOME/.bash_login"; elif [ -f "$HOME/.profile" ]; then source "$HOME/.profile"; elif [ -f "$HOME/.bashrc" ]; then source "$HOME/.bashrc"; fi\n'
+      : '[ -f "$HOME/.bashrc" ] && source "$HOME/.bashrc"\n') + fn + start);
     return { file: sh, args: ['--rcfile', rc, '-i'], env: {} };
   }
   start(id, { folder, kind, cols, rows, launch, language }, hooks, settings) {

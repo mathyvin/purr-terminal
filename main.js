@@ -100,9 +100,19 @@ function createWindow() {
   /* Closing: if something is still running in a terminal, the interface asks. If it does not answer (crashed), the window closes after 4 seconds anyway. */
   let closeTimer = null, closeAllowed = false, askedAt = 0, alive = false;
   win.on('session-end', () => { closeAllowed = true; }); /* shutting down Windows is never blocked */
+  /* The interface does not answer. Nothing running: close. Otherwise the system asks in its place, so that a busy moment never costs a running session. */
+  const closeStuck = async () => {
+    const n = (await Promise.all([...(sessions?.list.keys() || [])].map(id => sessions.isRunning(id).catch(() => false)))).filter(Boolean).length; if (closeAllowed || !win || win.isDestroyed()) return;
+    if (n) {
+      const test = process.env.TERMINAL_TEST_STUCK_ANSWER; /* test runs only: the answer instead of the system dialog */
+      const r = test ? +test : (await dialog.showMessageBox(win, { type: 'question', message: textIn(uiLanguage, 'quit.stuck'), detail: textIn(uiLanguage, n === 1 ? 'quit.one' : 'quit.many', { n }), buttons: [textIn(uiLanguage, 'quit.yes'), textIn(uiLanguage, 'common.cancel')], defaultId: 1, cancelId: 1, noLink: true })).response;
+      if (r !== 0) { closeTimer = null; return; }
+    }
+    closeAllowed = true; win?.close();
+  };
   win.on('close', e => {
     if (!closeAllowed && !quitting && !wc.isDestroyed() && !wc.isCrashed()) { e.preventDefault(); /* if the interface reported in but has not answered for 5 s, another click starts the request again */
-      if (!closeTimer || (alive && Date.now() - askedAt >= 5000)) { clearTimeout(closeTimer); alive = false; askedAt = Date.now(); wc.send('close-request'); closeTimer = setTimeout(() => { closeAllowed = true; win?.close(); }, 4000); } return; }
+      if (!closeTimer || (alive && Date.now() - askedAt >= 5000)) { clearTimeout(closeTimer); alive = false; askedAt = Date.now(); wc.send('close-request'); closeTimer = setTimeout(closeStuck, 4000); } return; }
     clearTimeout(timer); writeJson(boundsFile(), { ...win.getNormalBounds(), max: win.isMaximized() });
   });
   win.closing = { alive: () => { clearTimeout(closeTimer); alive = true; }, answer: yes => { clearTimeout(closeTimer); closeTimer = null; alive = false; if (yes === true) { closeAllowed = true; win.close(); } } };
