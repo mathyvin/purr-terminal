@@ -45,7 +45,7 @@ await test('Cleaning: long pasted blocks are shortened to 4000 characters (start
 
 /* ---------- Texts ---------- */
 await test('Texts: every key has English and German, every key used in the interface exists, no German text is left fixed in ui/tips.js', async () => {
-  const vm = await import('node:vm'), src = readFileSync(new URL('../ui/texts.js', import.meta.url), 'utf8'), ctx = vm.createContext({}); vm.runInContext(src + '; this.TEXTS = TEXTS;', ctx); const keys = Object.keys(ctx.TEXTS);
+  const vm = await import('node:vm'), src = ['texts.js', 'rules-texts.js'].map(f => readFileSync(new URL('../ui/' + f, import.meta.url), 'utf8')).join('\n'), ctx = vm.createContext({}); vm.runInContext(src + '; this.TEXTS = TEXTS;', ctx); const keys = Object.keys(ctx.TEXTS);
   equal(keys.filter(k => !ctx.TEXTS[k].en || !ctx.TEXTS[k].de), [], 'keys without both languages'); check(keys.length > 40, 'control: keys found');
   const used = new Set(); for (const f of ['tips.js', 'menus.js', 'panels.js']) for (const m of readFileSync(new URL('../ui/' + f, import.meta.url), 'utf8').matchAll(/\btx\(\s*['`]([\w.]+)/g)) used.add(m[1]); for (const kind of ['context', 'corrections', 'short', 'many', 'newskill', 'skill']) used.add(`tip.${kind}.title`);
   equal([...used].filter(k => !k.endsWith('.') && !keys.includes(k)), [], 'used keys that do not exist'); const code = readFileSync(new URL('../ui/tips.js', import.meta.url), 'utf8'); check(!/[äöüÄÖÜß]/.test(code.replace(/\/\*.*?\*\//g, '')), 'a fixed German text is left in ui/tips.js');
