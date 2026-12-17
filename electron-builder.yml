@@ -40,4 +40,6 @@ mac:
   artifactName: Purr-${version}-${arch}.${ext}
   # No Apple certificate yet: ad-hoc signature, the first start has to be allowed in the system settings
   identity: "-"
+  entitlements: assets/entitlements.mac.plist
+  entitlementsInherit: assets/entitlements.mac.plist
   files: ["!node_modules/node-pty/prebuilds/{win32,linux}*/**"]

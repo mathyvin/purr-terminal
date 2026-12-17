@@ -263,7 +263,8 @@ else {
   /* If the user starts the app while the old one is still cleaning up, the new start is not lost: after cleaning up, the old one releases the lock and relaunches. */
   let relaunchWanted = false;
   app.on('second-instance', () => { if (quitPromise) { relaunchWanted = true; return; } if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
-  app.whenReady().then(async () => {
+  const pathReady = require('./login-path').completePath().catch(() => false); /* macOS only */
+  app.whenReady().then(async () => { await pathReady;
     protocol.handle('app', req => {
       const u = new URL(req.url), root = ROOTS[u.hostname]; if (!root) return new Response('', { status: 404 });
       const file = path.normalize(path.join(root, decodeURIComponent(u.pathname)));
@@ -332,7 +333,11 @@ else {
     if (relaunchWanted) { try { app.releaseSingleInstanceLock(); app.relaunch(); } catch {} }
     readyToQuit = true;
   })();
-  app.on('before-quit', e => { if (!readyToQuit) { e.preventDefault(); shutDown().then(() => app.quit()); } });
+  app.on('before-quit', e => {
+    if (readyToQuit) return; e.preventDefault();
+    if (MAC && !quitting && win && !win.isDestroyed()) return win.close(); /* Cmd+Q goes the way of the close button: it asks if something is still running */
+    shutDown().then(() => app.quit());
+  });
   app.on('window-all-closed', () => { shutDown().then(() => app.quit()); });
   process.on('exit', () => { try { advisor?.cancel(true); advisor?.cancelProbes(true); } catch {} try { diagAdvisor?.cancel(true); } catch {} try { picAdvisor?.cancel(true); } catch {} try { sessions?.endRestSync(); } catch {} });
 }

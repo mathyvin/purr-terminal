@@ -74,7 +74,7 @@ class Sessions {
     if (WIN) put('codex-hook.cmd', '@if not defined TERMINAL_HOOK_APP exit /b 0\r\n@set ELECTRON_RUN_AS_NODE=1\r\n@"%TERMINAL_HOOK_APP%" "%TERMINAL_HOOK_SCRIPT%"\r\n@exit /b 0\r\n');
     else put('codex-hook', '#!/bin/sh\n[ -n "$TERMINAL_HOOK_APP" ] && ELECTRON_RUN_AS_NODE=1 "$TERMINAL_HOOK_APP" "$TERMINAL_HOOK_SCRIPT"\nexit 0\n', 0o755);
   }
-  /* Executable and arguments of the shell. Untested on macOS.
+  /* Executable and arguments of the shell. Tried on macOS with test/smoke-mac.mjs, not on Linux.
      launch: the arguments the program is started with (continuing or approval mode). They come from resume.js and are checked again here: letters, digits and hyphens only, each one in single quotes. The start goes through the same functions claude and codex, so hooks and status line apply. */
   shell(kind, launch = [], language = 'en', id = 'w0') {
     if (!Array.isArray(launch) || launch.length > 6 || !launch.every(a => typeof a === 'string' && SAFE_ARG.test(a))) throw new Error('unsafe launch arguments');
@@ -90,7 +90,10 @@ class Sessions {
     /* One folder per window: the start file names what this window starts (session, approval mode). Shared, two quick starts would get each other's. Other shells (fish) do not know these files, then zsh or bash is taken. */
     const dir = path.join(this.shellDir, 'start', String(id).replace(/[^a-z0-9]/gi, '')); fs.mkdirSync(dir, { recursive: true });
     if (/zsh$/.test(sh)) {
-      fs.writeFileSync(path.join(dir, '.zshrc'), `ZDOTDIR="$HOME"\n[ -f "$HOME/.zshrc" ] && source "$HOME/.zshrc"\n${fn}${start}`);
+      /* zsh reads all its start files from ZDOTDIR. Ours pass on to the user's, in the usual order, so a PATH set in .zshenv or .zprofile (Homebrew) counts. From .zshrc on ZDOTDIR is the user's own again. */
+      fs.writeFileSync(path.join(dir, '.zshenv'), '__t_dir="$ZDOTDIR"; ZDOTDIR="$HOME"\n[ -f "$HOME/.zshenv" ] && source "$HOME/.zshenv"\n__t_user="${ZDOTDIR:-$HOME}"; ZDOTDIR="$__t_dir"\n');
+      fs.writeFileSync(path.join(dir, '.zprofile'), '[ -f "$__t_user/.zprofile" ] && source "$__t_user/.zprofile"\nZDOTDIR="$__t_dir"\n');
+      fs.writeFileSync(path.join(dir, '.zshrc'), `ZDOTDIR="\${__t_user:-$HOME}"; unset __t_dir __t_user\n[ -f "$ZDOTDIR/.zshrc" ] && source "$ZDOTDIR/.zshrc"\n${fn}${start}`);
       return { file: sh, args: ['-l'], env: { ZDOTDIR: dir } };
     }
     const rc = path.join(dir, 'bashrc'); fs.writeFileSync(rc, `[ -f "$HOME/.bashrc" ] && source "$HOME/.bashrc"\n${fn}${start}`);
