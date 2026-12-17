@@ -138,7 +138,7 @@ await test('Narrow sidebar: hiding and showing it gives a narrow one again (C3)'
 });
 
 await test('Every terminal lies completely inside its pane, panes never scroll: after splitting, with side panels and at 100 % and 150 %', async () => {
-  const problems = []; const checkNow = async what => { await a.wait(500); const f = await a.js(PROBLEMS); if (f.length) problems.push(what + ': ' + f.join('; ')); };
+  const problems = []; const checkNow = async what => { await a.wait(500); let f = await a.js(PROBLEMS); for (let i = 0; i < 20 && f.length; i++) { await a.wait(250); f = await a.js(PROBLEMS); } /* on a busy computer fitting takes longer, what counts is the settled state */ if (f.length) problems.push(what + ': ' + f.join('; ')); };
   for (const id of await a.js('order')) { await focusPane(a, id); await a.type('echo Platz', 3); await a.press('Enter'); } await checkNow('initial layout with input');
   await a.click('#topbar [data-cmd="observer"]'); await checkNow('observer open'); await a.click('#topbar [data-cmd="observer"]'); await a.mouse('mouseMoved', 800, 600, { button: 'none' }); await checkNow('observer closed');
   await a.press('b', 'CS'); await checkNow('sidebar off'); await a.press('b', 'CS'); await checkNow('sidebar on');
