@@ -2,7 +2,8 @@
    Several groups run at the same time (TEST_PARALLEL, default 4), the time-critical groups alone at the end.
    npm test               all groups
    npm test -- cwd status only these groups (TEST_ONLY=<regex> additionally picks single tests)
-   TEST_TIMEOUT_MIN       time limit per group in minutes (default 12) */
+   TEST_TIMEOUT_MIN       time limit per group in minutes (default 12)
+   TEST_PORT_START        first port (default 9400); with APP_TEST_DIR it keeps two runs on one computer apart */
 import { tmpdir } from 'node:os';
 import { spawn, execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync, mkdirSync } from 'node:fs';
@@ -22,7 +23,7 @@ const t0 = Date.now(), results = []; let idx = 0;
 function runGroup(g) {
   return new Promise(ok => {
     const start = Date.now(), dataDir = `${BASE}/${g}`; mkdirSync(dataDir, { recursive: true });
-    const k = spawn(process.execPath, [join(here, `g-${g}.mjs`)], { env: { ...process.env, APP_TEST_DIR: dataDir, TEST_GROUP: g, TEST_PORT_BASE: String(9400 + (idx++ % 40) * 100) }, stdio: ['ignore', 'pipe', 'pipe'] });
+    const k = spawn(process.execPath, [join(here, `g-${g}.mjs`)], { env: { ...process.env, APP_TEST_DIR: dataDir, TEST_GROUP: g, TEST_PORT_BASE: String((+process.env.TEST_PORT_START || 9400) + (idx++ % 40) * 100) }, stdio: ['ignore', 'pipe', 'pipe'] });
     let out = '', lastStarted = '', settled = false, timedOut = false;
     const collect = d => { out += d.toString(); };
     k.stdout.on('data', collect); k.stderr.on('data', collect);
