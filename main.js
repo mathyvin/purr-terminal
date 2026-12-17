@@ -1,6 +1,6 @@
 'use strict';
 /* Main process: window, strict security, bridge to the terminals. */
-const { app, BrowserWindow, ipcMain, dialog, protocol, net, session, clipboard, shell, Menu, screen } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, protocol, net, session, clipboard, shell, Menu, screen, nativeImage } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 const { pathToFileURL } = require('node:url');
@@ -13,7 +13,7 @@ const { checkCwd, projectOf, suggestProjects, instructionText } = require('./cwd
 const { Topics, cleanLabel } = require('./topic');
 const { chooseIcon, ICON_NAMES } = require('./project-icons');
 const { readCodexLimits } = require('./codex-limits');
-const { migrate } = require('./migrate');
+const { migrate, takeOver } = require('./migrate');
 const os = require('node:os');
 const { Tips } = require('./tips');
 const { Advisor } = require('./advisor');
@@ -70,7 +70,7 @@ function createWindow() {
   if (!visible) { delete m.x; delete m.y; }
   win = new BrowserWindow({
     width: m.width || 1360, height: m.height || 860, x: m.x, y: m.y, minWidth: 640, minHeight: 420,
-    backgroundColor: BACKGROUND, show: false, title: 'Terminal',
+    backgroundColor: BACKGROUND, show: false, title: 'Purr', icon: path.join(__dirname, 'assets', 'purr.ico'),
     titleBarStyle: MAC ? 'hiddenInset' : 'hidden',
     ...(MAC ? {} : { titleBarOverlay: { color: BAR, symbolColor: SYMBOL, height: BAR_PX } }),
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false, devTools: !app.isPackaged }
@@ -203,11 +203,17 @@ function registerBridge() {
   handle('rulesApply', (key, token, choices) => typeof key === 'string' && typeof token === 'string' ? rules.apply(key, token, choices) : { ok: false, error: 'none' });
   handle('rulesUndo', (key, id) => typeof key === 'string' && typeof id === 'string' ? rules.undo(key, id) : { ok: false, error: 'none' });
   handle('rulesMute', key => typeof key === 'string' ? rules.mute(key) : false);
+  /* The chosen figure as the picture of the window (taskbar, Alt+Tab). Only a small PNG is taken. */
+  handle('appIcon', url => {
+    if (typeof url !== 'string' || url.length > 100000 || !/^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/.test(url)) return false;
+    const image = nativeImage.createFromDataURL(url), s = image.getSize(); if (image.isEmpty() || s.width !== s.height || s.width < 16 || s.width > 256) return false;
+    try { if (MAC) app.dock?.setIcon(image); else win?.setIcon(image); } catch { return false; } return true;
+  });
   handle('folderExists', o => { try { return typeof o === 'string' && fs.statSync(o).isDirectory(); } catch { return false; } });
 }
 
 /* Our own data folder. With main.js as the start file it would otherwise be called "Electron" and be shared with other programs. Tests pass their own. */
-if (!app.commandLine.hasSwitch('user-data-dir')) { app.setPath('userData', path.join(app.getPath('appData'), 'terminal-app')); migrate(path.join(app.getPath('appData'), 'eigenes-terminal'), app.getPath('userData')); }
+if (!app.commandLine.hasSwitch('user-data-dir')) { const data = n => path.join(app.getPath('appData'), n); app.setPath('userData', data('Purr')); takeOver(data('terminal-app'), data('Purr')); migrate(data('eigenes-terminal'), data('Purr')); }
 /* Write unexpected errors down instead of showing a window that stops everything. Only time and error text, no terminal content. */
 const errorLogFile = () => path.join(app.getPath('userData'), 'error.log');
 function logError(kind, f) { try { const p = errorLogFile(); if (fs.existsSync(p) && fs.statSync(p).size > 500000) fs.renameSync(p, p + '.old'); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.appendFileSync(p, `${new Date().toISOString()} ${kind}: ${f?.stack || f}\n`); } catch {} }

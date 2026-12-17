@@ -1,5 +1,5 @@
 'use strict';
-/* One-time takeover of data from versions before 0.2, whose files used German names.
+/* One-time takeover of data from earlier versions: before 0.4 the app was called "terminal-app" (same files), before 0.2 the files used German names.
    The German words below are that old file format. The old folder is only read, never changed, so the old version keeps working with it. */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -41,4 +41,15 @@ function migrate(oldDir, newDir) {
   }
   return done;
 }
-module.exports = { migrate, convertState, convertLimits };
+/* Same format, other folder (the name of the app changed). Copies every file for which there is none yet, the old folder stays as it is. */
+function takeOver(oldDir, newDir) {
+  const done = [];
+  for (const f of ['state.json', 'limits.json', 'window.json', 'tips.json', 'rules.json']) {
+    try {
+      const target = path.join(newDir, f), source = path.join(oldDir, f); if (fs.existsSync(target) || !fs.existsSync(source)) continue;
+      const data = fs.readFileSync(source, 'utf8'); JSON.parse(data); fs.mkdirSync(newDir, { recursive: true }); fs.writeFileSync(target + '.tmp', data); fs.renameSync(target + '.tmp', target); done.push(f);
+    } catch {} /* unreadable: start fresh */
+  }
+  return done;
+}
+module.exports = { takeOver, migrate, convertState, convertLimits };

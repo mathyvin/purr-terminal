@@ -2,7 +2,7 @@
    Proves: model, context ring and limits of the app match the user's own status line that Claude shows at the same moment. */
 import { tmpdir } from 'node:os';
 import { launch } from './driver.mjs'; import { mkdirSync, writeFileSync } from 'node:fs';
-const T = process.env.APP_TEST_DIR || tmpdir().replace(/\\/g, '/') + '/terminal-app-test', DIR = T + '/claude-status-empty', B = T + '/images'; mkdirSync(DIR, { recursive: true }); mkdirSync(B, { recursive: true });
+const T = process.env.APP_TEST_DIR || tmpdir().replace(/\\/g, '/') + '/purr-test', DIR = T + '/claude-status-empty', B = T + '/images'; mkdirSync(DIR, { recursive: true }); mkdirSync(B, { recursive: true });
 const a = await launch({ dataDir: T + '/ud-claude-status', state: { v: 1, tree: { id: 'w1' }, order: ['w1'], active: 'w1', counter: 1, settings: {}, recent: [], profiles: [], panes: { w1: { folder: DIR, kind: 'terminal' } } } });
 const text = () => a.js(`(()=>{const t=TERM.w1.term.buffer.active;let s='';for(let i=0;i<t.length;i++){const l=t.getLine(i);s+=(l.isWrapped?'':'\\n')+l.translateToString(true)}return s})()`);
 const t0 = Date.now(), report = {}, log = (...x) => console.log(((Date.now() - t0) / 1000).toFixed(1).padStart(6), ...x);

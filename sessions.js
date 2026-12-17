@@ -54,7 +54,7 @@ class Sessions {
     const env = {};
     for (const [k, v] of Object.entries(process.env)) if (!INHERITED.test(k) && v !== undefined) env[k] = v;
     return Object.assign(env, {
-      TERM: 'xterm-256color', COLORTERM: 'truecolor', TERM_PROGRAM: 'terminal-app', TERM_PROGRAM_VERSION: '0.2.0',
+      TERM: 'xterm-256color', COLORTERM: 'truecolor', TERM_PROGRAM: 'purr', TERM_PROGRAM_VERSION: require('./package.json').version,
       TERMINAL_PANE: id, TERMINAL_OSC: hooks.oscOf(id), TERMINAL_HOOK_TOKEN: hooks.tokenOf(id), TERMINAL_HOOK_URL: `${hooks.base}/h/${id}/`, TERMINAL_SETTINGS: settings
     });
   }

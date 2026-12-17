@@ -10,7 +10,7 @@ function applySettings() {
   const r = document.documentElement.style; r.setProperty('--s', settings.ui); r.setProperty('--fs-terminal', settings.fontSize + 'px');
   r.setProperty('--px-large', pixelSize(24) + 'px'); r.setProperty('--px-small', pixelSize(12) + 'px'); applyWidths(); measureFont();
   document.body.classList.toggle('icons-off', settings.pixelIcons === 'off'); document.body.classList.toggle('calm', settings.dimIdle); document.body.classList.toggle('mac', platform === 'darwin');
-  bridge.titleBarHeight(40 * settings.ui); applyOptions(); renderAll(); refreshCodex(); if (typeof rulesSync === 'function') rulesSync();
+  bridge.titleBarHeight(40 * settings.ui); applyOptions(); renderAll(); refreshCodex(); if (typeof rulesSync === 'function') rulesSync(); syncAppIcon();
 }
 /* The time spent in a state keeps counting */
 setInterval(() => { for (const id of order) { const f = panes[id]; if (f.state === 'ready') continue; const e = el[id]?.querySelector('.duration'); if (e) e.textContent = ' · ' + durationOf(f); } if (observerOpen) renderObserver(); renderSidebar(); }, 15000);
@@ -21,7 +21,7 @@ document.fonts.ready.then(() => { measureFont(); applyOptions(); });
 bridge.onCloseRequest(async () => {
   bridge.closeAlive(); saveNow(); if ($('#ask').open) return; /* save right away: the check below takes time, and every change should already be on disk */
   const l = await Promise.all(order.map(id => panes[id]?.alive === false ? false : bridge.isRunning(id))), n = l.filter(x => x !== false).length; let ok = true;
-  if (n) ok = await ask({ title: 'Terminal beenden?', text: `${n === 1 ? 'In einem Terminal läuft' : `In ${n} Terminals läuft`} noch etwas. Beim Beenden wird alles darin geschlossen.`, yes: 'Beenden', no: 'Abbrechen' });
+  if (n) ok = await ask({ title: 'Purr beenden?', text: `${n === 1 ? 'In einem Terminal läuft' : `In ${n} Terminals läuft`} noch etwas. Beim Beenden wird alles darin geschlossen.`, yes: 'Beenden', no: 'Abbrechen' });
   if (ok) await saveNow(); bridge.closeAnswer(ok);
 });
 
@@ -29,7 +29,7 @@ async function start() {
   limits = (await bridge.limits()) || {}; platform = await bridge.platform(); document.body.classList.toggle('mac', platform === 'darwin');
   const z = await bridge.loadState();
   if (z && z.v === 1) {
-    settings = { ...DEFAULTS, ...z.settings }; recent = Array.isArray(z.recent) ? z.recent.filter(x => typeof x === 'string').slice(0, 8) : []; profiles = Array.isArray(z.profiles) ? z.profiles : []; projectIcons = checkIcons(z.icons); syncOwn();
+    settings = { ...DEFAULTS, ...z.settings }; recent = Array.isArray(z.recent) ? z.recent.filter(x => typeof x === 'string').slice(0, 8) : []; profiles = Array.isArray(z.profiles) ? z.profiles : []; projectIcons = checkIcons(z.icons); syncOwn(); if (settings.avatar === 'russ') settings.avatar = 'sumi'; /* the cat's earlier name */
     counter = Number.isInteger(z.counter) ? z.counter : 0;
     if (z.tips && typeof z.tips === 'object' && ['claude', 'codex'].includes(z.tips.provider)) tipsPrefs = { on: z.tips.on === true, provider: z.tips.provider };
     if (z.diagnosis && Array.isArray(z.diagnosis.checked)) diagPrefs = { checked: DIAG_IDS.filter(id => z.diagnosis.checked.includes(id)) };

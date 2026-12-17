@@ -1,7 +1,7 @@
 /* Screenshots for footers, limits and the state limit: four panes with Claude data (values reported by hand), limits at 100 %, then one pane in the state limit. */
 import { tmpdir } from 'node:os';
 import { launch } from './driver.mjs'; import { mkdirSync, writeFileSync } from 'node:fs'; import { execFileSync } from 'node:child_process';
-const T = process.env.APP_TEST_DIR || tmpdir().replace(/\\/g, '/') + '/terminal-app-test', B = T + '/images'; mkdirSync(B, { recursive: true });
+const T = process.env.APP_TEST_DIR || tmpdir().replace(/\\/g, '/') + '/purr-test', B = T + '/images'; mkdirSync(B, { recursive: true });
 const names = ['japan-lernen', 'wetter-station', 'rechnungen', 'terminal-app'], folders = names.map(n => { mkdirSync(`${T}/bst/${n}`, { recursive: true }); return `${T}/bst/${n}`; });
 execFileSync('git', ['-C', folders[0], 'init', '-q']); writeFileSync(folders[0] + '/neu.txt', 'a\nb\nc\n'); writeFileSync(folders[3] + '/x.txt', 'x\n');
 const tree = { dir: 'x', r: .5, a: { dir: 'y', r: .5, a: { id: 'w1' }, b: { id: 'w2' } }, b: { dir: 'y', r: .5, a: { id: 'w3' }, b: { id: 'w4' } } };

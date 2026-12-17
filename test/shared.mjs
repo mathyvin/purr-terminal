@@ -5,7 +5,7 @@ import { launch } from './driver.mjs';
 import { mkdirSync, existsSync, readFileSync, writeFileSync } from 'node:fs'; import { pathToFileURL } from 'node:url';
 import { execFileSync } from 'node:child_process'; import { createRequire } from 'node:module';
 const { checkLink } = createRequire(import.meta.url)('../links.js');
-const T = process.env.APP_TEST_DIR || tmpdir().replace(/\\/g, '/') + '/terminal-app-test';
+const T = process.env.APP_TEST_DIR || tmpdir().replace(/\\/g, '/') + '/purr-test';
 const FOLDER = T + '/project-a', FOLDER2 = T + '/project-b';
 mkdirSync(FOLDER, { recursive: true }); mkdirSync(FOLDER2, { recursive: true });
 const results = [];

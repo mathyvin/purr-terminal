@@ -2,7 +2,7 @@
    The programs are stand-ins and the skills are invented, nothing real is called or read. Start: node test/screenshots-tips.mjs [folder for the images] */
 import { tmpdir } from 'node:os';
 import { launch } from './driver.mjs'; import { mkdirSync, writeFileSync, rmSync } from 'node:fs'; import { fileURLToPath } from 'node:url';
-const T = process.env.APP_TEST_DIR || tmpdir().replace(/\\/g, '/') + '/terminal-app-test', B = process.argv[2] || T + '/images', R = T + '/tips-shots'; mkdirSync(B, { recursive: true }); rmSync(R, { recursive: true, force: true });
+const T = process.env.APP_TEST_DIR || tmpdir().replace(/\\/g, '/') + '/purr-test', B = process.argv[2] || T + '/images', R = T + '/tips-shots'; mkdirSync(B, { recursive: true }); rmSync(R, { recursive: true, force: true });
 const FAKE = R + '/fake', HOME = R + '/home', put = (f, c) => { mkdirSync(f.replace(/[\\/][^\\/]*$/, ''), { recursive: true }); writeFileSync(f, c); };
 mkdirSync(FAKE, { recursive: true });
 put(HOME + '/.claude/skills/formulierungs-helfer/SKILL.md', '---\nname: formulierungs-helfer\ndescription: Formuliert einen Auftrag klarer mit Ziel, Kontext und gewünschtem Ergebnis.\n---\n');

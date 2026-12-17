@@ -3,7 +3,7 @@
    by hammering Enter, and after approving it is "working" again at once. */
 import { tmpdir } from 'node:os';
 import { launch } from './driver.mjs'; import { mkdirSync, rmSync, existsSync, writeFileSync } from 'node:fs';
-const T = process.env.APP_TEST_DIR || tmpdir().replace(/\\/g, '/') + '/terminal-app-test', DIR = T + '/claude-empty';
+const T = process.env.APP_TEST_DIR || tmpdir().replace(/\\/g, '/') + '/purr-test', DIR = T + '/claude-empty';
 mkdirSync(DIR, { recursive: true }); for (const f of ['hallo.txt', 'hallo2.txt']) rmSync(DIR + '/' + f, { force: true });
 const a = await launch({ dataDir: T + '/ud-claude', state: { v: 1, tree: { id: 'w1' }, order: ['w1'], active: 'w1', counter: 1, settings: {}, recent: [], profiles: [], panes: { w1: { folder: DIR, kind: 'terminal' } } } });
 const text = () => a.js(`(()=>{const t=TERM.w1.term.buffer.active;let s='';for(let i=0;i<t.length;i++){const l=t.getLine(i);s+=(l.isWrapped?'':'\\n')+l.translateToString(true)}return s})()`);

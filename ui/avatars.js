@@ -101,7 +101,7 @@
     } });
 
   /* 3 Cat */
-  add({ id: 'russ', name: 'Ruß', kind: 'Katze', motto: 'Unabhängig und hellwach: Tut so, als schliefe sie, und hat den Fehler längst gesehen.', similar: 'Das Terminal kitty trägt eine Katze im Logo, GitHub ebenfalls.',
+  add({ id: 'sumi', name: 'Sumi', kind: 'Katze', motto: 'Unabhängig und hellwach: Tut so, als schliefe sie, und hat den Fehler längst gesehen.', similar: 'Das Terminal kitty trägt eine Katze im Logo, GitHub ebenfalls.',
     colors: { a: [36, '#232631'], b: [100, '#585e72'], c: [126, '#6b728b'], e: [172, '#969eb8'], y: [232, '#d3e6cd'], n: [120, '#8d7680'] },
     form: { 24: padTop(2, ['....L.......', '....LL......', '....LaL.....', '....LaaLLLLL', '....Laaaaaaa', '...Laaaaaaaa', '...Laaaaaaaa', '...Laaaaaaaa', '...Laaaaaaaa', '....Laaaaaaa', '.....LLaaaaa', '.......Laaaa', '......Laaaaa', '......Laaaaa', '.....Laaaaaa', '.....Laaaaaa', '.....Laaaaaa', '.....Laaabaa', '.....Laaabaa', '......LLLLLL']), 16: padTop(1, ['..L.....', '..LL....', '..LaLLLL', '..Laaaaa', '.Laaaaaa', '.Laaaaaa', '.Laaaaaa', '..Laaaaa', '...LLaaa', '....Laaa', '...Laaaa', '...Laaaa', '...Laaaa', '....LLLL']) },
     paint(b, z, t) {

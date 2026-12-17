@@ -1,7 +1,7 @@
 /* Screenshots for visual inspection: empty state, two panes, four panes with one call. */
 import { tmpdir } from 'node:os';
 import { launch } from './driver.mjs'; import { mkdirSync } from 'node:fs';
-const T = process.env.APP_TEST_DIR || tmpdir().replace(/\\/g, '/') + '/terminal-app-test', B = T + '/images'; mkdirSync(B, { recursive: true });
+const T = process.env.APP_TEST_DIR || tmpdir().replace(/\\/g, '/') + '/purr-test', B = T + '/images'; mkdirSync(B, { recursive: true });
 const folders = ['project-a', 'project-b', 'project-c', 'project-d'].map(n => { mkdirSync(`${T}/${n}`, { recursive: true }); return `${T}/${n}`; });
 const makeState = n => ({ v: 1, tree: n === 2 ? { dir: 'x', r: .5, a: { id: 'w1' }, b: { id: 'w2' } } : { dir: 'x', r: .5, a: { dir: 'y', r: .5, a: { id: 'w1' }, b: { id: 'w2' } }, b: { dir: 'y', r: .5, a: { id: 'w3' }, b: { id: 'w4' } } }, order: [1, 2, 3, 4].slice(0, n).map(i => 'w' + i), active: 'w1', counter: n, settings: {}, recent: [], profiles: [], panes: Object.fromEntries([1, 2, 3, 4].slice(0, n).map(i => ['w' + i, { folder: folders[i - 1], kind: 'terminal' }])) });
 const text = (a, id) => a.js(`(()=>{const t=TERM.${id}.term.buffer.active;let s='';for(let i=0;i<t.length;i++){const l=t.getLine(i);s+=(l.isWrapped?'':'\\n')+l.translateToString(!t.getLine(i+1)?.isWrapped)}return s})()`);

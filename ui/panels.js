@@ -31,7 +31,7 @@ function renderTopbar() {
     <span class="count num">${plural(order.length, 'Terminal', 'Terminals')}</span>${r ? `<button class="call" data-cmd="nextCall" data-tip="Zur nächsten springen">${glyph('waiting')}<span>${r} ${r === 1 ? 'braucht' : 'brauchen'} dich</span></button>` : ''}<span class="spacer"></span>
     ${k('observer', avatarCanvas(24), 'Beobachter', observerOpen && !focusMode, important, tipsBadge(), unreadTips ? `, ${tx(unreadTips === 1 ? 'tips.count.one' : 'tips.count.many', { n: unreadTips })}` : '')}${k('new', ic('plus'), 'Neues Terminal')}${k('layout', ic('layout-grid'), 'Layout')}${k('settings', ic('settings-2'), 'Einstellungen')}`;
   $('#topbar [data-cmd="layout"]').popoverTargetElement = $('#layoutMenu'); $('#topbar [data-cmd="settings"]').popoverTargetElement = $('#settingsMenu');
-  drawIcons('logo'); drawAvatars(); document.title = r ? `(${r}) Terminal` : 'Terminal';
+  drawIcons('logo'); drawAvatars(); document.title = r ? `(${r}) Purr` : 'Purr';
 }
 $('#topbar').addEventListener('click', e => { const b = e.target.closest('[data-cmd]')?.dataset.cmd; if (b && b !== 'layout' && b !== 'settings') COMMANDS[b].run(); });
 

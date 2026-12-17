@@ -2,7 +2,7 @@
    Only invented project files and an invented global folder. Start: node test/screenshots-rules.mjs [folder for the images] */
 import { tmpdir } from 'node:os';
 import { launch } from './driver.mjs'; import { mkdirSync, writeFileSync, rmSync } from 'node:fs';
-const T = process.env.APP_TEST_DIR || tmpdir().replace(/\\/g, '/') + '/terminal-app-test', B = process.argv[2] || T + '/images', R = T + '/rules-shots'; mkdirSync(B, { recursive: true }); rmSync(R, { recursive: true, force: true });
+const T = process.env.APP_TEST_DIR || tmpdir().replace(/\\/g, '/') + '/purr-test', B = process.argv[2] || T + '/images', R = T + '/rules-shots'; mkdirSync(B, { recursive: true }); rmSync(R, { recursive: true, force: true });
 const put = (f, c) => { mkdirSync(f.replace(/[\\/][^\\/]*$/, ''), { recursive: true }); writeFileSync(f, c); };
 const HOME = R + '/home', P = R + '/proj/japan-lernen'; put(HOME + '/.claude/CLAUDE.md', '## Allgemein\nAntworte kurz.\n'); put(HOME + '/.codex/AGENTS.md', '## Allgemein\nAntworte kurz.\n');
 put(P + '/CLAUDE.md', '# Japan lernen\n\nEin Projekt zum Üben von Vokabeln.\n\n## Stil\nKurze Sätze, keine Emojis.\n\n## Nur Claude Dinge\nNutze den Plan-Modus bei größeren Änderungen.\n\n## Tests\nImmer npm test starten.\n');

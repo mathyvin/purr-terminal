@@ -2,7 +2,7 @@
    The programs are stand-ins and the sessions, skills and projects are invented. Start: node test/screenshots-diagnosis.mjs [folder for the images] */
 import { tmpdir } from 'node:os';
 import { launch } from './driver.mjs'; import { mkdirSync, writeFileSync, rmSync } from 'node:fs'; import { fileURLToPath } from 'node:url';
-const T = process.env.APP_TEST_DIR || tmpdir().replace(/\\/g, '/') + '/terminal-app-test', B = process.argv[2] || T + '/images', R = T + '/diag-shots'; mkdirSync(B, { recursive: true }); rmSync(R, { recursive: true, force: true });
+const T = process.env.APP_TEST_DIR || tmpdir().replace(/\\/g, '/') + '/purr-test', B = process.argv[2] || T + '/images', R = T + '/diag-shots'; mkdirSync(B, { recursive: true }); rmSync(R, { recursive: true, force: true });
 const put = (f, c) => { mkdirSync(f.replace(/[\\/][^\\/]*$/, ''), { recursive: true }); writeFileSync(f, c); }, FAKE = R + '/fake', HOME = R + '/home'; mkdirSync(FAKE, { recursive: true });
 const NOW = Date.now(), line = (id, h, model, i, o, cw, cr, side) => JSON.stringify({ type: 'assistant', timestamp: new Date(NOW - h * 3600000).toISOString(), cwd: '/x/' + (id[0] === 'a' ? 'japan-lernen' : 'rechnungen'), isSidechain: !!side, message: { id, model, usage: { input_tokens: i, output_tokens: o, cache_creation_input_tokens: cw, cache_read_input_tokens: cr } } });
 const rows = []; for (let k = 0; k < 40; k++) rows.push(line('a' + k, 2 + k, 'claude-opus-4-5-20251101', 50, 400, 3000, 60000, k % 3 === 0)); for (let k = 0; k < 14; k++) rows.push(line('b' + k, 3 + k, 'claude-sonnet-4-5-20250929', 30, 200, 1000, 40000, false));

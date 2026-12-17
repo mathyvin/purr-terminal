@@ -10,7 +10,7 @@ import { readdirSync, readFileSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 const here = dirname(fileURLToPath(import.meta.url));
-const BASE = process.env.APP_TEST_DIR || tmpdir().replace(/\\/g, '/') + '/terminal-app-test';
+const BASE = process.env.APP_TEST_DIR || tmpdir().replace(/\\/g, '/') + '/purr-test';
 const N = Math.max(1, +process.env.TEST_PARALLEL || 4), TIMEOUT = (+process.env.TEST_TIMEOUT_MIN || 12) * 60000;
 const TIME_CRITICAL = ['guard', 'quit'], /* run one after another on their own: timing and many simultaneous shells do not tolerate other load */ ORDER = ['basics', 'status', 'cwd', 'changes', 'shortcuts', 'space', 'empty']; /* largest first */
 const all = readdirSync(here).filter(f => /^g-.+\.mjs$/.test(f)).map(f => f.slice(2, -4));

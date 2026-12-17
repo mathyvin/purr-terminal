@@ -1,14 +1,16 @@
-# Terminal for Claude Code
+# Purr
 
-> Work in progress. "terminal-app" is a placeholder name. This is a private side project and not affiliated with or endorsed by Anthropic.
+A quiet terminal for Claude Code and Codex. It purrs along while your agents work and calls when one of them needs you. Sumi, the cat, keeps watch.
 
-A desktop app of our own: several real terminals side by side, a state color per pane taken from real Claude Code hooks, safe approvals. Tested on Windows 11, macOS is planned and untested.
+> Work in progress. A private side project, not affiliated with or endorsed by Anthropic or OpenAI.
+
+Several real terminals side by side, a state per pane taken from real Claude Code hooks, safe approvals. Tested on Windows 11, macOS is planned and untested.
 
 The code, the comments and this file are in English. The interface itself is German.
 
 ## Start
 
-- double-click `Start Terminal.cmd`, or
+- double-click `Start Purr.cmd`, or
 - run `npm start` in this folder.
 
 Always start `main.js`, not `electron .`: if the parent folder contains an `app.js`, Node finds that one first.
@@ -19,7 +21,7 @@ Install once (only needed if `node_modules` is missing): `npm install`, then `no
 
 - `npm test` runs all groups (the full run is made once when all work is done), `npm test -- cwd status` only the named ones.
 - `TEST_ONLY=<regex>` picks single tests, `TEST_PARALLEL` sets how many groups run at the same time (default 4), `TEST_TIMEOUT_MIN` the limit per group (default 12).
-- `APP_TEST_DIR` sets the folder for test data (default: `terminal-app-test` in the temp folder).
+- `APP_TEST_DIR` sets the folder for test data (default: `purr-test` in the temp folder).
 - Screenshots for visual inspection: `node test/screenshots-sidebar.mjs [folder]`, `node test/screenshots-tips.mjs [folder]`, `node test/screenshots-diagnosis.mjs [folder]`, `node test/screenshots-pictures.mjs [folder]`, `node test/screenshots.mjs`, `node test/screenshots-status.mjs`. With a real, short Claude session: `node test/claude-live.mjs`, `node test/claude-status.mjs`.
 
 ## Files
@@ -53,6 +55,7 @@ Install once (only needed if `node_modules` is missing): `npm install`, then `no
 | `diagnosis.js` | The flow of a diagnosis run: which checks, in which order (no token cost first, then one call after the other), progress, cancel, counting of calls. Main process only |
 | `rules.js` | Shared rules for Claude and Codex: state of CLAUDE.md and AGENTS.md of a project, sections, preview, writing with backup (checksum, .tmp then rename, put back on failure), undo, the automatic case. Main process only |
 | `ui/rules.js`, `ui/rules.css`, `ui/rules-texts.js` | Hint in the observer, sheet to compare and sync, toast with undo, texts (English and German) |
+| `assets/`, `tools/make-icon.mjs` | Picture of the app (Sumi) and the script that makes it from the drawing. While the app runs, the window shows the chosen figure (`ui/app-icon.js`) |
 | `migrate.js` | One-time takeover of data from versions with German file and field names. Only reads the old folder |
 | `ui/` | Interface without a bundler, global scripts in the order of `index.html` |
 | `test/` | Test runner `run.mjs`, shared helpers `shared.mjs`, app driver `driver.mjs`, one file per group `g-<name>.mjs` |
@@ -85,7 +88,7 @@ States: `ready`, `working`, `waiting`, `done`, `error`, `limit` (StopFailure wit
 
 The hooks come from one settings file per pane in the app's data folder. A shell function `claude` calls the real executable with `--settings`, also for a `claude` typed by hand. Global settings are not touched.
 
-Data folder: `%APPDATA%\terminal-app` with `state.json`, `limits.json`, `window.json`, `tips.json` and `error.log` (and `tips-run` for the calls of the tips). Earlier versions used `%APPDATA%\eigenes-terminal`. On the first start its data is converted, the old folder stays as it is.
+Data folder: `%APPDATA%\Purr` with `state.json`, `limits.json`, `window.json`, `tips.json` and `error.log` (and `tips-run` for the calls of the tips). Earlier versions used `%APPDATA%\terminal-app` and `%APPDATA%\eigenes-terminal`. On the first start their data is taken over, the old folders stay as they are.
 
 ## Data from Claude Code
 
