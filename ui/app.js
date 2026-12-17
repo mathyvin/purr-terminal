@@ -10,7 +10,7 @@ function applySettings() {
   const r = document.documentElement.style; r.setProperty('--s', settings.ui); r.setProperty('--fs-terminal', settings.fontSize + 'px');
   r.setProperty('--px-large', pixelSize(24) + 'px'); r.setProperty('--px-small', pixelSize(12) + 'px'); applyWidths(); measureFont();
   document.body.classList.toggle('icons-off', settings.pixelIcons === 'off'); document.body.classList.toggle('calm', settings.dimIdle); document.body.classList.toggle('mac', platform === 'darwin');
-  bridge.titleBarHeight(40 * settings.ui); applyOptions(); renderAll();
+  bridge.titleBarHeight(40 * settings.ui); applyOptions(); renderAll(); refreshCodex();
 }
 /* The time spent in a state keeps counting */
 setInterval(() => { for (const id of order) { const f = panes[id]; if (f.state === 'ready') continue; const e = el[id]?.querySelector('.duration'); if (e) e.textContent = ' · ' + durationOf(f); } if (observerOpen) renderObserver(); renderSidebar(); }, 15000);
@@ -29,17 +29,17 @@ async function start() {
   limits = (await bridge.limits()) || {}; platform = await bridge.platform(); document.body.classList.toggle('mac', platform === 'darwin');
   const z = await bridge.loadState();
   if (z && z.v === 1) {
-    settings = { ...DEFAULTS, ...z.settings }; recent = Array.isArray(z.recent) ? z.recent.filter(x => typeof x === 'string').slice(0, 8) : []; profiles = Array.isArray(z.profiles) ? z.profiles : [];
+    settings = { ...DEFAULTS, ...z.settings }; recent = Array.isArray(z.recent) ? z.recent.filter(x => typeof x === 'string').slice(0, 8) : []; profiles = Array.isArray(z.profiles) ? z.profiles : []; projectIcons = checkIcons(z.icons);
     counter = Number.isInteger(z.counter) ? z.counter : 0;
     if (z.tips && typeof z.tips === 'object' && ['claude', 'codex'].includes(z.tips.provider)) tipsPrefs = { on: z.tips.on === true, provider: z.tips.provider };
     if (z.diagnosis && Array.isArray(z.diagnosis.checked)) diagPrefs = { checked: DIAG_IDS.filter(id => z.diagnosis.checked.includes(id)) };
     const ok = (z.order || []).filter(id => /^w\d+$/.test(id) && z.panes?.[id] && typeof z.panes[id].folder === 'string' && ['claude', 'terminal'].includes(z.panes[id].kind));
-    ok.forEach(id => { const { folder, kind } = z.panes[id], project = typeof z.panes[id].project === 'string' ? z.panes[id].project : folder; panes[id] = { id, folder, project, kind, name: projectName(project), icon: iconFor(project), state: 'ready', since: Date.now(), agents: 0, branch: '', model: '', context: null, changes: null, alive: true }; });
+    ok.forEach(id => { const { folder, kind } = z.panes[id], project = typeof z.panes[id].project === 'string' ? z.panes[id].project : folder; panes[id] = { id, folder, project, kind, name: projectName(project), icon: iconOfProject(project), label: typeof z.panes[id].label === 'string' ? z.panes[id].label.slice(0, 60) : '', topic: '', state: 'ready', since: Date.now(), agents: 0, branch: '', model: '', context: null, changes: null, alive: true }; });
     counter = Math.max(counter, ...ok.map(id => +id.slice(1))); /* never hand out a number that a pane already has */
     order = ok; tree = z.tree && isValidTree(z.tree, ok) && ids(z.tree).length === ok.length ? z.tree : ok.length ? buildLayout('grid', ok, ok[0], 1200, 800) : null; layout = z.layout || null;
     active = ok.includes(z.active) ? z.active : ok[0] || null;
   }
-  order.forEach(buildPane); applySettings(); loading = false; arrange(true); tipsStart();
+  order.forEach(buildPane); order.forEach(id => ensureIcon(panes[id].project)); applySettings(); loading = false; arrange(true); tipsStart();
   await nextFrame(); arrange(true);
   /* Each start is guarded on its own: a closed or faulty pane does not hold up the others */
   for (const id of [...order]) { if (!panes[id]) continue; try { if (await startTerm(id) && panes[id]) loadBranch(id); } catch (e) { console.error('Start von ' + id + ' fehlgeschlagen', e); } }

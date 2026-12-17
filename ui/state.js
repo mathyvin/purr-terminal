@@ -1,6 +1,6 @@
 'use strict';
 /* Shared state of the interface and how it is saved. Only what should come back after a restart is saved. */
-const DEFAULTS = { fontSize: 14, ui: 1, pixelIcons: 'mono', sidebar: 'full', dimIdle: true, avatar: 'russ', avatarColored: false, avatarMoves: true, showBranch: true, showChanges: true, showModel: true, showContext: true, sidebarWidth: 240, observerWidth: 320 };
+const DEFAULTS = { fontSize: 14, ui: 1, pixelIcons: 'mono', sidebar: 'full', dimIdle: true, avatar: 'russ', avatarColored: false, avatarMoves: true, showBranch: true, showChanges: true, showModel: true, showContext: true, sidebarWidth: 240, observerWidth: 320, sidebarSort: 'project', limits: 'both' };
 const UI_SCALES = [.9, 1, 1.1, 1.25, 1.5];
 let settings = { ...DEFAULTS };
 const panes = {}, el = {};
@@ -12,7 +12,7 @@ let counter = 0, recent = [], profiles = [], platform = 'win32', successUntil = 
 const leaf = id => ({ id }), split = (dir, a, b, r = .5) => ({ dir, r, a, b });
 
 let saveTimer;
-const snapshot = () => ({ v: 1, tree, order, active, counter, layout, settings, tips: tipsPrefs, diagnosis: diagPrefs, recent, profiles, panes: Object.fromEntries(order.map(id => [id, { folder: panes[id].folder, project: panes[id].project, kind: panes[id].kind }])) });
+const snapshot = () => ({ v: 1, tree, order, active, counter, layout, settings, tips: tipsPrefs, diagnosis: diagPrefs, recent, profiles, icons: projectIcons, panes: Object.fromEntries(order.map(id => [id, { folder: panes[id].folder, project: panes[id].project, kind: panes[id].kind, ...(panes[id].label ? { label: panes[id].label } : {}) }])) });
 function save() { if (loading) return; clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, 300); }
 function saveNow() { if (loading) return Promise.resolve(); clearTimeout(saveTimer); return bridge.saveState(snapshot()); }
 function updateSettings(o) { Object.assign(settings, o); applySettings(); save(); }

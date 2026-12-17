@@ -31,7 +31,7 @@ const linkHandler = {
    1. After a key that operated a dialog or menu (open when the key was pressed, or opened right after), its repeats go nowhere until keyup.
    2. While an approval is pending in a pane, repeats of Enter, digits and Esc never reach the PTY there. Normal repeat (arrows, backspace, letters, Enter without an approval) stays. */
 const pressedKeys = new Set(), handledKeys = new Set();
-const dialogOpen = () => !!document.querySelector('dialog[open], .menu:popover-open');
+const dialogOpen = () => !!document.querySelector('dialog[open], .menu:popover-open, .picker:popover-open');
 const keyOf = e => e.code || e.key;
 addEventListener('keydown', e => {
   const k = keyOf(e);
@@ -60,6 +60,7 @@ async function startTerm(id) {
   const u = new Unicode11Addon.Unicode11Addon(); term.loadAddon(u); term.unicode.activeVersion = '11';
   term.open(host);
   term.parser.registerOscHandler(7777, d => { onFolderReport(id, d); return true; }); /* folder of the shell, checked in the main process */
+  term.onTitleChange(title => onTitle(id, title)); /* the window title of Claude Code: the main process turns it into the topic of the window */
   try { const w = new WebglAddon.WebglAddon(); w.onContextLoss(() => w.dispose()); term.loadAddon(w); } catch {} /* falls back to the DOM renderer */
   const t = TERM[id] = { term, fit, focusOnly: false, started: false, stuck: null, timer: null };
   /* Bundled resize, about 50 ms */
@@ -111,7 +112,7 @@ bridge.onGuard((id, on) => { if (panes[id]) { panes[id].guard = on; updatePane(i
 
 bridge.onData((id, d) => { const t = TERM[id]; if (t) t.term.write(d, () => bridge.ack(id, d.length)); else bridge.ack(id, d.length); });
 const bumpSeq = f => { f.seq = (f.seq || 0) + 1; }; /* one number per pane: answers that started with an older one are dropped */
-bridge.onEnd(id => { const f = panes[id]; if (!f) return; bumpSeq(f); f.alive = false; f.state = 'ready'; f.agents = 0; f.model = ''; f.context = null; f.changes = null; TERM[id]?.term.write('\r\n\x1b[2m[Sitzung beendet]\x1b[0m\r\n'); if (panes[id]) panes[id].guard = false; updatePane(id); renderSidebar(); renderTopbar(); });
+bridge.onEnd(id => { const f = panes[id]; if (!f) return; bumpSeq(f); f.alive = false; f.state = 'ready'; f.agents = 0; f.model = ''; f.context = null; f.changes = null; f.topic = ''; TERM[id]?.term.write('\r\n\x1b[2m[Sitzung beendet]\x1b[0m\r\n'); if (panes[id]) panes[id].guard = false; updatePane(id); renderSidebar(); renderTopbar(); });
 bridge.onState((id, st) => {
   const f = panes[id]; if (!f) return; const before = f.state, isNew = st.state !== before;
   Object.assign(f, { state: st.state, since: st.since, agents: st.agents.length });
@@ -128,7 +129,7 @@ async function onFolderReport(id, data) {
   const r = await bridge.reportFolder(id, data), f = panes[id]; if (!r || !f) return;
   const changed = f.folder !== r.folder; f.folder = r.folder;
   if (f.project === r.project) { if (changed) { updatePane(id); loadBranch(id); loadChanges(id); } return save(); } /* the tooltip with the full path follows subfolders too */
-  bumpSeq(f); f.project = r.project; f.name = projectName(r.project); f.icon = iconFor(r.project); f.branch = ''; f.changes = null; rememberFolder(r.project);
+  bumpSeq(f); f.project = r.project; f.name = projectName(r.project); f.icon = iconOfProject(r.project); ensureIcon(r.project); f.branch = ''; f.changes = null; rememberFolder(r.project);
   updatePane(id); renderSidebar(); renderTopbar(); if (observerOpen) renderObserver(); loadBranch(id); loadChanges(id); save();
 }
 async function loadChanges(id) {

@@ -5,7 +5,7 @@ const pixelIcon = id => `<canvas class="pixel" width="12" height="12" data-icon=
 
 function buildPane(id) {
   const e = document.createElement('section'); e.className = 'pane'; e.dataset.id = id;
-  e.innerHTML = `<header class="head">${pixelIcon(id)}<h2></h2><span class="meta branch" hidden></span><div class="state"></div><button class="chip num" data-tip="Subagents laufen" hidden></button>
+  e.innerHTML = `<header class="head"><button class="head-icon" data-cmd="pickIcon" data-tip="${esc(tx('icon.change'))}" aria-label="${esc(tx('icon.change'))}" aria-haspopup="dialog">${pixelIcon(id)}</button><h2></h2><span class="topic" hidden></span><span class="meta branch" hidden></span><div class="state"></div><button class="chip num" data-tip="Subagents laufen" hidden></button>
     <div class="tools">${iconButton('splitRight', 'square-split-horizontal', 'Nach rechts teilen', 'small')}${iconButton('splitDown', 'square-split-vertical', 'Nach unten teilen', 'small')}${iconButton('maximize', 'maximize-2', 'Maximieren', 'small')}${iconButton('close', 'x', 'Schließen', 'small')}</div></header>
     <div class="body"><div class="term"></div></div>
     <footer class="foot" hidden><span class="hint" role="status" hidden></span><span class="spacer"></span><button class="meta changes" data-cmd="changes" hidden></button><span class="meta model" hidden></span><span class="context" hidden></span></footer>`;
@@ -20,8 +20,9 @@ function buildPane(id) {
 function updatePane(id) {
   const e = el[id], f = panes[id]; if (!e || !f) return; const concealed = maximized && maximized !== id;
   e.className = `pane s-${f.state}${id === active ? ' active' : ''}${maximized === id ? ' maximized' : ''}${concealed ? ' gone' : ''}${f.alive === false ? ' ended' : ''}`;
-  e.setAttribute('aria-label', `${f.name}, ${stateText(f)}`);
+  const topic = topicOf(f); e.setAttribute('aria-label', `${f.name}${topic ? ', ' + topic : ''}, ${stateText(f)}`);
   const h2 = e.querySelector('h2'); h2.textContent = f.name; h2.dataset.tip = f.folder;
+  const tp = e.querySelector('.topic'); tp.hidden = !topic; tp.textContent = topic; tp.dataset.tip = topic;
   e.querySelector('.state').innerHTML = `${glyph(f.state)}<span class="word num">${STATES[f.state].word}${f.state === 'ready' ? '' : `<span class="duration"> · ${esc(durationOf(f))}</span>`}</span>`;
   const ch = e.querySelector('.chip'); ch.hidden = !f.agents; ch.innerHTML = `${ic('bot', 'sm')}<span>${f.agents}</span>`; ch.dataset.tip2 = plural(f.agents, 'Subagent läuft', 'Subagents laufen'); ch.setAttribute('aria-label', ch.dataset.tip2);
   const g = e.querySelector('[data-cmd="maximize"]'); g.innerHTML = ic(maximized === id ? 'minimize-2' : 'maximize-2'); g.dataset.tip = maximized === id ? 'Zurück zum Layout' : 'Maximieren'; g.setAttribute('aria-label', g.dataset.tip);
@@ -104,8 +105,8 @@ function splitSpot(target, dir) {
 }
 async function openPane(folder, kind, target = null, dir = null, id = 'w' + (counter + 1), before = false) {
   let spot = null; if (tree) { spot = splitSpot(target, dir); if (!spot) { toast('Zu wenig Platz für ein weiteres Terminal'); return null; } }
-  counter++; rememberFolder(folder); rememberLayout();
-  panes[id] = { id, folder, project: folder, kind, name: projectName(folder), icon: iconFor(folder), state: 'ready', since: Date.now(), agents: 0, branch: '', model: '', context: null, changes: null, alive: true };
+  counter++; rememberFolder(folder); rememberLayout(); ensureIcon(folder);
+  panes[id] = { id, folder, project: folder, kind, name: projectName(folder), icon: iconOfProject(folder), label: '', topic: '', state: 'ready', since: Date.now(), agents: 0, branch: '', model: '', context: null, changes: null, alive: true };
   order.push(id); maximized = null;
   if (!tree) tree = leaf(id); else tree = replaceNode(tree, spot.id, n => before ? split(spot.dir, leaf(id), n) : split(spot.dir, n, leaf(id)));
   layout = null; active = id; buildPane(id); renderAll(); save(); await nextFrame(); arrange(true);
@@ -114,7 +115,7 @@ async function openPane(folder, kind, target = null, dir = null, id = 'w' + (cou
 const splitPane = (id, dir) => panes[id] && openPane(panes[id].folder, panes[id].kind, id, dir);
 async function closePane(id, force) {
   const f = panes[id]; if (!f) return;
-  if (!force && f.alive !== false && (await bridge.isRunning(id)) !== false) { if (!await ask({ title: `${f.name} schließen?`, text: f.kind === 'claude' ? 'In diesem Fenster läuft noch Claude oder ein anderer Befehl. Beim Schließen wird alles darin beendet.' : 'In diesem Fenster läuft noch ein Befehl. Beim Schließen wird er beendet.', yes: 'Schließen', no: 'Abbrechen' })) return focusTerminal(id); }
+  if (!force && f.alive !== false && (await bridge.isRunning(id)) !== false) { if (!await ask({ title: `${f.name}${topicOf(f) ? ` (${topicOf(f)})` : ''} schließen?`, text: f.kind === 'claude' ? 'In diesem Fenster läuft noch Claude oder ein anderer Befehl. Beim Schließen wird alles darin beendet.' : 'In diesem Fenster läuft noch ein Befehl. Beim Schließen wird er beendet.', yes: 'Schließen', no: 'Abbrechen' })) return focusTerminal(id); }
   rememberLayout(); bridge.end(id); TERM[id]?.term.dispose(); delete TERM[id];
   tree = replaceNode(tree, id, () => null); order = order.filter(x => x !== id); layout = null; if (maximized === id) maximized = null;
   el[id]?.remove(); delete el[id]; delete panes[id]; clearTimeout(animations[id]);
@@ -133,10 +134,10 @@ const focusNextCall = () => { const r = waitingPanes(); if (r.length) focusPane(
 
 /* Grab panes by their header and rearrange them */
 $('#stage').addEventListener('pointerdown', e => {
-  const k = e.target.closest('.head'); if (!k || e.button || e.target.closest('button') || maximized) return;
+  const k = e.target.closest('.head'); if (!k || e.button || e.target.closest('button:not(.head-icon)') || maximized) return;
   const id = k.parentElement.dataset.id, sx = e.clientX, sy = e.clientY; let ghost, dropZone, target;
   const onMove = m => {
-    if (!ghost) { if (Math.hypot(m.clientX - sx, m.clientY - sy) < 6) return; document.body.classList.add('moving'); el[id].classList.add('source'); ghost = document.createElement('div'); ghost.className = 'ghost'; ghost.innerHTML = pixelIcon(id) + esc(panes[id].name); document.body.append(ghost); drawIcons(id); dropZone = document.createElement('div'); dropZone.className = 'drop-zone'; dropZone.hidden = true; $('#stage').append(dropZone); }
+    if (!ghost) { if (Math.hypot(m.clientX - sx, m.clientY - sy) < 6) return; document.body.classList.add('moving'); el[id].classList.add('source'); ghost = document.createElement('div'); ghost.className = 'ghost'; ghost.innerHTML = pixelIcon(id) + esc(panes[id].name) + (topicOf(panes[id]) ? ` · ${esc(topicOf(panes[id]))}` : ''); document.body.append(ghost); drawIcons(id); dropZone = document.createElement('div'); dropZone.className = 'drop-zone'; dropZone.hidden = true; $('#stage').append(dropZone); }
     ghost.style.left = m.clientX + 12 + 'px'; ghost.style.top = m.clientY + 8 + 'px';
     const q = $('#stage').getBoundingClientRect(), x = m.clientX - q.left, y = m.clientY - q.top; target = null;
     for (const [otherId, r] of Object.entries(rects)) if (otherId !== id && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h) {
@@ -148,7 +149,7 @@ $('#stage').addEventListener('pointerdown', e => {
   };
   const finishDrag = cancelled => {
     removeEventListener('pointermove', onMove); removeEventListener('pointerup', onUp); removeEventListener('pointercancel', onCancel); removeEventListener('keydown', onEscape, true); if (!ghost) return; ghost.remove(); dropZone.remove(); document.body.classList.remove('moving'); el[id].classList.remove('source');
-    if (cancelled || !target) return; rememberLayout(); layout = null;
+    lastDragEnd = Date.now(); if (cancelled || !target) return; rememberLayout(); layout = null;
     if (target.side === 'swap') { const t = target.id; (function w(n) { if (n.id) { n.id = n.id === id ? t : n.id === t ? id : n.id; return; } w(n.a); w(n.b); })(tree); }
     else { tree = replaceNode(tree, id, () => null); const d = 'lr'.includes(target.side) ? 'x' : 'y', before = 'lt'.includes(target.side); tree = replaceNode(tree, target.id, n => before ? split(d, leaf(id), n) : split(d, n, leaf(id))); }
     renderAll(); save();
@@ -159,5 +160,6 @@ $('#stage').addEventListener('pointerdown', e => {
 $('#stage').addEventListener('dblclick', e => { if (e.target.closest('.head') && !e.target.closest('button')) toggleMaximize(e.target.closest('.pane').dataset.id); });
 $('#stage').addEventListener('click', e => {
   const id = e.target.closest('.pane')?.dataset.id, b = e.target.closest('[data-cmd]'); if (!id || !b) return;
-  ({ splitRight: () => openNewDialog(id, 'x'), splitDown: () => openNewDialog(id, 'y'), maximize: () => toggleMaximize(id), close: () => closePane(id), changes: () => openSheet(id) })[b.dataset.cmd]?.();
+  if (b.dataset.cmd === 'pickIcon' && Date.now() - lastDragEnd < 400) return; /* the end of a drag that began on the picture is no click */
+  ({ splitRight: () => openNewDialog(id, 'x'), splitDown: () => openNewDialog(id, 'y'), maximize: () => toggleMaximize(id), close: () => closePane(id), changes: () => openSheet(id), pickIcon: () => openIconPicker(id, b) })[b.dataset.cmd]?.();
 });

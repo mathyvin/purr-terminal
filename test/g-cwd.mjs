@@ -1,5 +1,5 @@
 /* Test group: folder of the shell, question for a new terminal. Runs alone with: npm test -- cwd */
-import { launch, mkdirSync, execFileSync, createRequire, T, test, equal, check, quitApp, text, ready, command, finish } from './shared.mjs';
+import { launch, mkdirSync, execFileSync, createRequire, T, test, equal, check, quitApp, text, ready, command, until, finish } from './shared.mjs';
 /* ---------- Group 7: folder of the shell, question for a new terminal ---------- */
 {
   const rq = createRequire(import.meta.url), { PS_CWD } = rq('../sessions.js'), { rmSync } = await import('node:fs'), { spawnSync } = await import('node:child_process');
@@ -21,7 +21,7 @@ import { launch, mkdirSync, execFileSync, createRequire, T, test, equal, check, 
     check((await o.js(`document.querySelector('#sidebar .session[data-id="w1"]').innerText`)).includes(name), 'sidebar'); await o.js('openPalette()'); await o.wait(200); check((await o.js('document.querySelector("#hits").innerText')).includes(name), 'palette'); await o.press('Escape');
     equal(N(await o.js('recent[0]')), N(SPECIAL), 'recent folders'); await o.js('saveNow()'); const z = await o.js('bridge.loadState()'); equal([N(z.panes.w1.folder), N(z.panes.w1.project)], [N(SPECIAL), N(SPECIAL)], 'saved state');
     for (let i = 0; i < 20 && !(await o.js('panes.w1.branch')); i++) await o.wait(200); check(await o.js('panes.w1.branch'), 'branch of the new project');
-    check(await o.js('panes.w1.icon') === await o.js(`iconFor(${JSON.stringify(SPECIAL.replace(/\//g, '\\'))})`), 'the icon follows the project');
+    check(await until(o, async () => !!(await o.js('panes.w1.icon'))), 'the project gets a picture'); equal(await o.js('panes.w1.icon'), await o.js('iconOfProject(panes.w1.project)'), 'the picture follows the project');
   });
   await test('Folder: cd into a subfolder of the same repository does not change the name, the exact place is remembered', async () => {
     const name = await o.js('panes.w1.name'); await cd('w1', SUB); equal([await o.js('panes.w1.name'), N(await o.js('panes.w1.project')), N(await o.js('panes.w1.folder'))], [name, N(SPECIAL), N(SUB)], 'subfolder');

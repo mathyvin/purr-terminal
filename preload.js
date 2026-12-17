@@ -10,5 +10,6 @@ contextBridge.exposeInMainWorld('bridge', Object.freeze({
   titleBarHeight: call('titleBarHeight'), openLink: call('link'), platform: call('platform'), menuActive: call('menuActive'),
   onData: listen('data'), onEnd: listen('ended'), onState: listen('state'), onGuard: listen('guard'), onValues: listen('values'), onLimits: listen('limits'), onCloseRequest: listen('close-request'), closeAlive: call('closeAlive'), closeAnswer: call('closeAnswer'),
   tipsConfigure: call('tipsConfigure'), tipsAvailable: call('tipsAvailable'), tipsState: call('tipsState'), tipsAction: call('tipsAction'), onTips: listen('tips'),
+  title: call('title'), cleanLabel: call('cleanLabel'), onTopic: listen('topic'), pickIcon: call('pickIcon'), codexLimits: call('codexLimits'), suggestProjects: call('suggestProjects'),
   diagnosisState: call('diagnosisState'), diagnosisChoices: call('diagnosisChoices'), diagnosisStart: call('diagnosisStart'), diagnosisCancel: call('diagnosisCancel'), onDiagnosis: listen('diagnosis')
 }));

@@ -9,7 +9,10 @@ const { Sessions } = require('./sessions');
 const { branchOf } = require('./git');
 const { checkLink } = require('./links');
 const { Changes } = require('./changes');
-const { checkCwd, projectOf } = require('./cwd');
+const { checkCwd, projectOf, suggestProjects, instructionText } = require('./cwd');
+const { Topics, cleanLabel } = require('./topic');
+const { chooseIcon, ICON_NAMES } = require('./project-icons');
+const { readCodexLimits } = require('./codex-limits');
 const { migrate } = require('./migrate');
 const os = require('node:os');
 const { Tips } = require('./tips');
@@ -22,6 +25,8 @@ const BACKGROUND = '#080808', BAR = '#101010', SYMBOL = '#a3a3a3', BAR_PX = 40;
 const ROOTS = { ui: path.join(__dirname, 'ui'), lib: path.join(__dirname, 'node_modules', '@xterm') };
 const CSP = "default-src 'none'; script-src app://ui app://lib; style-src app://ui app://lib 'unsafe-inline'; font-src app://ui; img-src app://ui data:; connect-src 'none'; base-uri 'none'; form-action 'none'";
 const ID = /^w\d{1,6}$/;
+/* The home folder for everything we look up beside the sessions (Codex values, neighbor projects). Test runs replace it, then no real environment variable is used either. */
+const TEST_HOME = process.env.TERMINAL_TEST_SKILLS_HOME || '', HOME = TEST_HOME || os.homedir(), LOOKUP_ENV = TEST_HOME ? {} : process.env, NO_REAL_CODEX = process.env.TERMINAL_TEST_QUIET === '1' && !TEST_HOME; /* a test run without its own home never reads the real Codex files */
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
 
@@ -29,8 +34,13 @@ protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: t
 const TEST_CLIPBOARD = process.env.TERMINAL_TEST_CLIPBOARD === '1'; let fakeClipboard = '';
 const copyText = t => TEST_CLIPBOARD ? (fakeClipboard = t) : clipboard.writeText(t), readClipboard = () => TEST_CLIPBOARD ? fakeClipboard : clipboard.readText();
 const changes = new Changes(), folderOf = new Map(), changeTimers = new Map(); /* pane id -> folder, only the main process decides which folder is queried */
-let win = null, hooks = null, sessions = null, quitting = false, tips = null, advisor = null, diagnosis = null, diagAdvisor = null;
+let codexRead = null, win = null, hooks = null, sessions = null, quitting = false, tips = null, advisor = null, diagnosis = null, diagAdvisor = null;
 const typedAt = new Map(); /* pane id -> when the user typed last (only kept while the tips are on) */
+const topics = new Topics(); /* the automatic topic of each window, only in memory */
+const claudeRuns = id => !!hooks && (hooks.values.has(id) || (hooks.stateOf(id)?.state || 'ready') !== 'ready');
+/* Tells the interface the topic of a window when it changed. text: finished text or an empty string. */
+const topicChanged = (id, text) => { if (text !== null && text !== undefined) send('topic', id, text); };
+const topicContext = id => ({ running: claudeRuns(id), project: folderOf.get(id) || '' });
 /* One number per pane, raised on folder change, session end and close. Answers to queries that started with an older number are dropped (STALE).
    If a query of the same kind with the same number is already running for a pane, no second one starts, both share the answer. */
 const CWD_DELAY = process.env.TERMINAL_TEST_CWD_DELAY === '1' ? 1500 : 0; /* switch for test runs only: delays finding the project */
@@ -38,7 +48,7 @@ const seqs = new Map(), inflight = new Map(), cwds = new Map(), STALE = Object.f
 const seqOf = id => seqs.get(id) || 0, bumpSeq = id => { seqs.set(id, seqOf(id) + 1); return seqOf(id); };
 function once(kind, id, fn) { const k = kind + id, l = inflight.get(k); if (l && l.n === seqOf(id)) return l.p; const p = fn().finally(() => { if (inflight.get(k)?.p === p) inflight.delete(k); }); inflight.set(k, { n: seqOf(id), p }); return p; }
 /* A pane is over (ended, session gone, interface reloaded): forget everything about it */
-function forget(id) { tips?.forgetPane(id); typedAt.delete(id); bumpSeq(id); folderOf.delete(id); cwds.delete(id); clearTimeout(changeTimers.get(id)); changeTimers.delete(id); changes.forget(id); }
+function forget(id) { topics.forget(id); tips?.forgetPane(id); typedAt.delete(id); bumpSeq(id); folderOf.delete(id); cwds.delete(id); clearTimeout(changeTimers.get(id)); changeTimers.delete(id); changes.forget(id); }
 const stateFile = () => path.join(app.getPath('userData'), 'state.json');
 const limitsFile = () => path.join(app.getPath('userData'), 'limits.json');
 const boundsFile = () => path.join(app.getPath('userData'), 'window.json');
@@ -108,7 +118,7 @@ function registerBridge() {
     if (!isId(id) || !folderOf.has(id) || typeof d !== 'string') return null; const o = checkCwd(hooks.oscOf(id), d); if (!o) return null;
     if (cwds.get(id) !== o) { cwds.set(id, o); bumpSeq(id); } const n = seqOf(id);
     if (CWD_DELAY) await new Promise(ok => setTimeout(ok, CWD_DELAY)); /* test runs only */
-    const project = await projectOf(o); if (seqOf(id) !== n || !folderOf.has(id)) return null;
+    const project = await projectOf(o, { home: HOME }); if (seqOf(id) !== n || !folderOf.has(id)) return null;
     folderOf.set(id, project); bumpSeq(id); /* once more at the actual swap: a query from the gap before it carried the new number with the old project */
     return { folder: o, project };
   });
@@ -120,6 +130,18 @@ function registerBridge() {
     return { project, fileCount: r.fileCount, plus: r.plus, minus: r.minus, atLeast: r.atLeast, incomplete: r.incomplete, ticket: changes.remember(id, r), files: r.files.map(x => ({ path: x.path, oldPath: x.oldPath || '', plus: x.plus, minus: x.minus, bin: x.bin, tooBig: !!x.tooBig, unreadable: !!x.unreadable, isNew: x.isNew })) };
   });
   handle('patch', (id, ticket, filePath) => isId(id) && typeof filePath === 'string' && filePath.length < 2000 ? changes.patch(id, ticket, filePath) : null);
+  /* Window title and own names. The title comes from the terminal: only checked text goes back. */
+  handle('title', (id, t) => { if (isId(id) && folderOf.has(id) && typeof t === 'string' && t.length <= 400) topicChanged(id, topics.title(id, t, topicContext(id))); });
+  handle('cleanLabel', t => typeof t === 'string' && t.length <= 2000 ? cleanLabel(t) : '');
+  /* Picture of a project: words in the name, then in the start of the instruction file, otherwise a checksum. Only the picture's name leaves. */
+  handle('pickIcon', async (project, taken) => {
+    if (typeof project !== 'string' || !project || project.length > 1000 || !Array.isArray(taken)) return null;
+    const used = taken.filter(x => ICON_NAMES.includes(x)).slice(0, 40), name = project.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || project;
+    let text = ''; try { text = await instructionText(project); } catch {}
+    return chooseIcon({ name, text, taken: used }).icon;
+  });
+  handle('codexLimits', () => NO_REAL_CODEX ? null : codexRead ||= readCodexLimits({ home: HOME, env: LOOKUP_ENV }).finally(() => { codexRead = null; }));
+  handle('suggestProjects', known => Array.isArray(known) && known.length <= 60 ? suggestProjects(known, { home: HOME }) : []);
   handle('isRunning', id => isId(id) ? sessions.isRunning(id) : false);
   handle('branch', id => !isId(id) || !folderOf.has(id) ? null : once('z', id, async () => { const n = seqOf(id), z = await branchOf(folderOf.get(id)); return seqOf(id) === n ? z : null; }));
   handle('limits', () => hooks.limits);
@@ -210,9 +232,10 @@ else {
     hooks = new HookServer(path.join(ud, 'hooks'), (id, st, info) => { if (info.calling) sessions?.approval(id); send('state', id, st); });
     /* Remember the account limits across restarts, with their age. They are checked on load just like on receipt. */
     const stored = readJson(limitsFile(), {}); for (const kind of ['fiveHour', 'week']) { const l = stored?.[kind]; if (l && typeof l.pct === 'number' && l.pct >= 0 && l.pct <= 100 && Number.isInteger(l.resets) && l.resets > 1e9 && l.resets < 4e9 && Number.isFinite(l.at) && l.at > 1e12 && l.at <= Date.now() + 60000) hooks.limits[kind] = { pct: l.pct, resets: l.resets, at: l.at }; }
-    hooks.onValues = (id, w) => { send('values', id, w); tips.values(id, w); };
+    hooks.onSessionName = (id, name) => topicChanged(id, topics.sessionName(id, name, topicContext(id)));
+    hooks.onValues = (id, w) => { send('values', id, w); tips.values(id, w); topicChanged(id, w ? topics.refresh(id, topicContext(id)) : topics.end(id)); };
     /* Recount after tool runs and answers, bundled: several events in quick succession give one query */
-    hooks.onEvent = (id, e, data) => { tips.hook(id, e, data); if (e !== 'PostToolUse' && e !== 'Stop') return; clearTimeout(changeTimers.get(id)); changeTimers.set(id, setTimeout(async () => { changeTimers.delete(id); const o = folderOf.get(id), n = seqOf(id); if (!o) return; const r = await changes.get(o); if (!quitting && seqOf(id) === n) send('changes', id, changes.summary(r)); }, 500)); };
+    hooks.onEvent = (id, e, data) => { tips.hook(id, e, data); if (e === 'UserPromptSubmit') topicChanged(id, topics.prompt(id, data.prompt, topicContext(id), (() => { try { return os.userInfo().username; } catch { return ''; } })())); if (e === 'SessionEnd') topicChanged(id, topics.end(id)); if (e !== 'PostToolUse' && e !== 'Stop') return; clearTimeout(changeTimers.get(id)); changeTimers.set(id, setTimeout(async () => { changeTimers.delete(id); const o = folderOf.get(id), n = seqOf(id); if (!o) return; const r = await changes.get(o); if (!quitting && seqOf(id) === n) send('changes', id, changes.summary(r)); }, 500)); };
     hooks.onLimits = l => { send('limits', l); if (tips.enabled) tips.emit(); try { writeJson(limitsFile(), l); } catch {} };
     await hooks.start();
     sessions = new Sessions(path.join(ud, 'shell'), send, (id, code) => { hooks.remove(id); forget(id); send('ended', id, code); });

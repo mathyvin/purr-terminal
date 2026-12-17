@@ -43,6 +43,3 @@ const untilText = f => { const s = limitUntil(); return s ? 'bis ' + clockText(s
 const durationOf = f => (f.state === 'limit' && untilText(f)) || durationText(f.since);
 const stateText = f => [STATES[f.state].word, f.state === 'ready' ? '' : durationOf(f)].filter(Boolean).join(' · ');
 const projectName = folder => folder.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || folder;
-/* A pane's pixel icon follows from the folder name and therefore stays the same */
-const ICONS = ['torii', 'chip', 'block', 'console', 'weather', 'music', 'book', 'map', 'receipts', 'camera'];
-const iconFor = folder => { let h = 0; for (const c of projectName(folder)) h = (h * 31 + c.charCodeAt(0)) >>> 0; return ICONS[h % ICONS.length]; };

@@ -64,7 +64,7 @@ import { launch, mkdirSync, existsSync, readFileSync, writeFileSync, execFileSyn
   await test('Limits: the latest value wins across several panes, a value from an older period does not', async () => {
     await reset(); const r5 = nowSec + 7200, r7 = nowSec + 3 * 86400;
     await status('w1', STATUS(10, { fiveHour: { pct: 30, resets: r5 }, week: { pct: 12, resets: r7 } })); await c.wait(200); await status('w2', STATUS(20, { fiveHour: { pct: 50, resets: r5 } })); await c.wait(400);
-    let l = await lim(); equal([l.fiveHour.pct, l.week.pct], [50, 12], 'w2 newer than w1'); const t = await sidebarText(); check(/Limit 5 h/.test(t) && /50 %/.test(t) && /Limit Woche/.test(t) && /12 %/.test(t) && !/30 %/.test(t), 'sidebar: ' + t.replace(/\n/g, '|'));
+    let l = await lim(); equal([l.fiveHour.pct, l.week.pct], [50, 12], 'w2 newer than w1'); const t = await sidebarText(); check(/5 h/.test(t) && /Claude/.test(t) && /50 %/.test(t) && /Woche/.test(t) && /12 %/.test(t) && !/30 %/.test(t), 'sidebar: ' + t.replace(/\n/g, '|'));
     await status('w1', STATUS(10, { fiveHour: { pct: 40, resets: r5 } })); await c.wait(300); equal((await lim()).fiveHour.pct, 50, 'same period: an idle pane with a lower value changes nothing (B3)'); await status('w1', STATUS(10, { fiveHour: { pct: 55, resets: r5 } })); await c.wait(300); equal((await lim()).fiveHour.pct, 55, 'same period: the higher value counts');
     await status('w2', STATUS(10, { fiveHour: { pct: 99, resets: r5 - 5 * 3600 } })); await c.wait(300); equal((await lim()).fiveHour.pct, 55, 'an older period is ignored');
     await status('w2', STATUS(10, { fiveHour: { pct: 3, resets: r5 + 5 * 3600 } })); await c.wait(300); equal((await lim()).fiveHour.pct, 3, 'a new period counts');
@@ -81,7 +81,7 @@ import { launch, mkdirSync, existsSync, readFileSync, writeFileSync, execFileSyn
   });
   await test('Limits: an expired window shows "neu begonnen" and never the old percentage, also after a restart with age', async () => {
     await reset(); await c.js(`limits={fiveHour:{pct:88,resets:${nowSec - 600},at:${now - 3600000}},week:{pct:41,resets:${nowSec + 86400},at:${now - 600000}}}; renderSidebar(); 0`); await c.wait(200);
-    const t = await sidebarText(); check(/Limit 5 h/.test(t) && /neu begonnen/.test(t), '"neu begonnen" missing: ' + t); check(!/88/.test(t) && /41 %/.test(t), 'old value or week wrong: ' + t.replace(/\n/g, '|'));
+    const t = await sidebarText(); check(/5 h/.test(t) && /Claude/.test(t) && /neu begonnen/.test(t), '"neu begonnen" missing: ' + t); check(!/88/.test(t) && /41 %/.test(t), 'old value or week wrong: ' + t.replace(/\n/g, '|'));
     const z = await c.js(`document.querySelector('#sidebar .usage .expired').dataset.tip2`); check(/vor 60 min|vor 1 h/.test(z), 'age in the hover: ' + z); await reset();
     const d = await launch({ dataDir: T + '/ud-limits', state: makeState(['w1'], { id: 'w1' }), prepare: dir => writeFileSync(dir + '/limits.json', JSON.stringify({ fiveHour: { pct: 62, resets: nowSec + 3600, at: now - 600000 }, week: { pct: 90, resets: nowSec - 3600, at: now - 86400000 } })) }); await d.wait(2000);
     const t2 = await d.js('document.querySelector("#sidebar .usage")?.innerText || ""'); check(/62 %/.test(t2) && /neu begonnen/.test(t2) && !/90/.test(t2), 'after restart: ' + t2.replace(/\n/g, '|'));

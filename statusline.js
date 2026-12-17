@@ -47,7 +47,7 @@ const pickUsage = u => ({ input: u.input_tokens, output: u.output_tokens, cacheW
 function pickFields(j) {
   const o = j && typeof j === 'object' ? j : {}, rl = o.rate_limits || {}, cw = o.context_window || {};
   return {
-    sessionId: o.session_id, model: o.model?.display_name, context: { pct: cw.used_percentage, tokens: cw.total_input_tokens, size: cw.context_window_size },
+    sessionId: o.session_id, sessionName: typeof o.session_name === 'string' ? o.session_name.slice(0, 300) : undefined, model: o.model?.display_name, context: { pct: cw.used_percentage, tokens: cw.total_input_tokens, size: cw.context_window_size },
     fiveHour: { pct: rl.five_hour?.used_percentage, resets: rl.five_hour?.resets_at }, week: { pct: rl.seven_day?.used_percentage, resets: rl.seven_day?.resets_at },
     /* for the diagnosis: cache statistics, the token counts of the last call and the age of the session (only numbers and flags, checked again in hooks.js) */
     ...(o.prompt_cache && typeof o.prompt_cache === 'object' ? { cache: pickCache(o.prompt_cache) } : {}), ...(cw.current_usage && typeof cw.current_usage === 'object' ? { usage: pickUsage(cw.current_usage) } : {}), ...(Number.isFinite(o.cost?.total_duration_ms) ? { durationMs: o.cost.total_duration_ms } : {})

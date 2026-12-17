@@ -28,7 +28,19 @@ const PIXEL_ICONS = {
     f: { e: [226, '#ece6d8'], t: [92, '#6f6a5e'] }, a: [[[2, 4, 'e'], [3, 4, 'e'], [4, 4, 'e'], [5, 4, 'e'], [8, 4, 'e'], [9, 4, 'e'], [2, 6, 'e'], [3, 6, 'e'], [4, 6, 'e'], [5, 6, 'e'], [8, 6, 'e'], [9, 6, 'e'], [7, 8, 'e'], [8, 8, 'e'], [9, 8, 'e']], [[2, 6, 'e'], [3, 6, 'e'], [4, 6, 'e'], [5, 6, 'e'], [8, 6, 'e'], [9, 6, 'e'], [7, 8, 'e'], [8, 8, 'e'], [9, 8, 'e']], [[7, 8, 'e'], [8, 8, 'e'], [9, 8, 'e']], []] },
   camera: { p: ['............', 'cccccccc....', 'cddddddc..cc', 'cd.rr.dc.ccc', 'cdrrrrdccccc', 'cdrrrrdccccc', 'cd.rr.dc.ccc', 'cddddddc..cc', 'cccccccc....', '..ss.ss.....', '.ss...ss....', '............'],
     f: { c: [192, '#8f9aa6'], d: [58, '#2a3036'], r: [150, '#b85c55'], R: [248, '#ff8d82'], s: [116, '#6d747c'] },
-    a: [[[3, 4, 'R'], [4, 4, 'R'], [3, 5, 'R'], [4, 5, 'R']], [], [[3, 4, 'R'], [4, 4, 'R'], [3, 5, 'R'], [4, 5, 'R']], []] }
+    a: [[[3, 4, 'R'], [4, 4, 'R'], [3, 5, 'R'], [4, 5, 'R']], [], [[3, 4, 'R'], [4, 4, 'R'], [3, 5, 'R'], [4, 5, 'R']], []] },
+  ring: { p: ['....wwww....', '...wWWWWw...', '....wWWw....', '.....ww.....', '...gggggg...', '..gg....GG..', '.gg......GG.', '.g........G.', '.g........G.', '.gg......GG.', '..gg....GG..', '...gGGGGG...'],
+    f: { w: [244, '#bfe9f5'], W: [196, '#7fc4dc'], g: [228, '#e8c25a'], G: [158, '#b8903a'] }, a: 'hop' },
+  bowl: { p: ['..s...s.....', '...s...s....', '..s...s..s..', '..yyggyyyy..', '.yygyyyggyy.', 'wwwwwwwwwwww', '.bbbbbbbbbb.', '.bbbbbbbbbd.', '.bbbbbbbbdd.', '..bbbbbbdd..', '...bbbddd...', '....dddd....'],
+    f: { s: [150, '#cfd8dc'], y: [226, '#e8c26a'], g: [176, '#7ab36a'], w: [236, '#ece6d8'], b: [146, '#c26a4a'], d: [96, '#9a4f37'] }, a: 'hop' },
+  chart: { p: ['............', '.a..........', '.a.......gg.', '.a.......gg.', '.a.......gg.', '.a....hh.gg.', '.a....hh.gg.', '.a.bb.hh.gg.', '.a.bb.hh.gg.', '.a.bb.hh.gg.', '.aaaaaaaaaa.', '............'],
+    f: { a: [120, '#8a8a8a'], b: [140, '#4f8f5c'], h: [186, '#6ab07a'], g: [236, '#8fe0a0'] }, a: 'hop' },
+  robot: { p: ['.....rr.....', '.....dd.....', '..cccccccc..', '..cwwccwwc..', '..cwwccwwc..', '..cccccccc..', '..cddddddc..', '..cccccccc..', '....dddd....', '.cccccccccc.', 'c.cccccccc.c', '..cc....cc..'],
+    f: { c: [190, '#8fa3b8'], d: [72, '#34414f'], w: [246, '#bfe8ff'], r: [150, '#d9604e'] }, a: 'hop' },
+  rocket: { p: ['.....ww.....', '....wwww....', '...wwwwww...', '...wwbbww...', '...wwbbww...', '...wwwwww...', '..rwwwwwwr..', '.rrwwwwwwrr.', '.rr.wwww.rr.', '....oooo....', '....oyyo....', '.....yy.....'],
+    f: { w: [236, '#e6e6ea'], b: [128, '#4f8fd0'], r: [150, '#d9604e'], o: [196, '#f0a850'], y: [246, '#ffe08a'] }, a: 'hop' },
+  plant: { p: ['............', '..gg....gg..', '.gGGg..gGGg.', '.gGGGggGGGg.', '..gGGGGGGg..', '...ggGGgg...', '.....GG.....', '.....GG.....', '..pppppppp..', '...pppppp...', '...pPPPPp...', '....pppp....'],
+    f: { g: [198, '#6bbf5a'], G: [140, '#3f8f3b'], p: [122, '#b0693f'], P: [88, '#8a4f2e'] }, a: 'hop' }
 };
 
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;

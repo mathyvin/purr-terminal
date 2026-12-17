@@ -20,7 +20,7 @@ Install once (only needed if `node_modules` is missing): `npm install`, then `no
 - `npm test` runs all groups (the full run is made once when all work is done), `npm test -- cwd status` only the named ones.
 - `TEST_ONLY=<regex>` picks single tests, `TEST_PARALLEL` sets how many groups run at the same time (default 4), `TEST_TIMEOUT_MIN` the limit per group (default 12).
 - `APP_TEST_DIR` sets the folder for test data (default: `terminal-app-test` in the temp folder).
-- Screenshots for visual inspection: `node test/screenshots-tips.mjs [folder]`, `node test/screenshots-diagnosis.mjs [folder]`, `node test/screenshots.mjs`, `node test/screenshots-status.mjs`. With a real, short Claude session: `node test/claude-live.mjs`, `node test/claude-status.mjs`.
+- Screenshots for visual inspection: `node test/screenshots-sidebar.mjs [folder]`, `node test/screenshots-tips.mjs [folder]`, `node test/screenshots-diagnosis.mjs [folder]`, `node test/screenshots.mjs`, `node test/screenshots-status.mjs`. With a real, short Claude session: `node test/claude-live.mjs`, `node test/claude-status.mjs`.
 
 ## Files
 
@@ -33,7 +33,10 @@ Install once (only needed if `node_modules` is missing): `npm install`, then `no
 | `statusline.js` | Called by Claude Code as `statusLine` (electron.exe with `ELECTRON_RUN_AS_NODE=1`, no node needed): reports model, context and limits to the app, then runs the user's own status line unchanged (same shell as Claude Code: Git Bash, otherwise PowerShell) |
 | `git.js` | The only Git call of the app: read only, at most two runs at a time across all panes, settings via `GIT_CONFIG_COUNT/KEY/VALUE` (not `-c`), no fetching from partial clones, paths taken literally |
 | `changes.js` | Uncommitted changes per folder (without external diff, textconv, filter and fsmonitor programs, submodules only as pointers), patch of one file, snapshots of the open changes sheets (20 at most, three per pane) |
-| `cwd.js` | Checks the OSC report of the shell (a random value per pane, a local existing folder) and finds the Git root |
+| `cwd.js` | Checks the OSC report of the shell (a random value per pane, a local existing folder) and finds the project: Git root, otherwise the nearest folder upwards with CLAUDE.md, .claude/CLAUDE.md, CLAUDE.local.md, AGENTS.md or AGENT.md (never the home folder, ~/.claude, ~/.codex, ~/.agents or a drive root; 12 levels at most; no network paths), otherwise the folder itself. Also the neighbor projects for "Neues Terminal" and the first 8 KB of the instruction file for the picture words |
+| `topic.js` | The topic of a window: cleaning of window title, session name and prompt start (control and direction characters out, length limited, general titles and paths are no topic), and the per-window memory `Topics`. Pure, nothing logged |
+| `project-icons.js` | The automatic picture of a project: word list (name counts 100, instruction text 1 per hit, at least 3 and clearly ahead), otherwise a checksum that avoids pictures of other open projects |
+| `codex-limits.js` | Codex limits: the newest `rate_limits` from the end of the newest session files of Codex, only numbers, the period from `window_minutes`. Read only |
 | `links.js` | Decides which links from the terminal may be opened |
 | `tips.js` | The tips of the observer: fixed rules, limits and pauses, the list of tips, the daily counter. Main process only, everything in memory |
 | `redact.js` | Cleaning before anything leaves the app: keys, tokens, passwords, e-mail addresses, random strings, credentials in URLs, user name in paths, shortening |
@@ -50,7 +53,7 @@ Install once (only needed if `node_modules` is missing): `npm install`, then `no
 | `ui/` | Interface without a bundler, global scripts in the order of `index.html` |
 | `test/` | Test runner `run.mjs`, shared helpers `shared.mjs`, app driver `driver.mjs`, one file per group `g-<name>.mjs` |
 
-In `ui/`: `state.js` (shared state and saving), `helpers.js`, `layout.js` (arrangement as a tree), `panes.js` (panes on the stage, splitting, footer), `terminal.js` (xterm, protective rules), `panels.js` (top bar, sidebar, observer), `menus.js` (commands, shortcuts, dialogs, palette), `changes-sheet.js`, `tips.js` (switch, question, list of tips), `diagnosis.js` (list of checks, progress, results), `avatars.js`, `pixel-icons.js`, `icons.js` (Lucide), `app.js` (start). Colors and sizes are only in `tokens.css`.
+In `ui/`: `state.js` (shared state and saving), `helpers.js`, `layout.js` (arrangement as a tree), `panes.js` (panes on the stage, splitting, footer), `terminal.js` (xterm, protective rules), `panels.js` (top bar, observer), `sidebar.js` (list of windows by project or importance, limits of Claude and Codex), `pictures.js` (project pictures and their choice), `topics.js` (topic, own name, window title to the main process), `menus.js` (commands, shortcuts, dialogs, palette), `changes-sheet.js`, `tips.js` (switch, question, list of tips), `diagnosis.js` (list of checks, progress, results), `avatars.js`, `pixel-icons.js`, `icons.js` (Lucide), `app.js` (start). Colors and sizes are only in `tokens.css`.
 
 ## Words used in the code
 
@@ -69,6 +72,10 @@ In `ui/`: `state.js` (shared state and saving), `helpers.js`, `layout.js` (arran
 | check | one entry of the diagnosis (no token cost: context and cache, usage, instructions, skills; with a call: last task, instructions in detail, one skill in detail, split or not) | Prüfung |
 | note | one finding of a check: what, why, what to do, optional copy | Hinweis |
 | call | one request to Claude or Codex, counted in the daily counter | Aufruf |
+| topic | what a window is about (title Claude Code sets, session name, start of the last prompt) | Thema |
+| label | the name the user gave a window, wins over the topic | eigener Name |
+| picture (icon) | the pixel image of a project, one per project, not per window | Bild |
+| boundary folder | home folder, ~/.claude, ~/.codex, ~/.agents, drive root: never a project through instruction files | |
 
 States: `ready`, `working`, `waiting`, `done`, `error`, `limit` (StopFailure with `rate_limit`, ends with the next UserPromptSubmit; shows "bis HH:MM" only if an exhausted limit with a future end was reported). The mapping is in `transition()` in `hooks.js`.
 
@@ -86,9 +93,18 @@ Data folder: `%APPDATA%\terminal-app` with `state.json`, `limits.json`, `window.
 - "Neues Terminal" and splitting in all four directions ask: same or other project.
 - Shortcuts: Ctrl + / Ctrl - / Ctrl 0 (Mac: Cmd) for the terminal font. Splitting: Ctrl+Alt+arrow (all four directions), Ctrl+Shift+D/E (right), Ctrl+Shift+O (down). Mac like iTerm2 (Cmd+D, Cmd+Shift+D, Cmd+Ctrl+arrow, Cmd+Option+arrow, Cmd+[ ], Cmd+T, Cmd+W), only checked via a set platform, not on a real Mac. Ctrl+D and Ctrl+Shift+- stay with the shell.
 
+## Sidebar, topics, pictures, limits
+
+- **Order** (switch at the top of the sidebar and in the settings, saved as `sidebarSort`): by project (default; heading with picture, name, branch and count, one row per window, collapsible; a project with one window is a single entry with the topic below the name; a window that needs the user stays visible when collapsed; the order is the order of opening and never jumps) or by importance (needs you, error, done, limit, working, ready; it holds still while the pointer is over the list or an entry has the keyboard focus and catches up afterwards). Narrow bar: pictures, projects divided by a fine line, topic in the tooltip. The list scrolls, the limits block does not.
+- **Topic**: session name of the status line (`session_name`), otherwise the window title (Claude Code sets a short title like "Antwort mit ok" within seconds; before that it shows "Claude Code" and a spinner mark, which are removed), otherwise the start of the last prompt (60 characters, cleaned by `redact.js`). Only while Claude runs in the window, only in memory, never saved or logged. A title from before Claude runs is dropped. Shown in the sidebar, the pane header after the project name, the palette (searchable), the observer and the question when closing.
+- **Own name**: double click on an entry or the command "Fenster benennen". Saved per window as `label` in `state.json`; empty brings the automatic topic back. Enter stays in the dialog.
+- **Pictures**: click on the picture in the pane header (or the command "Bild ändern") opens the choice with all 16 pictures and "Automatisch". Saved per project (Git root or project folder, path written in one form) in `state.json` under `icons` (`chosen` by the user, `auto` picked once by the main process). The 6 new pictures: ring, bowl, chart, robot, rocket, plant.
+- **Limits** (setting "Limits": Claude, Codex, Beide, Aus, also a click on the area): per provider a heading with "5 h" and "Woche" (for Codex the label comes from `window_minutes`). Codex only with values. Expired period: "neu begonnen" without percent, the hover names the start and the age. Codex is read every 60 s, only while the window is visible, from the newest `rate_limits` in `~/.codex/sessions` (or `CODEX_HOME`); compared with `agent-delegate.sh --check-quota` the numbers were identical.
+- **Projects found by name**: "Neues Terminal" lists direct neighbor folders of the known projects that have `.git` or an instruction file (200 folders and 300 ms at most, newest first), searched only when the question opens.
+
 ## Tips for prompts and skills
 
-Off by default (checkbox in the observer and in the settings, the switch and the writer are saved in `state.json` as `tips`). Off means: nothing is collected, nothing is read, nothing is called. Switching on the first time asks who writes the tips (Claude or Codex, only installed ones), cancelling leaves it off. Switching off throws away everything collected.
+Off by default (checkbox in the observer and in the settings, the switch and the writer are saved in `state.json` as `tips`). Off means: nothing is collected for tips, nothing is called. (The topic of a window, shown in the sidebar, may come from the first 60 characters of your last prompt. That is independent of the tips, stays in memory and is never sent.) Switching on the first time asks who writes the tips (Claude or Codex, only installed ones), cancelling leaves it off. Switching off throws away everything collected.
 
 - Source: the hook `UserPromptSubmit` (field `prompt`), only in the main process and only in memory, cleaned by `redact.js` first, the last 20 per pane. Never on disk, never in `error.log`. Slash commands and system texts are left out. Only counters (`tips.json`: calls of the day, skills muted by the user, skills suggested today) are saved.
 - Rules without a model: context from 80 % (goes away below 60 %), three short corrections in a row, a very short first task (at most two words), very many topics. At most once an hour per rule and pane, and a tip becomes "older" when the pane goes on with a new task.
@@ -117,9 +133,11 @@ A second view of the observer (switch "Tipps | Diagnose" above the list, and the
 - Exactly three font sizes outside the terminal (`--fs-small`, `--fs-text`, `--fs-title`). Amber only for "the user is needed".
 - New test group = new file that imports `shared.mjs` and ends with `finish()`. Every group needs its own state (own data folder per `launch()`). Time-critical tests belong in `g-guard.mjs`.
 - node-pty is 1.2.0-beta.19 (1.1.0 crashed when several shells ended at the same time). Errors of the main process are in `error.log` in the data folder, the tests check it on every quit.
-- Planned: sidebar by project with topics, project icons per folder, limits for Codex, continuing sessions, approval mode on start.
+- Planned: continuing sessions, approval mode on start.
 
 ## Known gaps
+
+- Sidebar: the topic also reads the start of the prompt when the tips are off (only 60 characters, in memory, cleaned). A shell title that looks like a topic while Claude runs can be shown until Claude sets its own title. A `.git`-less project whose `CLAUDE.md` lies in a subfolder is that subfolder. Codex limits are not read while the window is hidden; they are not shown at all if the sessions folder has no `rate_limits` yet. Pictures chosen for a project that was moved keep the old path. `session_name` and the title carry the same text in the test session, which of them comes first was not measured separately.
 
 - Diagnosis: the usage count reads only `~/.claude/projects`; Codex sessions are not counted. The names of projects come from the working folder of the first answer of each file. Percentages are shares of the usage weighted by list price (`prices.js`), not of the limit: how the limit of a subscription is counted is not published. A model without a price is weighed like the newest of its family, and the result says so. The rule values (200 lines, 600 characters, thresholds of the cache) are ours and may produce a note that does not matter to you.
 - Diagnosis: instructions and skills are looked up only in the places named above (project, `~/.claude`, `~/.codex`, enabled plugins). The check of named files looks at paths with a slash in backticks and at `@imports` and ignores lines with "for example". The last task is only available while the tips are on.

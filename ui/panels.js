@@ -36,26 +36,7 @@ function renderTopbar() {
 $('#topbar').addEventListener('click', e => { const b = e.target.closest('[data-cmd]')?.dataset.cmd; if (b && b !== 'layout' && b !== 'settings') COMMANDS[b].run(); });
 
 /* ---------- Sidebar ---------- */
-const sidebarMode = () => settings.sidebar === 'icons' || innerWidth < 900 * settings.ui && settings.sidebar === 'full' ? 'icons' : settings.sidebar;
-/* Usage limits of the account: only show what was reported. An expired window never shows the old value. */
-function usageHtml() {
-  const rows = [['fiveHour', 'Limit 5 h', false], ['week', 'Limit Woche', true]].map(([k, name, withDay]) => {
-    const l = limits[k]; if (!l || !Number.isFinite(l.pct) || !Number.isFinite(l.resets)) return '';
-    const age = ageText(l.at), resetAt = resetText(l.resets, withDay);
-    if (hasExpired(l)) return `<div class="expired" data-tip="${name} hat ${esc(resetAt)} neu begonnen" data-tip2="Der letzte Wert kam ${esc(age)} und gilt nicht mehr. Der neue erscheint mit der nächsten Meldung von Claude."><span>${name}</span><i style="--w:0%"></i><span>neu begonnen</span></div>`;
-    const p = Math.round(l.pct);
-    return `<div data-tip="${name} beginnt ${esc(resetAt)} neu" data-tip2="Stand: ${esc(age)}. Gilt für alle Sessions zusammen. Der Kreis in den Terminals zeigt etwas anderes."><span>${name}</span><i style="--w:${p}%"></i><span>${p} %</span></div>`;
-  }).join('');
-  return rows ? `<div class="usage num">${rows}</div>` : '';
-}
-function renderSidebar() {
-  const s = $('#sidebar'), kind = sidebarMode(), hadFocus = document.activeElement?.closest?.('.session')?.dataset.id; s.dataset.mode = kind;
-  const row = id => { const f = panes[id], tip = `${esc(f.name)} · ${esc(stateText(f))}`; return `<button class="session s-${f.state}${id === active ? ' selected' : ''}" data-id="${id}" aria-label="${tip}" ${id === active ? 'aria-current="true"' : ''} data-tip="${tip}">${pixelIcon(id)}<span class="label"><span class="name">${esc(f.name)}</span></span><span class="brief num">${glyph(f.state)}<span>${f.state === 'ready' ? '' : esc(f.state === 'limit' && limitUntil() ? clockTime(limitUntil()) : durationText(f.since))}</span></span></button>`; };
-  s.innerHTML = `<div class="sessions">${order.map(row).join('')}</div>${usageHtml()}<div class="resizer"></div>`;
-  drawIcons(); if (hadFocus) s.querySelector(`[data-id="${hadFocus}"]`)?.focus();
-}
-$('#sidebar').addEventListener('click', e => { const id = e.target.closest('.session')?.dataset.id; if (id) focusPane(id); });
-$('#sidebar').addEventListener('keydown', e => { const d = { ArrowDown: 1, ArrowUp: -1 }[e.key]; if (!d) return; e.preventDefault(); const l = $$('.session'); l[(l.indexOf(document.activeElement) + d + l.length) % l.length].focus(); });
+/* The list of windows and the usage limits are in sidebar.js */
 function dragEdge(where, fn) {
   where.addEventListener('pointerdown', e => { const z = e.target.closest('.resizer'); if (!z) return; e.preventDefault(); document.body.style.cursor = 'col-resize'; z.classList.add('active'); const onMove = m => { fn(m.clientX); applyWidths(); arrange(true); }; const onUp = () => { removeEventListener('pointermove', onMove); removeEventListener('pointerup', onUp); removeEventListener('pointercancel', onUp); document.body.style.cursor = ''; z.classList.remove('active'); updateSettings({}); }; addEventListener('pointermove', onMove); addEventListener('pointerup', onUp); addEventListener('pointercancel', onUp); });
 }
@@ -76,7 +57,7 @@ function observerSays() {
   return order.some(id => panes[id].state === 'working') ? 'Es läuft, nichts braucht dich.' : 'Alles ruhig.';
 }
 function renderObserver() {
-  const groupHtml = (title, z) => { const l = order.filter(id => panes[id].state === z); return l.length ? `<section><h3>${title}</h3><ol>${l.map(id => `<li><button class="row" data-goto="${id}">${pixelIcon(id)}<span class="name">${esc(panes[id].name)}</span>${glyph(z)}<span class="num">${esc(durationOf(panes[id]))}</span></button></li>`).join('')}</ol></section>` : ''; };
+  const groupHtml = (title, z) => { const l = order.filter(id => panes[id].state === z); return l.length ? `<section><h3>${title}</h3><ol>${l.map(id => `<li><button class="row" data-goto="${id}">${pixelIcon(id)}<span class="name">${esc(panes[id].name)}${topicOf(panes[id]) ? `<span class="topic">${esc(topicOf(panes[id]))}</span>` : ''}</span>${glyph(z)}<span class="num">${esc(durationOf(panes[id]))}</span></button></li>`).join('')}</ol></section>` : ''; };
   const keep = tipsFocusKey(), r = $('#observer'), scroll = r.querySelector('.tips')?.scrollTop || 0, content = groupHtml('Braucht dich', 'waiting') + groupHtml('Fehler', 'error') + groupHtml('Limit', 'limit') + groupHtml('Fertig', 'done');
   r.innerHTML = `<div class="resizer"></div><header><h2>Beobachter</h2><span>${esc(avatarName())}</span>${iconButton('closeObserver', 'x', 'Schließen', 'small')}</header>
     <div class="avatar-row">${avatarCanvas(48)}<p>${esc(observerSays())}</p></div>${diagTabs()}<div class="tips">${observerView === 'diagnosis' ? diagHtml() : tipsSectionHtml() + (content || '<p class="empty">Gerade gibt es nichts zu melden.</p>')}</div>`;

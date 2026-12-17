@@ -26,6 +26,8 @@ const COMMANDS = {
   settings: { label: 'Einstellungen', icon: 'settings-2', keys: 'C ,', run: () => { const m = $('#settingsMenu'); m.matches(':popover-open') ? m.hidePopover() : m.showPopover(); } },
   changes: { label: 'Noch nicht committete Änderungen ansehen', icon: 'file-diff', run: () => openSheet(), available: () => active && panes[active]?.changes },
   diagnosis: { get label() { return tx('diag.command'); }, icon: 'search', run: () => { observerOpen = true; focusMode = false; observerView = 'diagnosis'; renderAll(); diagRefreshChoices(true); } },
+  renameWindow: { get label() { return tx('rename.command'); }, icon: 'pencil', run: () => openRename(), available: () => active },
+  changeIcon: { get label() { return tx('icon.change'); }, icon: 'shapes', run: () => openIconPicker(active, $(`.pane[data-id="${active}"] .head-icon`)), available: () => active },
   layout: { label: 'Layout', icon: 'layout-grid', run: () => {}, silent: true }
 };
 const isMac = () => platform === 'darwin';
@@ -73,7 +75,17 @@ const normPath = p => { const t = String(p).replace(/[\\/]+$/, ''); return platf
 /* One question for "new terminal", "split right" and "split down". Pane and direction are fixed on opening, even if choosing takes longer. */
 function openNewDialog(target = active, dir = null, before = false) {
   const d = $('#newDialog'); if (d.open) return; $$('.menu:popover-open').forEach(x => x.hidePopover());
-  newTarget = { id: panes[target] ? target : null, dir, before }; if (panes[newTarget.id]) newKind = panes[newTarget.id].kind; renderNewDialog(); d.showModal(); $('#newDialog [data-same], #newDialog [data-folder], #newDialog [data-cmd="choose"]')?.focus();
+  newTarget = { id: panes[target] ? target : null, dir, before }; if (panes[newTarget.id]) newKind = panes[newTarget.id].kind; suggested = []; suggestToken++; renderNewDialog(); d.showModal(); $('#newDialog [data-same], #newDialog [data-folder], #newDialog [data-cmd="choose"]')?.focus(); loadSuggestions();
+}
+/* Projects found next to the known ones, only looked up when the question opens. Nothing is opened by itself. */
+let suggested = [], suggestToken = 0;
+const suggestedHtml = () => suggested.length ? `<h3>${esc(tx('new.found'))}</h3>${suggested.map(o => `<button class="item" data-folder="${esc(o)}" data-tip="${esc(o)}">${ic('folder')}<span>${esc(projectName(o))}</span><kbd>${esc(o.length > 38 ? '…' + o.slice(-36) : o)}</kbd></button>`).join('')}` : '';
+async function loadSuggestions() {
+  const n = ++suggestToken; suggested = []; let r = null; const known = [...new Set([...recent, ...order.map(id => panes[id].project)])];
+  try { r = await bridge.suggestProjects(known); } catch {}
+  if (n !== suggestToken || !$('#newDialog').open || !Array.isArray(r)) return; /* answer for an earlier question or a closed one */
+  const shown = new Set(known.map(normPath)); suggested = r.filter(x => typeof x === 'string' && !shown.has(normPath(x))).slice(0, 8);
+  const box = $('#newDialog .suggested'); if (box) { box.innerHTML = suggestedHtml(); }
 }
 function renderNewDialog() {
   const d = $('#newDialog'), f = panes[newTarget.id], project = f ? f.project || f.folder : null, others = recent.filter(o => !project || normPath(o) !== normPath(project));
@@ -81,6 +93,7 @@ function renderNewDialog() {
     <div class="item"><span>Art</span><div class="seg" role="group">${[['claude', 'Claude'], ['terminal', 'Terminal']].map(([k, t]) => `<button data-kind="${k}" aria-pressed="${newKind === k}">${t}</button>`).join('')}</div></div>
     ${f ? `<h3>Gleiches Projekt</h3><button class="item" data-same data-folder="${esc(f.folder)}" data-tip="${esc(f.folder)}">${pixelIcon(newTarget.id)}<span>${esc(f.name)}</span><kbd>${esc(f.folder.length > 38 ? '…' + f.folder.slice(-36) : f.folder)}</kbd></button>` : ''}
     <h3>Anderes Projekt</h3>${others.map(o => `<button class="item" data-folder="${esc(o)}" data-tip="${esc(o)}">${ic('folder')}<span>${esc(projectName(o))}</span><kbd>${esc(o.length > 38 ? '…' + o.slice(-36) : o)}</kbd></button>`).join('')}
+    <div class="suggested" aria-live="polite">${suggestedHtml()}</div>
     <div class="dialog-foot"><button class="btn" data-cmd="choose">${ic('folder', 'sm')}Anderen Ordner wählen</button></div>`;
   drawIcons();
 }
@@ -113,7 +126,7 @@ function openPalette() {
 }
 function search(q) {
   const w = q.toLowerCase().split(/\s+/).filter(Boolean), matches = t => w.every(x => t.toLowerCase().includes(x));
-  const s = [...waitingPanes(), ...order.filter(id => panes[id].state !== 'waiting')].filter(id => matches(panes[id].name + ' ' + stateText(panes[id]))).map(id => ({ group: 'Terminals', html: `${pixelIcon(id)}<span>${esc(panes[id].name)}</span>${glyph(panes[id].state)}<kbd class="num">${esc(stateText(panes[id]))}</kbd>`, run: () => focusPane(id) }));
+  const s = [...waitingPanes(), ...order.filter(id => panes[id].state !== 'waiting')].filter(id => matches(panes[id].name + ' ' + topicOf(panes[id]) + ' ' + stateText(panes[id]))).map(id => ({ group: 'Terminals', html: `${pixelIcon(id)}<span>${esc(panes[id].name)}${topicOf(panes[id]) ? `<span class="topic">${esc(topicOf(panes[id]))}</span>` : ''}</span>${glyph(panes[id].state)}<kbd class="num">${esc(stateText(panes[id]))}</kbd>`, run: () => focusPane(id) }));
   const b = Object.entries(COMMANDS).filter(([, x]) => !x.silent && (!x.available || x.available()) && matches(x.label)).map(([k, x]) => ({ group: 'Befehle', html: `${ic(x.icon)}<span>${x.label}</span><kbd>${keysLabel(k)}</kbd>`, run: x.run }));
   const p = profiles.filter(x => matches('Profil ' + x.name)).map(x => ({ group: 'Profile', html: `${ic('layout-panel-left')}<span>${esc(x.name)}</span><kbd>Layout</kbd>`, run: () => loadProfile(x.name) }));
   hits = [...s, ...p, ...b]; let g = '';
@@ -141,6 +154,8 @@ function layoutMenu() {
 const MENUS = {
   settingsMenu: () => `${stepper('fontSize', 'Terminalschrift', settings.fontSize + ' px')}${stepper('ui', 'Oberfläche', Math.round(settings.ui * 100) + ' %')}<hr>
     <h3>Seitenleiste</h3><div class="item">${seg('sidebar', [['full', 'Breit'], ['icons', 'Schmal'], ['off', 'Aus']])}</div>
+    <div class="item"><span>${esc(tx('side.sort.label'))}</span>${seg('sidebarSort', [['project', tx('side.sort.project')], ['importance', tx('side.sort.importance')]])}</div>
+    <div class="item"><span>${esc(tx('limits.setting'))}</span>${seg('limits', [['claude', tx('limits.claude')], ['codex', tx('limits.codex')], ['both', tx('limits.both')], ['off', tx('limits.off')]])}</div>
     <h3>Fußzeile im Claude-Fenster</h3>${checkItem('showBranch', 'Branch')}${checkItem('showChanges', 'Änderungen')}${checkItem('showModel', 'Modell')}${checkItem('showContext', 'Kontext')}<hr>
     <h3>${esc(tx('tips.heading'))}</h3><button class="item" data-tips-menu="toggle" role="menuitemcheckbox" aria-checked="${tipsOn()}"><span>${esc(tx('tips.name'))}</span>${tipsOn() ? ic('check') : ''}</button>${tipsOn() ? `<div class="item"><span>${esc(tx('tips.writer'))}</span><div class="seg" role="group">${Object.entries(TIPS_NAMES).map(([k, t]) => `<button data-tips-provider="${k}" aria-pressed="${tipsPrefs.provider === k}">${t}</button>`).join('')}</div></div>` : ''}<hr>
     <h3>Pixelzeichen</h3><div class="item">${seg('pixelIcons', [['mono', 'Grau'], ['muted', 'Matt'], ['color', 'Farbig'], ['off', 'Aus']])}</div><hr>
@@ -179,7 +194,8 @@ function showTip(k) {
   const r = k.getBoundingClientRect(), q = t.getBoundingClientRect(), sideways = k.closest('.sidebar'); t.style.left = (sideways ? $('#sidebar').getBoundingClientRect().right + 8 : clamp(r.left + r.width / 2 - q.width / 2, 6, innerWidth - q.width - 6)) + 'px'; t.style.top = (sideways ? r.top + r.height / 2 - q.height / 2 : r.bottom + 6 + q.height > innerHeight ? r.top - q.height - 6 : r.bottom + 6) + 'px';
 }
 function hideTip() { clearTimeout(tipTimer); if ($('#tip').matches(':popover-open')) { $('#tip').hidePopover(); tipLast = Date.now(); } }
-const tipNeeded = k => k.isConnected && !(k.matches('.session') && sidebarMode() !== 'icons' && k.querySelector('.name').scrollHeight <= k.querySelector('.name').clientHeight + 1);
+const clipped = e => !!e && e.scrollWidth > e.clientWidth + 1;
+const tipNeeded = k => k.isConnected && !(k.matches('.session, .proj-head') && sidebarMode() !== 'icons' && ![...k.querySelectorAll('.name, .step, .branch')].some(clipped));
 addEventListener('pointerover', e => { const k = e.target.closest?.('[data-tip]'); hideTip(); if (k && !e.buttons) tipTimer = setTimeout(() => tipNeeded(k) && showTip(k), Date.now() - tipLast < 300 ? 0 : 450); });
 addEventListener('pointerdown', hideTip, true); addEventListener('blur', hideTip); document.addEventListener('mouseleave', hideTip); document.addEventListener('visibilitychange', hideTip);
 addEventListener('focusin', e => { hideTip(); if (e.target.matches('[data-tip]:focus-visible')) tipTimer = setTimeout(() => tipNeeded(e.target) && showTip(e.target), 300); });
