@@ -11,6 +11,9 @@ files:
   - LICENSE
   - package.json
   - "!**/*.pdb"
+  # the builder adds everything else by itself, so what is only for working on the code is named
+  - "!{test,tools,docs}/**"
+  - "!{README.md,electron-builder.yml,*.cmd}"
   - "!node_modules/node-pty/{deps,src,scripts,third_party,typings}/**"
   - "!node_modules/node-pty/build/**"
 publish: null
