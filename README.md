@@ -41,7 +41,7 @@ Every window shows its state in words and with its own shape, not only with a co
 
 ![Four terminals in two columns. One has an amber frame and says "Needs you", the sidebar lists the windows by project with their topics and the usage limits](docs/images/main.png)
 
-The topic of each window ("Fix the sensor parser") comes from the session itself, so eight windows of the same project stay tellable apart. The footer shows the model, how full the context is and how much is not committed yet.
+The topic of each window ("Fix the sensor parser") comes from the session itself, so eight windows of the same project can still be told apart. The footer shows the model, how full the context is and how much is not committed yet.
 
 ### Approvals stay yours
 
