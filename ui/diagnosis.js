@@ -10,6 +10,14 @@ const MAX_SHOWN = 3;
 let diagChoices = null, diagChoicesFor = null, diagFetching = false, diagFetchTimer = 0; /* what exists in the project of the active window */
 let diagSkill = '', diagText = '', diagFrom = 'last', diagCaret = null, diagRunSeen = 0; const diagMore = new Set(), diagOpen = new Set(); /* unfolded: more notes of a check, single notes */
 const observerIs = v => observerView === v;
+/* Which window is checked: the one chosen in the list, otherwise the active one (then it follows the focus). A chosen window that was closed falls back to the active one. */
+let diagTarget = null;
+const diagPane = () => { if (diagTarget && !panes[diagTarget]) diagTarget = null; return diagTarget || active; };
+/* A window by name, as the sidebar names it: project and topic, or its number within the project */
+function diagWindowName(id) {
+  const f = panes[id]; if (!f) return ''; const same = order.filter(x => projectKey(panes[x].project) === projectKey(f.project)), sub = topicOf(f) || subfolderOf(f) || (same.length > 1 ? tx('side.window', { n: same.indexOf(id) + 1 }) : '');
+  return sub ? `${f.name} · ${sub}` : f.name;
+}
 
 /* A key with a variant for a count of 1: "name.one" if it exists */
 function diagTx(key, params = {}) { return params.n === 1 && TEXTS[key + '.one'] ? tx(key + '.one', params) : tx(key, params); }
@@ -19,8 +27,8 @@ function diagDuration(minutes) { const h = Math.floor(minutes / 60), m = minutes
 
 /* ---------- What exists, what is ticked, what can run ---------- */
 async function diagRefreshChoices(force = false) {
-  if (!active || (diagFetching && !force)) return; const id = active; diagFetching = true;
-  try { const r = await bridge.diagnosisChoices(id); if (id === active) { diagChoices = r; diagChoicesFor = id; if (diagChoices && diagSkill && !diagChoices.skills.some(s => s.id === diagSkill)) diagSkill = ''; } }
+  const id = diagPane(); if (!id || (diagFetching && !force)) return; diagFetching = true;
+  try { const r = await bridge.diagnosisChoices(id); if (id === diagPane()) { diagChoices = r; diagChoicesFor = id; if (diagChoices && diagSkill && !diagChoices.skills.some(s => s.id === diagSkill)) diagSkill = ''; } }
   finally { diagFetching = false; } if (observerOpen && observerIs('diagnosis')) renderObserver();
 }
 const diagSoon = () => { clearTimeout(diagFetchTimer); diagFetchTimer = setTimeout(() => diagRefreshChoices(), 400); };
@@ -38,11 +46,27 @@ const diagPlan = () => DIAG_CHECKS.filter(c => diagRunnable(c.id)).map(c => c.id
 const diagCalls = () => diagPlan().filter(id => DIAG_CHECKS.find(c => c.id === id).cost).length;
 const diagRunning = () => !!diagData?.running;
 
+/* ---------- Everything that was found, at once ---------- */
+/* The suggested requests of all notes, in the order of the list */
+function diagAllTexts() { const d = diagData, l = []; for (const id of d?.order || []) for (const n of d.items?.[id]?.result?.notes || []) if (typeof n.copy === 'string' && n.copy.trim()) l.push(n.copy.trim()); return l; }
+const diagAllText = () => diagAllTexts().join('\n\n').replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, ''); /* plain text: no control character ever reaches a terminal from here */
+/* Puts them into the input of the window they belong to. Only as a paste into a running program that asked for pastes (Claude and Codex do): then line breaks stay text.
+   Into a bare shell every line would be a command, so there the text is copied instead. Nothing is ever sent: Enter stays with the user. Not while an approval waits. */
+async function diagInsertAll() {
+  const text = diagAllText(); if (!text || diagRunning()) return; const id = diagData.paneId, f = panes[id], t = TERM[id], name = diagWindowName(id);
+  if (!f || !t || f.alive === false) { bridge.copy(text); return toast(tx('diag.all.gone')); }
+  const waits = () => panes[id].guard || panes[id].state === 'waiting'; if (waits()) return toast(tx('diag.all.wait', { name }));
+  let runs = false; try { runs = (await bridge.isRunning(id)) === true; } catch {}
+  if (!panes[id] || TERM[id] !== t) return; if (waits()) return toast(tx('diag.all.wait', { name }));
+  if (!runs || !t.term.modes.bracketedPasteMode) { bridge.copy(text); return toast(tx('diag.all.copied', { name })); }
+  t.term.paste(text); focusPane(id); toast(tx('diag.all.inserted', { name }));
+}
+
 /* ---------- Start and cancel ---------- */
 async function diagStart() {
-  if (diagRunning()) return; const ids = diagPlan(); if (!ids.length) return toast(tx('diag.none')); if (!active) return toast(tx('diag.noPane'));
+  if (diagRunning()) return; const ids = diagPlan(); if (!ids.length) return toast(tx('diag.none')); const paneId = diagPane(); if (!paneId) return toast(tx('diag.noPane'));
   if (diagCalls() && !tipsPrefs.provider) return openTipsDialog('diagnosis', diagStart); /* the same question as for the tips, without switching them on */
-  const r = await bridge.diagnosisStart({ ids, paneId: active, skill: diagSkill, text: diagText, from: diagFrom });
+  const r = await bridge.diagnosisStart({ ids, paneId, skill: diagSkill, text: diagText, from: diagFrom });
   if (r?.status === 'busy') toast(tx('diag.busy')); else if (r?.status === 'nopane') toast(tx('diag.noPane')); else if (r?.status === 'none') toast(tx('diag.none')); else if (r?.status === 'noprovider') openTipsDialog('diagnosis', diagStart);
 }
 async function diagCancel() { diagCancelling = true; renderObserver(); await bridge.diagnosisCancel(); diagCancelling = false; }
@@ -129,12 +153,18 @@ function diagSumText() {
   const name = TIPS_NAMES[tipsPrefs.provider]; return name ? tx(n === 1 ? 'diag.sum.one' : 'diag.sum.many', { n, name }) : tx(n === 1 ? 'diag.sum.ask.one' : 'diag.sum.ask.many', { n });
 }
 function diagHtml() {
-  if (active && diagChoicesFor !== active) diagRefreshChoices();
-  if (!active || !panes[active]) return `<section class="diagnosis"><p class="advice-meta">${esc(tx('diag.noProject'))}</p></section>`;
-  const name = panes[active].name, running = diagRunning(), old = diagData?.project && diagData.project !== (diagChoices?.project || name);
+  const id = diagPane(); if (id && diagChoicesFor !== id) diagRefreshChoices();
+  if (!id || !panes[id]) return `<section class="diagnosis"><p class="advice-meta">${esc(tx('diag.noProject'))}</p></section>`;
+  const name = panes[id].name, running = diagRunning(), other = diagData?.paneId ? diagData.paneId !== id : diagData?.project && diagData.project !== (diagChoices?.project || name), old = !!diagData?.runId && other;
+  /* With more than one window the window is chosen from a list. The first entry follows the focus, the others stay where they are. */
+  const head = order.length > 1
+    ? `<label class="diag-target"><span class="diag-project">${esc(tx('diag.target.label'))}</span><select class="diag-select" data-diag-target data-fk="target" ${running ? 'disabled' : ''}><option value="" ${diagTarget ? '' : 'selected'}>${esc(tx('diag.target.active', { name: diagWindowName(active) }))}</option>${order.map(x => `<option value="${x}" ${x === diagTarget ? 'selected' : ''}>${esc(diagWindowName(x))}</option>`).join('')}</select></label>`
+    : `<p class="diag-project">${esc(tx('diag.project', { name }))}</p>`;
   const group = (title, cost) => `<h3>${esc(tx(title))}</h3><ul class="diag-list">${DIAG_CHECKS.filter(c => !!c.cost === cost).map(diagRowHtml).join('')}</ul>`;
   const foot = running ? `<button class="btn" data-diag="cancel" data-fk="cancel" ${diagCancelling ? 'disabled' : ''}>${esc(tx(diagCancelling ? 'diag.cancelling' : 'diag.cancel'))}</button>` : `<button class="btn main" data-diag="start" data-fk="start" ${diagPlan().length ? '' : 'disabled'}>${esc(tx('diag.start'))}</button>`;
-  return `<section class="diagnosis"><p class="diag-project">${esc(tx('diag.project', { name }))}</p>${old && !running ? `<p class="advice-meta">${esc(tx('diag.resultsFor', { name: diagData.project }))}</p>` : ''}
+  const found = running ? 0 : diagAllTexts().length, into = diagWindowName(diagData?.paneId);
+  const all = found ? `<div class="diag-all"><span class="advice-meta">${esc(tx('diag.all.label', { n: found }))}</span><span class="diag-all-actions"><button class="btn quiet" data-diag="copy-all" data-fk="copy-all">${esc(tx('diag.all.copy'))}</button>${into ? `<button class="btn" data-diag="insert-all" data-fk="insert-all" data-tip="${esc(tx('diag.all.tip', { name: into }))}">${esc(tx('diag.all.insert'))}</button>` : ''}</span></div>` : '';
+  return `<section class="diagnosis">${head}${all}${old && !running ? `<p class="advice-meta">${esc(tx('diag.resultsFor', { name: diagWindowName(diagData.paneId) || diagData.project }))}</p>` : ''}
     ${group('diag.group.free', false)}${group('diag.group.call', true)}<div class="diag-foot"><span class="advice-meta">${esc(diagSumText())}</span>${foot}</div></section>`;
 }
 
@@ -146,6 +176,7 @@ function diagTick(id) {
 function diagCopy(text) { bridge.copy(text); toast(tx('diag.copied')); }
 function diagAct(b) {
   const act = b.dataset.diag, id = b.dataset.check, item = diagData?.items?.[id];
+  if (act === 'copy-all') { const all = diagAllText(); return all ? diagCopy(all) : undefined; } if (act === 'insert-all') return diagInsertAll();
   if (act === 'tick') return diagTick(id); if (act === 'start') return diagStart(); if (act === 'cancel') return diagCancel();
   if (act === 'view') { observerView = b.dataset.view === 'diagnosis' ? 'diagnosis' : 'tips'; if (observerView === 'diagnosis') diagRefreshChoices(true); return renderObserver(); }
   if (act === 'more') { diagMore.has(id) ? diagMore.delete(id) : diagMore.add(id); return renderObserver(); }
@@ -155,7 +186,10 @@ function diagAct(b) {
   if (act === 'copy') { const c = item.result.notes[n]?.copy; if (c) diagCopy(c); } else if (act === 'copy-split') { const c = item.result.split?.prompts[n]?.text; if (c) diagCopy(c); }
 }
 $('#observer').addEventListener('click', e => { const b = e.target.closest('[data-diag]'); if (b && !b.disabled) diagAct(b); });
-$('#observer').addEventListener('change', e => { if (e.target.matches('[data-diag-skill]')) { diagSkill = e.target.value; renderObserver(); } });
+$('#observer').addEventListener('change', e => {
+  if (e.target.matches('[data-diag-skill]')) { diagSkill = e.target.value; renderObserver(); }
+  if (e.target.matches('[data-diag-target]') && !diagRunning()) { const v = e.target.value; diagTarget = v && panes[v] ? v : null; diagChoices = null; diagChoicesFor = null; diagRefreshChoices(true); renderObserver(); }
+});
 $('#observer').addEventListener('input', e => { if (e.target.matches('[data-diag-text]')) { diagText = e.target.value; diagCaret = [e.target.selectionStart, e.target.selectionEnd]; const b = $('#observer [data-diag="start"]'); if (b) b.disabled = !diagPlan().length; const s = $('#observer .diag-foot .advice-meta'); if (s) s.textContent = diagSumText(); } });
 bridge.onDiagnosis(s => { diagData = s; if (s.runId !== diagRunSeen) { diagRunSeen = s.runId; diagOpen.clear(); diagMore.clear(); } if (observerOpen && observerIs('diagnosis')) renderObserver(); });
 /* After rendering anew: the text field gets its place in the text back */

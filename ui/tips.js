@@ -72,7 +72,7 @@ function tipItem(t) {
   const actions = t.kind === 'skill' ? `${button('copy-call', tx('tips.copyCall'))}${button('mute', tx('tips.mute'))}`
     : t.kind === 'newskill' ? (t.draft === 'done' ? button('copy', tx('tips.copy')) : t.draft === 'running' ? button('draft', tx('tips.drafting'), 'disabled') : button('draft', tx(t.draft === 'failed' ? 'tips.draftRetry' : 'tips.draft')))
     : button('copy', tx('tips.copy'));
-  const body = (foldable ? open : true) ? `<div class="advice-body">${foldable ? `<pre class="advice-text">${esc(t.text)}</pre>` : t.kind === 'newskill' && t.draft === 'failed' ? `<p class="advice-meta">${esc(tx('tips.draftFailed'))}</p>` : ''}<div class="advice-actions">${actions}${button('dismiss', tx('tips.dismiss'))}</div></div>` : '';
+  const body = (foldable ? open : true) ? `<div class="advice-body">${foldable ? `<pre class="advice-text">${esc(t.text)}</pre>${t.kind === 'prompt' && /\[[^\]\n]{2,80}\]/.test(t.text) ? `<p class="advice-meta">${esc(tx('tips.brackets'))}</p>` : ''}` : t.kind === 'newskill' && t.draft === 'failed' ? `<p class="advice-meta">${esc(tx('tips.draftFailed'))}</p>` : ''}<div class="advice-actions">${actions}${button('dismiss', tx('tips.dismiss'))}</div></div>` : '';
   return `<li class="advice-item${t.read ? '' : ' unread'}${t.stale ? ' stale' : ''}"><button class="where" data-goto="${esc(t.paneId)}">${pixelIcon(t.paneId)}<span>${esc(f.name)}</span>${t.stale ? `<em>${esc(tx('tips.older'))}</em>` : ''}</button>
     <button class="advice-title" data-tips="open" data-tip-id="${id}" data-fk="open:${id}" ${foldable ? `aria-expanded="${open}"` : ''}><span>${esc(title)}</span>${foldable ? ic('chevron-down', 'sm') : ''}</button><p class="advice-sentence">${esc(sentence)}</p>${body}</li>`;
 }

@@ -294,7 +294,7 @@ else {
     tips = new Tips({
       language: uiLanguage, userName: (() => { try { return os.userInfo().username; } catch { return ''; } })(), options: testOptions,
       advise: (kind, { provider, prompt }) => advisor.run(provider, kind, prompt), skillsFor: (project, id) => findSkills({ program: kindOf.get(id) === 'codex' ? 'codex' : 'claude', home: skillHome, project: project || null }), /* a Codex window gets the skills of Codex and calls them with $name */
-      projectOf: id => folderOf.get(id) || '', typedAt: id => typedAt.get(id) || 0, limitOf: provider => provider === 'claude' ? accountLimit() : null,
+      ownTexts: () => diagnosis?.suggested() || [], projectOf: id => folderOf.get(id) || '', typedAt: id => typedAt.get(id) || 0, limitOf: provider => provider === 'claude' ? accountLimit() : null,
       memory: { load: () => readJson(tipsFile(), null), save: o => writeJson(tipsFile(), o) }, onChange: s => send('tips', s)
     });
     /* Diagnosis: its own program runner (never the one of the tips), the same chosen provider and the same counter of the day */

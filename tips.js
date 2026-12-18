@@ -15,6 +15,12 @@ const dayOf = ms => { const d = new Date(ms); return `${d.getFullYear()}-${Strin
 const clean = t => String(t ?? '').toLowerCase().normalize('NFC').replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
 const CORRECTION = /^(?!(?:nein danke|nee danke|no thanks|no thank you|no problem|no worries|no need)(?=\s|$))(nein|nee|nö|falsch|nochmal|nochmals|noch mal|immer noch|noch immer|wieder nicht|schon wieder|das stimmt nicht|stimmt nicht|geht nicht|klappt nicht|funktioniert nicht|das ist falsch|so nicht|nicht richtig|no|nope|wrong|that s wrong|that is wrong|that s not right|that is not right|not right|doesn t work|does not work|not working|still broken|still wrong|still not|try again|again)(?=\s|$)/;
 /* A short correction: at most 30 characters and it starts with one of the usual phrases. German and English words always both count, whatever language the app shows. */
+/* Is this text mostly made of texts we suggested ourselves (pasted from the diagnosis or from a tip)? Compared without case, signs and line breaks. */
+function mostlyOwn(text, own, share = 0.6) {
+  let rest = clean(text); const all = rest.length; if (all < 20) return false;
+  for (const o of [...new Set((own || []).map(clean))].filter(x => x.length >= 20).sort((a, b) => b.length - a.length)) rest = rest.split(o).join(' ');
+  return (all - rest.replace(/\s+/g, ' ').trim().length) / all >= share;
+}
 const isCorrection = t => { const c = clean(t); return c.length > 0 && c.length <= 30 && CORRECTION.test(c); };
 const GREETING = /^(ja|nein|ok|okay|weiter|danke|hi|hallo|hey|test|yes|no|go|continue|thanks|moin|passt|gut|super|thank you|thx|hello|great|good|cool|sure|nice|fine|alright|yep|nope|perfect|lgtm|sounds good|looks good)$/;
 /* A very short first task without a recognizable goal: at most two words and 24 characters, no file or path in it, not just a greeting or a "yes" */
@@ -140,6 +146,7 @@ class Tips {
   }
   auto(id) {
     const p = this.panes.get(id), t = p?.task; if (!t || !t.stopAt || t.advised || t.seq !== p.promptSeq || t.text.length < MIN_TASK) return;
+    if (mostlyOwn(t.text, [...(this.o.ownTexts?.() || []), ...this.tips.map(x => x.text), ...Object.values(RULE_COPY)])) { t.advised = true; return; } /* our own suggestion came back as a task: no call, no tip about a tip (the button still works) */
     const g = this.gate(id);
     if (g === 'typing') { if (this.now() - t.stopAt < this.opt.deadlineMs) { clearTimeout(p.retry); p.retry = setTimeout(() => this.auto(id), this.opt.retryMs); p.retry.unref?.(); } return; }
     if (g === 'ok') this.analyze(id, p, false);
@@ -216,4 +223,4 @@ class Tips {
   }
 }
 
-module.exports = { Tips, isCorrection, tooShortStart, manyTopics, similarity, findCluster, RULE_COPY, dayOf, MIN_TASK, MAX_TIPS };
+module.exports = { Tips, mostlyOwn, isCorrection, tooShortStart, manyTopics, similarity, findCluster, RULE_COPY, dayOf, MIN_TASK, MAX_TIPS };

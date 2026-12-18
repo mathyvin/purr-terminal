@@ -77,6 +77,8 @@ const REASON = /\b(?:because|since|so that|otherwise|why|reason|weil|damit|sonst
 function shoutingLines(text) {
   const l = proseLines(text); let n = 0; for (let i = 0; i < l.length; i++) if (SHOUT.test(l[i]) && !REASON.test(l[i]) && !REASON.test(l[i + 1] || '')) n++; return n;
 }
+/* An @name without a folder only counts as a file with an ending that instruction files really import: @anna.reist is a name on a platform, not a file */
+const IMPORT_ENDING = /\.(?:md|mdx|mdc|txt|json|jsonc|ya?ml|toml)$/i;
 const REF = /`([^`\s]{3,120})`/g, IMPORT = /(?:^|\s)@((?:\.{0,2}\/|~\/)?[\w.-]+(?:\/[\w.@-]+)*\.[A-Za-z0-9]{1,8})(?=$|[\s.,;:)])/gm;
 const PATH_LIKE = /^(?:\.{1,2}\/|~\/)?[\w.@-]+(?:\/[\w.@-]+)+\.[A-Za-z0-9]{1,8}$/, EXAMPLE = /\b(?:e\.g\.|z\. ?b\.|for example|zum beispiel|beispiel|example|such as)\b/i;
 /* Files that the text names: paths with a slash and an ending in backticks, and @imports. Lines that only give an example do not count. */
@@ -84,10 +86,25 @@ function referencedFiles(text) {
   const found = new Set(); for (const l of proseLines(text)) {
     if (EXAMPLE.test(l)) continue;
     for (const m of l.matchAll(REF)) if (found.size <= 300 && PATH_LIKE.test(m[1]) && !/^https?:/i.test(m[1])) found.add(m[1]);
-    for (const m of l.matchAll(IMPORT)) if (found.size <= 300) found.add(m[1]);
+    for (const m of l.matchAll(IMPORT)) if (found.size <= 300 && (m[1].includes('/') || IMPORT_ENDING.test(m[1]))) found.add(m[1]);
     if (found.size > 300) break;
   }
   return [...found];
+}
+/* Every file of a project as a path with slashes, for names that are written from a subfolder ("architektur/x.md" under a heading "docs/"). Bounded in number, depth and time.
+   complete: false means the limit came first, then nothing may be called missing because of this list. */
+const SKIP_DIRS = new Set(['.git', 'node_modules', '.next', '.nuxt', 'dist', 'build', 'out', 'target', '.venv', 'venv', '__pycache__', '.turbo', '.cache', 'coverage', '.vercel']);
+function projectFiles(root, { max = 60000, ms = 1500, now = Date.now } = {}) {
+  const files = [], end = now() + ms; let complete = true;
+  const walk = (dir, rel, depth) => {
+    let l; try { l = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    for (const e of l) {
+      if (files.length >= max || now() > end) { complete = false; return; }
+      if (e.isDirectory()) { if (depth < 14 && !SKIP_DIRS.has(e.name)) walk(path.join(dir, e.name), rel + e.name + '/', depth + 1); else if (depth >= 14) complete = false; }
+      else files.push((rel + e.name).toLowerCase());
+    }
+  };
+  walk(root, '', 0); return { files, complete };
 }
 const countLines = t => { const l = String(t).split(/\r?\n/); while (l.length && l[l.length - 1].trim() === '') l.pop(); return l.length; };
 /* Is `file` really inside `root`, also after following links? */
@@ -106,10 +123,11 @@ function checkInstructions({ project, home }) {
   const files = instructionFiles(project, home), facts = [], notes = [];
   if (!files.length) return { status: 'ok', facts: [fact('nofiles')], notes: [] };
   for (const f of files) facts.push(fact('file', { file: f.label, lines: countLines(f.text) }));
+  let listed = null; const somewhere = (root, r) => { listed ||= projectFiles(root); const want = r.replace(/^\.\//, '').toLowerCase(); if (want.startsWith('../')) return false; return !listed.complete || listed.files.some(x => x === want || x.endsWith('/' + want)); };
   for (const f of files) {
     const n = countLines(f.text); if (n > 200) notes.push(note('inst.long', 60, { file: f.label, n }, `Go through ${f.label} and propose how to bring it under 200 lines: move rarely needed parts into separate files that are imported with @path or into skills, and remove what is outdated. Keep every rule that has a reason. Show the proposal first and change nothing yet.`));
     const missing = referencedFiles(f.text).filter(r => { if (r.startsWith('~/')) return !!home && !fs.existsSync(path.join(home, r.slice(2))); if (!f.root) return false;
-      const places = [path.resolve(f.root, r), path.resolve(path.dirname(f.file), r)].filter(p => isInside(f.root, p)); return places.length > 0 && !places.some(p => fs.existsSync(p)); }); /* from the project or from the file itself; what lies outside is not looked at */
+      const places = [path.resolve(f.root, r), path.resolve(path.dirname(f.file), r)].filter(p => isInside(f.root, p)); return places.length > 0 && !places.some(p => fs.existsSync(p)) && !somewhere(f.root, r); }); /* from the project, from the file itself, or below any folder of the project (paths are often written from a subfolder); what lies outside is not looked at */
     if (missing.length) notes.push(note('inst.missing', 70, { file: f.label, n: missing.length, names: list(missing, 3) }, `${f.label} names files that do not exist: ${missing.slice(0, 8).join(', ')}. For each one, check whether it was renamed or removed and propose the corrected or removed reference. Change nothing yet.`));
     const seen = new Map(); for (const s of sentencesOf(f.text)) seen.set(s, (seen.get(s) || 0) + 1); const twice = [...seen.values()].filter(c => c > 1).length;
     if (twice) notes.push(note('inst.dupe', 40, { file: f.label, n: twice }, `${f.label} says some things twice. Find the repeated sentences, keep each once in the best place and show me the proposal before changing anything.`));
@@ -151,7 +169,8 @@ function checkSkills({ project, home }) {
   const own = all.filter(s => s.source !== 'plugin'), count = k => all.filter(s => s.source === k).length;
   facts.push(fact('skills', { project: count('project'), user: count('user'), plugin: count('plugin') }));
   const byName = new Map(); for (const s of own) (byName.get(s.name) || byName.set(s.name, []).get(s.name)).push(s);
-  const dupes = [...byName.entries()].filter(([, l]) => l.length > 1).map(([n]) => n);
+  const real = d => { try { return fs.realpathSync(d).toLowerCase(); } catch { return d.toLowerCase(); } }; /* a link to the same folder is the same skill, not a copy */
+  const dupes = [...byName.entries()].filter(([, l]) => new Set(l.map(s => real(s.dir))).size > 1).map(([n]) => n);
   if (dupes.length) notes.push(note('skill.dupe', 55, { n: dupes.length, names: list(dupes, 4) }, `These skill names exist in more than one place: ${dupes.slice(0, 8).join(', ')}. For each, compare the copies, tell me which one is current, and propose which to keep. Change nothing yet.`));
   const none = own.filter(s => !s.description); if (none.length) notes.push(note('skill.nodesc', 65, { n: none.length, names: list(none.map(s => s.id), 4) }, `These skills have no description: ${none.slice(0, 8).map(s => s.id).join(', ')}. For each, write a description of one or two sentences that says what it does and when to use it. Show the proposals first.`));
   const long = own.filter(s => s.inContext && s.description.length > LONG_DESCRIPTION); if (long.length) notes.push(note('skill.long', 50, { n: long.length, names: list(long.map(s => s.id), 4), chars: Math.max(...long.map(s => s.description.length)) }, `These skill descriptions are very long and stand in every session: ${long.slice(0, 8).map(s => s.id).join(', ')}. For each, shorten the description to what it does and when to use it, and move details into the skill body. Show the proposals first.`));
@@ -161,4 +180,4 @@ function checkSkills({ project, home }) {
   return done(facts, notes);
 }
 
-module.exports = { checkContext, checkUsageResult, checkInstructions, checkSkills, allSkills, instructionFiles, reallyInside, readLimited, referencedFiles, sentencesOf, shoutingLines, countLines, note, MAX_FILE, LONG_DESCRIPTION, TOTAL_CHARS };
+module.exports = { projectFiles, checkContext, checkUsageResult, checkInstructions, checkSkills, allSkills, instructionFiles, reallyInside, readLimited, referencedFiles, sentencesOf, shoutingLines, countLines, note, MAX_FILE, LONG_DESCRIPTION, TOTAL_CHARS };

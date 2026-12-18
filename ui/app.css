@@ -320,6 +320,8 @@ dialog::backdrop { background: rgb(0 0 0 / .5); }
 .observer-tabs { padding: 0 var(--sp4) var(--sp3); } .observer-tabs .seg { width: 100%; } .observer-tabs .seg button { flex: 1; height: 1.625rem; }
 .diagnosis { display: grid; gap: var(--sp2); } .tips .diagnosis h3 { margin: var(--sp3) 0 0; }
 .diag-project { font-weight: 500; overflow-wrap: anywhere; line-height: 1.45; }
+.diag-target { display: flex; flex-direction: column; gap: var(--sp1); }
+.diag-all { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp1) var(--sp2); } .diag-all-actions { display: flex; flex-wrap: wrap; gap: var(--sp1); }
 .tips .diag-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0; }
 .diag-item { display: grid; gap: var(--sp1); min-width: 0; padding: var(--sp1) 0 var(--sp2); } .diag-item + .diag-item { border-top: 1px solid var(--line); padding-top: var(--sp2); }
 .diag-check { align-items: flex-start; height: auto; padding-block: var(--sp1); } .diag-check .check-box { margin-top: .1875rem; }
