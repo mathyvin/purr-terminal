@@ -27,7 +27,8 @@ win:
   target: [{ target: nsis, arch: [x64] }]
   icon: assets/purr.ico
   artifactName: Purr-Setup-${version}.${ext}
-  files: ["!node_modules/node-pty/prebuilds/{darwin,linux,win32-arm64}*/**"]
+  # a list per system starts again with "everything", so what stays out is named here too
+  files: ["!node_modules/node-pty/prebuilds/{darwin,linux,win32-arm64}*/**", "!{test,tools,docs}/**", "!{README.md,electron-builder.yml,*.cmd}"]
 nsis:
   oneClick: true
   perMachine: false
@@ -45,4 +46,4 @@ mac:
   identity: "-"
   entitlements: assets/entitlements.mac.plist
   entitlementsInherit: assets/entitlements.mac.plist
-  files: ["!node_modules/node-pty/prebuilds/{win32,linux}*/**"]
+  files: ["!node_modules/node-pty/prebuilds/{win32,linux}*/**", "!{test,tools,docs}/**", "!{README.md,electron-builder.yml,*.cmd}"]
