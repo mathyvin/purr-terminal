@@ -108,7 +108,9 @@ If you are not a cat person, there are fourteen others. All of them are drawn pi
 
 ## Install
 
-There are no published releases yet. Until then you build the installer yourself, which takes a few minutes:
+**Windows:** download `Purr-Setup-<version>.exe` from the [releases](https://github.com/mathyvin/purr-terminal/releases) and start it. It is a preview, installs for your user only and needs no administrator rights.
+
+**macOS:** there is no download yet. You build the installer yourself, which takes a few minutes and works for Windows too:
 
 ```sh
 git clone https://github.com/mathyvin/purr-terminal.git
