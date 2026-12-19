@@ -121,6 +121,25 @@ await test('No default menu: Ctrl+W and Ctrl+R reach the terminal and do nothing
   await a.js('document.activeElement.blur(); 0'); await a.click('#topbar .count'); await a.press('w', 'C'); await a.press('r', 'C'); await a.wait(800);
   equal([await a.js('window.MARK'), await a.js('document.querySelector("#ask").open')], [1, false], 'the page stayed, nothing closed or reloaded'); await a.js('window.toPty=ORIG3; 0'); await a.js('TERM.w1.term.focus(); 0'); await a.press('c', 'C', 200);
 });
+await test('Shift+Enter and Ctrl+Enter: their own keys for a program that asks for extended keys, a plain Enter for the shell before and after', async () => {
+  await focusPane(a, 'w1'); await a.press('c', 'C', 200); await a.js('window.RECORDED=[]; window.ORIG4=toPty; window.toPty=(i,d)=>{RECORDED.push(d)}; 0');
+  const keys = async () => { await a.js('RECORDED.length=0; 0'); await a.press('Enter', 'S'); await a.press('Enter', 'C'); await a.press('Enter'); await a.wait(150); return a.js('RECORDED.slice()'); };
+  try {
+    equal(await keys(), ['\r', '\r', '\r'], 'shell before'); await a.js(`new Promise(ok => TERM.w1.term.write('\\x1b[?u', ok))`);
+    equal(await keys(), ['\x1b[13;2u', '\x1b[13;5u', '\r'], 'program with extended keys');
+  } finally { await a.js('window.toPty=ORIG4; 0'); }
+  await a.press('Enter'); await a.wait(900); await a.js('window.toPty=(i,d)=>{RECORDED.push(d)}; 0'); /* a real prompt of the shell */
+  try { equal(await keys(), ['\r', '\r', '\r'], 'shell after its next prompt'); } finally { await a.js('window.toPty=ORIG4; 0'); }
+});
+await test('Held Ctrl+X: its repeats do not reach a program with extended keys (they would cancel Ctrl+X Ctrl+S), a shell gets them', async () => {
+  await focusPane(a, 'w1'); await a.js('window.RECORDED=[]; window.ORIG5=toPty; window.toPty=(i,d)=>{RECORDED.push(d)}; 0');
+  const down = repeat => a.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'x', code: 'KeyX', windowsVirtualKeyCode: 88, modifiers: 2, autoRepeat: repeat });
+  const held = async () => { await a.js('RECORDED.length=0; 0'); await down(false); for (let i = 0; i < 3; i++) await down(true); await a.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'x', code: 'KeyX', windowsVirtualKeyCode: 88, modifiers: 2 }); await a.press('s', 'C'); await a.wait(150); return a.js('RECORDED.slice()'); };
+  try {
+    await a.js('TERM.w1.extendedKeys = false; 0'); equal(await held(), ['\x18', '\x18', '\x18', '\x18', '\x13'], 'shell');
+    await a.js('TERM.w1.extendedKeys = true; 0'); equal(await held(), ['\x18', '\x13'], 'program with extended keys');
+  } finally { await a.js('window.toPty=ORIG5; TERM.w1.extendedKeys = false; 0'); }
+});
 await test('The focus does not jump back if the user is somewhere else by now (A8)', async () => {
   await focusPane(a, 'w1'); await a.js(`window.NEU=openPane(${JSON.stringify(FOLDER2)}, 'terminal'); focusPane('w1'); 0`); await a.wait(2500);
   equal(await a.js(`active`) + '|' + await a.js(`!!document.activeElement.closest('.pane[data-id="w1"]')`), 'w1|true', 'focus'); const id = (await a.js('order')).at(-1); await a.js(`closePane('${id}', true); 0`); await a.wait(500);

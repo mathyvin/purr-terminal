@@ -32,6 +32,11 @@ await test('Typing guard: keys held back extend the quiet period', async () => {
   await focusPane(a, 'w1'); await a.type('echo X', 5); await post('PermissionRequest', B('v')); await a.wait(100); equal(await a.js('panes.w1.guard'), true, 'guard');
   for (let i = 0; i < 6; i++) await a.press('q', '', 300); await a.press('Enter'); await a.wait(200); check(!await there('Xqqqqqq'), 'Enter after 1.8 s of typing got through'); await clearLine();
 });
+await test('Typing guard: Ctrl+S is held back but does not extend the quiet period', async () => {
+  await post('Interrupt'); await a.wait(1500); await focusPane(a, 'w1'); await a.type('echo STASHX', 5); await post('PermissionRequest', B('cs')); const t0 = Date.now();
+  while (Date.now() - t0 < 900) await a.press('s', 'C', 100); check(!(await text(a, 'w1')).includes('i-search'), 'Ctrl+S got through while guarded'); equal(await a.js('panes.w1.guard'), true, 'hint');
+  await a.wait(Math.max(0, 1600 - (Date.now() - t0))); await a.press('Enter'); await a.wait(600); check(await there('STASHX'), 'Ctrl+S extended the quiet period'); await clearLine();
+});
 await test('Every approval blocks for at least 500 ms, even without typing before and without a hint (A3)', async () => {
   await focusPane(a, 'w1'); await a.type('echo RUHIG', 5); await clearLine(); await a.type('echo RUHIG2', 5); await a.wait(1500);
   await post('PermissionRequest', B('r')); await a.wait(60); equal(await a.js('panes.w1.guard'), false, 'no hint if nothing was typed'); await a.press('Enter', '', 5); await a.wait(200); check(!await there('RUHIG2'), 'Enter right after the approval got through'); equal(await a.js('panes.w1.guard'), true, 'hint as soon as something was held back');

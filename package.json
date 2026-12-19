@@ -1,7 +1,7 @@
 {
   "name": "purr-terminal",
   "productName": "Purr",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "description": "A quiet terminal for Claude Code and Codex that calls when it needs you",
   "main": "main.js",
   "private": true,

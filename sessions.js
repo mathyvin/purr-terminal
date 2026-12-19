@@ -14,6 +14,7 @@ const WIN = process.platform === 'win32';
 const INHERITED = /^(CLAUDECODE|CLAUDE_CODE_.*|CLAUDE_AGENT_SDK_.*|CLAUDE_PROJECT_DIR|CLAUDE_ENV_FILE|ELECTRON_RUN_AS_NODE|ELECTRON_NO_ATTACH_CONSOLE)$/i;
 const FLUSH_MS = 8, HIGH_WATER = 256 * 1024, LOW_WATER = 64 * 1024; /* back pressure: from HIGH_WATER unacknowledged characters on, the PTY is paused */
 const GUARD_MS = 1200, LOCK_MS = 500;
+const STASH = '\x13'; /* Ctrl+S, puts the draft aside in Claude Code */
 /* Complete replies of the terminal: device queries, cursor position, mode, focus, OSC and DCS. Everything else is user input. */
 const TERMINAL_REPLY = /^(\x1b\[(\?[\d;]*c|>[\d;]*c|\d+;\d+R|\?\d+;\d+\$y|[IO])|\x1bP[^\r\n\x1b]{0,200}\x1b\\|\x1b\][^\r\n\x07\x1b]{0,200}(\x07|\x1b\\))$/;
 
@@ -41,11 +42,11 @@ class Sessions {
   setGuard(id, e, on) { if (e.guard !== on) { e.guard = on; if (!on) this.hint(id, e, false); } }
   hint(id, e, on) { if (e.hint !== on) { e.hint = on; this.send('guard', id, on); } }
   /* All input to the PTY goes through here. While the guard is on, only replies of the terminal itself get through.
-     Keys that were held back extend the quiet period and are never sent later. */
+     Keys that were held back extend the quiet period and are never sent later. Ctrl+S is held back too, but does not extend it: it is no typing and answers nothing. */
   input(id, d, byUser) {
     const e = this.list.get(id); if (!e) return false; const now = Date.now();
     if (!byUser && !TERMINAL_REPLY.test(d)) byUser = true; /* only what looks like a complete reply counts as one */
-    if (e.guard && now - e.lastAttempt < GUARD_MS) { if (!byUser) { e.pty.write(d); return true; } e.lastAttempt = now; this.hint(id, e, true); return false; }
+    if (e.guard && now - e.lastAttempt < GUARD_MS) { if (!byUser) { e.pty.write(d); return true; } if (d !== STASH) e.lastAttempt = now; this.hint(id, e, true); return false; }
     if (e.guard) this.setGuard(id, e, false);
     if (byUser) { e.lastInput = now; if (/^(\r|[1-9]|\x1b)$/.test(d)) this.onAnswer?.(id); }
     e.pty.write(d); return true;

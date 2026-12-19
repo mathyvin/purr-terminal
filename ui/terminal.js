@@ -73,10 +73,12 @@ async function startTerm(id, opts = {}) {
   const fit = new FitAddon.FitAddon(); term.loadAddon(fit);
   const u = new Unicode11Addon.Unicode11Addon(); term.loadAddon(u); term.unicode.activeVersion = '11';
   term.open(host); nameTerminalField(id);
-  term.parser.registerOscHandler(7777, d => { onFolderReport(id, d); return true; }); /* folder of the shell, checked in the main process */
+  term.parser.registerOscHandler(7777, d => { t.extendedKeys = false; onFolderReport(id, d); return true; }); /* folder of the shell, checked in the main process */
   term.onTitleChange(title => onTitle(id, title)); /* the window title of Claude Code: the main process turns it into the topic of the window */
   try { const w = new WebglAddon.WebglAddon(); w.onContextLoss(() => w.dispose()); term.loadAddon(w); } catch {} /* falls back to the DOM renderer */
-  const t = TERM[id] = { term, fit, focusOnly: false, started: false, stuck: null, timer: null };
+  const t = TERM[id] = { term, fit, focusOnly: false, started: false, stuck: null, timer: null, extendedKeys: false };
+  /* Claude Code asks with CSI ? u whether the terminal knows extended keys: whoever asks can read them. It counts until the shell is back at its prompt (OSC 7777). The question itself stays unanswered. */
+  term.parser.registerCsiHandler({ prefix: '?', final: 'u' }, () => { t.extendedKeys = true; return true; });
   /* Bundled resize, about 50 ms */
   new ResizeObserver(() => fitSoon(id)).observe(host);
   term.onResize(({ cols, rows }) => { if (t.started) bridge.resize(id, cols, rows); });
@@ -118,6 +120,10 @@ function keyFilter(id, e) {
     const ctrl = e.ctrlKey && !e.altKey && !e.metaKey, k = e.key.toLowerCase();
     if (ctrl && k === 'c' && t.term.hasSelection()) { bridge.copy(t.term.getSelection()); t.term.clearSelection(); return false; }
     if (ctrl && k === 'v') { e.preventDefault(); bridge.clipboard().then(x => pasteText(id, x)); return false; } /* no ^V into the shell */
+    /* Ctrl+X starts a key sequence in Claude Code (Ctrl+X Ctrl+S: send now). Held a little too long, its repeats would cancel the sequence again. */
+    if (ctrl && !e.shiftKey && k === 'x' && e.repeat && t.extendedKeys) { e.preventDefault(); return false; }
+    /* Shift+Enter (new line) and Ctrl+Enter (send now) would both arrive as a plain Enter. Only for a program that can read them, a shell keeps its Enter. */
+    if (e.key === 'Enter' && t.extendedKeys && !e.isComposing && !e.altKey && !e.metaKey && e.shiftKey !== e.ctrlKey) { e.preventDefault(); toPty(id, e.shiftKey ? '\x1b[13;2u' : '\x1b[13;5u'); return false; }
   }
   return true;
 }
