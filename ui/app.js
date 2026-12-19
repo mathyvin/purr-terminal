@@ -57,7 +57,7 @@ async function start() {
     order = ok; tree = z.tree && isValidTree(z.tree, ok) && ids(z.tree).length === ok.length ? z.tree : ok.length ? buildLayout('grid', ok, ok[0], 1200, 800) : null; layout = z.layout || null;
     active = ok.includes(z.active) ? z.active : ok[0] || null;
   }
-  order.forEach(buildPane); order.forEach(id => ensureIcon(panes[id].project)); applySettings(); loading = false; arrange(true); tipsStart(); if (!setupDone) openSetup();
+  order.forEach(buildPane); order.forEach(id => ensureIcon(panes[id].project)); applySettings(); loading = false; arrange(true); tipsStart(); refreshClosed(); if (!setupDone) openSetup();
   await nextFrame(); arrange(true);
   /* Each start is guarded on its own: a closed or faulty pane does not hold up the others */
   /* A Claude or Codex window with a remembered session does not start by itself: it waits for a click (resume.js, the main process keeps the id) */

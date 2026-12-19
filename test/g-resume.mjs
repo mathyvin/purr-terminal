@@ -39,6 +39,16 @@ await test('Saved entries are checked again on loading (foreign file): bad id, k
   const saved = []; const m = new R.SessionMemory({ load: () => ({ v: 1, panes: { w1: ok, 'w2; x': ok, w3: { ...ok, session: 'bad id' }, w4: { ...ok, mode: 'free' } } }), save: o => saved.push(o) });
   equal([m.get('w1')?.session, m.get('w2; x'), m.get('w3'), Object.keys(m.get('w4'))], [U[0], null, null, ['kind', 'session', 'folder', 'at']], 'loaded'); m.note('w5', 'claude', 'a b', FOLDER); m.note('w5', 'terminal', U[0], FOLDER); equal(m.get('w5'), null, 'bad notes dropped');
 });
+await test('Closed windows: the session moves to the closed ones, newest first, at most ten, checked on loading, the topic is never saved', () => {
+  const now = Date.now(), id = n => U[0].slice(0, -2) + String(n).padStart(2, '0'); let saved = null; const m = new R.SessionMemory({ load: () => null, save: o => { saved = JSON.parse(JSON.stringify(o)); } });
+  for (let i = 1; i <= 12; i++) { m.note('w' + i, 'claude', id(i), FOLDER); m.close('w' + i, { label: i === 12 ? 'Own name' : '', topic: 'TOPIC' + i }); }
+  equal(m.closed.map(e => e.session), [12, 11, 10, 9, 8, 7, 6, 5, 4, 3].map(id), 'newest first, ten'); equal([m.closed[0].label, m.closed[0].topic, saved.closed[0].label], ['Own name', 'TOPIC12', 'Own name'], 'names'); check(!JSON.stringify(saved).includes('TOPIC'), 'the topic was saved');
+  m.close('w99', {}); equal(m.closed.length, 10, 'a window without a session adds nothing'); m.note('w20', 'claude', id(12), FOLDER); check(!m.closed.some(e => e.session === id(12)), 'open again elsewhere: no longer offered');
+  m.note('w21', 'claude', id(12), FOLDER); m.close('w21', {}); check(!m.closed.some(e => e.session === id(12)), 'still open in another window: not offered');
+  const k = m.closed[0].key; m.reopened('w30', k); equal([m.get('w30').session, m.closedEntry(k)], [id(11), null], 'reopened');
+  const good = { kind: 'codex', session: U[1], folder: FOLDER, at: now - 5 }, l = new R.SessionMemory({ load: () => ({ v: 1, panes: {}, closed: [{ ...good, session: 'x; calc' }, { ...good, kind: 'terminal' }, { ...good, label: 'a\nb', topic: 'T', mode: 'free' }, good, { ...good, session: U[2], label: 'Name' }] }), save: () => {} });
+  equal(l.closed.map(e => [e.session, e.label, e.topic, e.mode]), [[U[1], '', '', undefined], [U[2], 'Name', '', undefined]], 'loaded');
+});
 await test('Hook server: only a UUID is handed on as a session, only a known permission_mode word is shown, SessionEnd clears it', async () => {
   const hs = new HookServer(ROOT + '/hk', () => {}); await hs.start(); hs.register('w1', FOLDER, 'claude'); const got = []; hs.onSession = (id, s) => got.push(s);
   const post = (ev, body) => fetch(`${hs.base}/h/w1/${ev}`, { method: 'POST', headers: { 'X-Terminal-Token': hs.tokenOf('w1') }, body: JSON.stringify(body) });
@@ -131,7 +141,21 @@ await test('The interface cannot slip anything into the command: unknown session
 });
 
 /* ---------- the dialog ---------- */
-await a.js("['w2','w3','w4','w5'].forEach(id=>closePane(id,true)); 0"); await a.wait(800); await a.js("focusPane('w1')");
+await a.js("panes.w2.label='My window'; panes.w3.topic='Export invoices'; 0");
+for (const id of ['w4', 'w5', 'w2', 'w3']) { await a.js(`closePane('${id}', true); 0`); await a.wait(500); } await a.js("focusPane('w1')");
+await test('Recently closed: dialog and palette offer the chats of closed windows, the interface never sees the session id', async () => {
+  check(await until(a, () => a.js('closedChats.length === 2'), 5000), 'two: ' + await a.js('JSON.stringify(closedChats)')); const raw = await a.js('bridge.closedList().then(JSON.stringify)'); check(!U.some(u => raw.includes(u)), 'an id reached the interface');
+  await a.js('openNewDialog(active); 0'); await a.wait(300); const t = await a.js(`[...document.querySelectorAll('#newDialog [data-closed]')].map(b => b.innerText)`); check(t.length === 2 && t[0].includes('Export invoices') && t[1].includes('My window'), 'newest first, with names: ' + JSON.stringify(t)); await a.screenshot(ROOT + '/closed.png');
+  await a.js(`document.querySelector('#newDialog').close(); openPalette(); 0`); await a.wait(200); await a.type('invoices'); await a.wait(200); equal(await a.js(`document.querySelectorAll('#hits .item').length`), 1, 'found in the palette'); await a.js(`document.querySelector('#palette').close(); 0`);
+  const disk = readFileSync(DATA + '/resume.json', 'utf8'); check(disk.includes('My window') && !disk.includes('Export invoices'), 'own name saved, topic not');
+});
+await test('Recently closed: a click continues exactly this session and brings the name back, Ctrl+Shift+T takes the newest, then nothing is left', async () => {
+  let n = codexCalls().length; await a.js('openNewDialog(active); 0'); await a.wait(300); await a.click('#newDialog [data-closed] + [data-closed]'); check(await until(a, () => codexCalls().length > n, 15000), 'started'); equal(codexCalls().at(-1).argv, [...hooksFlat, 'resume', U[1]], 'the chosen one'); equal(await a.js('panes[active].label'), 'My window', 'name');
+  check(await until(a, () => a.js('closedChats.length === 1 && !reopening'), 8000), 'one left'); n = codexCalls().length; await a.js('focusTerminal(active); 0'); await a.press('t', 'CS'); check(await until(a, () => codexCalls().length > n, 15000), 'started by key'); equal(codexCalls().at(-1).argv.slice(-2), ['resume', U[2]], 'the newest');
+  check(await until(a, () => a.js('closedChats.length === 0 && !reopening'), 8000), 'none left'); const o = await a.js('order.length'); await a.press('t', 'CS'); await a.wait(600); equal(await a.js('order.length'), o, 'nothing opens');
+  n = codexCalls().length; equal(await a.js(`bridge.start(${JSON.stringify({ id: 'w90', kind: 'codex', folder: FOLDER, cols: 80, rows: 24, closed: 1 })}).then(r => [r.ok, r.gone])`), [false, true], 'a used key starts nothing'); await a.wait(500); equal(codexCalls().length, n, 'no start');
+  await a.js(`order.filter(id => id !== 'w1').forEach(id => closePane(id, true)); 0`); await a.wait(800); await a.js("focusPane('w1')");
+});
 const dlg = () => a.js(`(()=>{const d=document.querySelector('#newDialog');return {open:d.open,modes:[...d.querySelectorAll('[data-approval]')].map(b=>b.innerText+(b.getAttribute('aria-pressed')==='true'?'*':'')),hint:d.querySelector('.mode-hint')?.innerText||'',kinds:[...d.querySelectorAll('[data-kind]')].map(b=>b.innerText+(b.getAttribute('aria-pressed')==='true'?'*':''))}})()`);
 const openDlg = async () => { await a.js('document.querySelector("#newDialog").open&&document.querySelector("#newDialog").close(); openNewDialog(active)'); await a.wait(300); };
 await test('Dialog: the approvals row, Normal preselected, one sentence per choice, the last one warns; Codex has two, Terminal none', async () => {

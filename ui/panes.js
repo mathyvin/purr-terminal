@@ -136,23 +136,35 @@ function splitSpot(target, dir) {
   for (const [i, q] of bySize) { const d = q.w >= q.h * 1.3 ? 'x' : 'y'; if (fits(q, d)) return { id: i, dir: d }; if (fits(q, d === 'x' ? 'y' : 'x')) return { id: i, dir: d === 'x' ? 'y' : 'x' }; }
   return null;
 }
-async function openPane(folder, kind, target = null, dir = null, id = 'w' + (counter + 1), before = false, mode = 'normal', signIn = '') {
+async function openPane(folder, kind, target = null, dir = null, id = 'w' + (counter + 1), before = false, mode = 'normal', signIn = '', closed = null) {
   let spot = null; if (tree) { spot = splitSpot(target, dir); if (!spot) { toast(tx('pane.noRoom')); return null; } }
   counter++; if (!signIn) rememberFolder(folder); rememberLayout(); ensureIcon(folder);
-  panes[id] = { id, folder, project: folder, kind, name: projectName(folder), icon: iconOfProject(folder), label: '', topic: '', state: kind === 'codex' ? 'unknown' : 'ready', since: Date.now(), agents: 0, branch: '', model: '', context: null, changes: null, alive: true };
+  panes[id] = { id, folder, project: folder, kind, name: projectName(folder), icon: iconOfProject(folder), label: closed?.label || '', topic: '', state: kind === 'codex' ? 'unknown' : 'ready', since: Date.now(), agents: 0, branch: '', model: '', context: null, changes: null, alive: true };
   order.push(id); maximized = null;
   if (!tree) tree = leaf(id); else tree = replaceNode(tree, spot.id, n => before ? split(spot.dir, leaf(id), n) : split(spot.dir, n, leaf(id)));
   layout = null; active = id; buildPane(id); renderAll(); save(); await nextFrame(); arrange(true);
-  if (await startTerm(id, { mode, signIn }) && panes[id]) { loadBranch(id); if (active === id && !$('dialog[open]')) focusTerminal(id); } return id;
+  if (await startTerm(id, { mode, signIn, closed: closed?.key }) && panes[id]) { loadBranch(id); if (active === id && !$('dialog[open]')) focusTerminal(id); } return id;
 }
 const splitPane = (id, dir) => panes[id] && openPane(panes[id].folder, panes[id].kind, id, dir);
 async function closePane(id, force) {
   const f = panes[id]; if (!f) return;
   if (!force && f.alive !== false && (await bridge.isRunning(id)) !== false) { if (!await ask({ title: tx('pane.close.title', { name: `${f.name}${topicOf(f) ? ` (${topicOf(f)})` : ''}` }), text: f.kind === 'claude' ? tx('pane.close.claude') : f.kind === 'codex' ? tx('codex.close') : tx('pane.close.shell'), yes: tx('common.close'), no: tx('common.cancel') })) return focusTerminal(id); }
-  rememberLayout(); bridge.end(id); TERM[id]?.term.dispose(); delete TERM[id];
+  rememberLayout(); bridge.end(id, { label: f.label, topic: f.topic }).then(refreshClosed, () => {}); TERM[id]?.term.dispose(); delete TERM[id];
   tree = replaceNode(tree, id, () => null); order = order.filter(x => x !== id); layout = null; if (maximized === id) maximized = null;
   el[id]?.remove(); delete el[id]; delete panes[id]; clearTimeout(animations[id]);
   if (active === id) active = ids(tree)[0] || null; renderAll(); save(); if (active) focusTerminal(active);
+}
+/* The chats of windows that were closed, newest first (resume.js). The list is kept here, so that dialog and palette show it at once. */
+let closedChats = [], reopening = false;
+async function refreshClosed() { const l = await bridge.closedList().catch(() => null); if (Array.isArray(l)) closedChats = l; }
+const closedName = c => c.label || c.topic || projectName(c.folder);
+const closedInfo = c => [...(c.label || c.topic ? [projectName(c.folder)] : []), tx('kind.' + c.kind), pastText(c.at / 1000)].join(' · ');
+async function reopenClosed(key, z = {}) {
+  if (reopening) return; reopening = true;
+  try {
+    await refreshClosed(); const c = key === undefined ? closedChats[0] : closedChats.find(x => x.key === key); if (!c) return toast(tx('closed.none'));
+    await openPane(c.folder, c.kind, z.id && panes[z.id] ? z.id : active, z.dir, undefined, z.before, 'normal', '', c); await refreshClosed();
+  } finally { reopening = false; }
 }
 function focusTerminal(id) { if (id && panes[id]?.offer) { el[id]?.querySelector('.offer .btn.main')?.focus(); return; } if (id && TERM[id]) TERM[id].term.focus(); }
 function focusPane(id) { if (!panes[id]) return; if (maximized && maximized !== id) maximized = id; active = id; maximized ? renderAll() : renderActive(); focusTerminal(id); save(); }

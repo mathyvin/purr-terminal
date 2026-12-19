@@ -139,20 +139,26 @@ function registerBridge() {
     if (o.signIn !== undefined) { /* the sign-in window of the setup: a plain terminal that starts exactly one fixed command (setup.js), nothing from the interface but the name of the program */
       if (o.kind !== 'terminal' || !Setup.isProvider(o.signIn)) return { ok: false, error: 'invalid' }; launch = Setup.signInArgs(o.signIn); shellKind = o.signIn;
     } else if (o.kind !== 'terminal') {
-      if (o.resume === true) {
+      if (o.closed !== undefined) { /* a window that was closed before: the interface names only the key */
+        await Promise.race([Promise.all(sessions.ending), new Promise(ok => setTimeout(ok, 5000))]); if (sessions.has(o.id)) return { ok: false, error: 'running' }; /* the old program may still be writing its session */
+        const e = memory.closedEntry(o.closed); if (!e || e.kind !== o.kind || !resumable(e)) return { ok: false, gone: true, error: 'sessionGone' };
+        folder = e.folder; launch = launchArgs({ kind: o.kind, session: e.session });
+      } else if (o.resume === true) {
         const e = memory.get(o.id); if (!e || e.kind !== o.kind || !resumable(e)) return { ok: false, gone: true, error: 'sessionGone' };
         folder = e.folder; launch = launchArgs({ kind: o.kind, session: e.session });
       } else launch = launchArgs({ kind: o.kind, mode: o.mode });
     }
     bumpSeq(o.id); const file = hooks.register(o.id, folder, o.kind), r = sessions.start(o.id, { ...o, kind: shellKind, folder, launch, language: checkLanguage(o.language) }, hooks, file);
-    if (!r.ok) hooks.remove(o.id); else { if (o.fresh === true && o.kind !== 'terminal') memory.forget(o.id); /* only now: a start that failed must not cost the old session */ r.folder = folder; folderOf.set(o.id, folder); kindOf.set(o.id, o.kind); cwds.set(o.id, folder); rules?.touch(); }
+    if (!r.ok) hooks.remove(o.id); else { if (o.fresh === true && o.kind !== 'terminal') memory.forget(o.id); /* only now: a start that failed must not cost the old session */ if (o.closed !== undefined && o.kind !== 'terminal') memory.reopened(o.id, o.closed); r.folder = folder; folderOf.set(o.id, folder); kindOf.set(o.id, o.kind); cwds.set(o.id, folder); rules?.touch(); }
     return r;
   });
   /* The interface tells its language at the start and whenever it changes */
   handle('setLanguage', l => { uiLanguage = checkLanguage(l); tips?.setLanguage(uiLanguage); diagnosis?.setLanguage(uiLanguage); return uiLanguage; });
   handle('write', (id, d, byUser) => { if (isId(id) && typeof d === 'string' && d.length <= 1 << 20 && typeof byUser === 'boolean') { if (byUser && tips?.enabled) typedAt.set(id, Date.now()); sessions.input(id, d, byUser); } });
   handle('resize', (id, c, r) => { if (isId(id) && isInt(c, 1, 1000) && isInt(r, 1, 500)) sessions.resize(id, c, r); });
-  handle('end', id => { if (!isId(id)) return; hooks.remove(id); forget(id); memory.forget(id); sessions.end(id); }); /* the window is closed on purpose: its last session is forgotten too */
+  handle('end', (id, names) => { if (!isId(id)) return; hooks.remove(id); forget(id); const name = v => typeof v === 'string' && v.length <= 400 ? cleanLabel(v) : ''; memory.close(id, { label: name(names?.label), topic: name(names?.topic) }); sessions.end(id); }); /* the window is closed on purpose: its session moves to the closed ones */
+  /* The windows closed last, newest first, only those whose session is still there. Never the id. */
+  handle('closedList', () => memory.closed.filter(resumable).map(({ key, kind, folder, at, label, topic }) => ({ key, kind, folder, at, label, topic })));
   /* After a restart: is there a session to continue for this window? Only the time and whether it is still there go back, never the id. */
   handle('resumeOffer', (id, kind) => { if (!isId(id) || (kind !== 'claude' && kind !== 'codex') || sessions.has(id)) return null; const e = memory.get(id); return e && e.kind === kind ? { at: e.at, gone: !resumable(e) } : null; });
   /* The folder the shell reports, after checking the key. Answer: { folder, project } or null (invalid or outdated). A folder other than the last one raises the pane's number. */

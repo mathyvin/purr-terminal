@@ -10,6 +10,7 @@ const COMMANDS = {
   splitUp: { get label() { return tx('cmd.splitUp'); }, icon: 'square-split-vertical', keys: 'A C ArrowUp', macKeys: 'C K ArrowUp', run: () => active && openNewDialog(active, 'y', true), available: () => active },
   maximize: { get label() { return tx('cmd.maximize'); }, icon: 'maximize-2', keys: 'C S Enter', run: () => toggleMaximize(), available: () => active },
   close: { get label() { return tx('cmd.close'); }, icon: 'x', keys: 'C S x', macKeys: ['C w', 'C S x'], run: () => active && closePane(active), available: () => active },
+  reopen: { get label() { return tx('closed.command'); }, icon: 'history', keys: 'C S t', run: () => reopenClosed() },
   previous: { get label() { return tx('cmd.previous'); }, icon: 'arrow-left', macKeys: 'C [', run: () => cyclePane(-1), available: () => order.length > 1 },
   next: { get label() { return tx('cmd.next'); }, icon: 'arrow-right', macKeys: 'C ]', run: () => cyclePane(1), available: () => order.length > 1 },
   fontLarger: { get label() { return tx('cmd.fontLarger'); }, icon: 'plus', keys: ['C =', 'C +', 'C S +'], run: () => stepFont(1) },
@@ -104,6 +105,7 @@ function renderNewDialog() {
     <div class="item"><span>${esc(tx('kind.type'))}</span><div class="seg" role="group">${[['claude', tx('kind.claude')], ['codex', tx('kind.codex')], ['terminal', tx('kind.terminal')]].map(([k, t]) => { const off = k === 'codex' && newAvailable.codex === false; return `<button data-kind="${k}" aria-pressed="${newKind === k}"${off ? ` disabled data-tip="${esc(tx('new.kind.missing', { name: t }))}"` : ''}>${t}</button>`; }).join('')}</div></div>
     ${modeRowHtml()}
     ${f ? `<h3>${esc(tx('new.same'))}</h3><button class="item" data-same data-folder="${esc(f.folder)}" data-tip="${esc(f.folder)}">${pixelIcon(newTarget.id)}<span>${esc(f.name)}</span><kbd>${esc(f.folder.length > 38 ? '…' + f.folder.slice(-36) : f.folder)}</kbd></button>` : ''}
+    ${closedChats.length ? `<h3>${esc(tx('closed.title'))}</h3>${closedChats.slice(0, 5).map(c => `<button class="item" data-closed="${c.key}" data-tip="${esc(c.folder)}">${ic('history')}<span>${esc(closedName(c))}</span><kbd>${esc(closedInfo(c))}</kbd></button>`).join('')}` : ''}
     <h3>${esc(tx('new.other'))}</h3>${others.map(o => `<button class="item" data-folder="${esc(o)}" data-tip="${esc(o)}">${ic('folder')}<span>${esc(projectName(o))}</span><kbd>${esc(o.length > 38 ? '…' + o.slice(-36) : o)}</kbd></button>`).join('')}
     <div class="suggested" aria-live="polite">${suggestedHtml()}</div>
     <div class="dialog-foot"><button class="btn" data-cmd="choose">${ic('folder', 'sm')}${esc(tx('new.choose'))}</button></div>`;
@@ -118,12 +120,13 @@ $('#newDialog').addEventListener('click', async e => {
   if (e.target === $('#newDialog') || q('[data-cmd="close"]')) return $('#newDialog').close();
   if (x = q('[data-kind]')) { newKind = x.dataset.kind; newMode = 'normal'; renderNewDialog(); return $(`#newDialog [data-kind="${newKind}"]`).focus(); }
   if (x = q('[data-approval]')) { if (NEW_MODES[newKind]?.includes(x.dataset.approval)) newMode = x.dataset.approval; renderNewDialog(); return $(`#newDialog [data-approval="${newMode}"]`)?.focus(); }
+  if (x = q('[data-closed]')) { const z = newTarget; $('#newDialog').close(); return reopenClosed(+x.dataset.closed, z); }
   if (x = q('[data-folder]')) return openWith(x.dataset.folder);
   if (q('[data-cmd="choose"]')) { const kind = newKind, z = newTarget, md = newMode, o = await bridge.chooseFolder(); if (o) openWith(o, kind, z, md); }
 });
 /* Arrow keys choose, Enter takes. The Enter is consumed here so that no key press reaches the terminal. */
 $('#newDialog').addEventListener('keydown', e => {
-  const l = $$('#newDialog [data-folder], #newDialog [data-cmd="choose"]'), i = l.indexOf(document.activeElement), d = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+  const l = $$('#newDialog [data-folder], #newDialog [data-closed], #newDialog [data-cmd="choose"]'), i = l.indexOf(document.activeElement), d = { ArrowDown: 1, ArrowUp: -1 }[e.key];
   if (d) { e.preventDefault(); if (l.length) l[i < 0 ? (d > 0 ? 0 : l.length - 1) : (i + d + l.length) % l.length].focus(); } /* without a selection, arrow up jumps to the last entry */
   else if (e.key === 'Enter' && e.target.matches('button')) { e.preventDefault(); e.stopPropagation(); e.target.click(); }
 });
@@ -143,7 +146,8 @@ function search(q) {
   const s = [...waitingPanes(), ...order.filter(id => panes[id].state !== 'waiting')].filter(id => matches(panes[id].name + ' ' + topicOf(panes[id]) + ' ' + stateText(panes[id]))).map(id => ({ group: tx('palette.terminals'), html: `${pixelIcon(id)}<span>${esc(panes[id].name)}${topicOf(panes[id]) ? `<span class="topic">${esc(topicOf(panes[id]))}</span>` : ''}</span>${glyph(panes[id].state)}<kbd class="num">${esc(stateText(panes[id]))}</kbd>`, run: () => focusPane(id) }));
   const b = Object.entries(COMMANDS).filter(([, x]) => !x.silent && (!x.available || x.available()) && matches(x.label)).map(([k, x]) => ({ group: tx('palette.commands'), html: `${ic(x.icon)}<span>${esc(x.label)}</span><kbd>${keysLabel(k)}</kbd>`, run: x.run }));
   const p = profiles.filter(x => matches(tx('palette.profile') + ' ' + x.name)).map(x => ({ group: tx('palette.profiles'), html: `${ic('layout-panel-left')}<span>${esc(x.name)}</span><kbd>${esc(tx('palette.layout'))}</kbd>`, run: () => loadProfile(x.name) }));
-  hits = [...s, ...p, ...b]; let g = '';
+  const c = closedChats.filter(x => matches(tx('closed.title') + ' ' + closedName(x) + ' ' + closedInfo(x))).map(x => ({ group: tx('closed.title'), html: `${ic('history')}<span>${esc(closedName(x))}</span><kbd>${esc(closedInfo(x))}</kbd>`, run: () => reopenClosed(x.key) }));
+  hits = [...s, ...(w.length ? c : c.slice(0, 5)), ...p, ...b]; let g = '';
   $('#hits').innerHTML = hits.map((t, i) => `${t.group !== g ? `<h3>${g = t.group}</h3>` : ''}<button class="item" role="option" tabindex="-1" data-index="${i}" aria-selected="${i === selected}">${t.html}</button>`).join('') || `<p class="empty">${esc(tx('palette.none'))}</p>`;
   drawIcons(); $('#hits [aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
 }

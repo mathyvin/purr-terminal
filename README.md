@@ -80,6 +80,8 @@ Everything that was found can be copied at once or put into the input of the win
 
 After a restart nothing starts by itself. Each window offers to continue its last session or to start fresh.
 
+Closed a window too early? `Ctrl` `Shift` `T` brings the chat back, like a tab in a browser. The last ones are also listed when you open a new terminal.
+
 <p align="center"><img src="docs/images/continue.png" alt="A window after a restart with the buttons Continue the last session and Start fresh" width="620"></p>
 
 ### See what changed
@@ -149,6 +151,7 @@ On macOS use Cmd in place of Ctrl.
 | `Ctrl` `Alt` `←` `→` `↑` `↓` | Split in that direction |
 | `Ctrl` `Shift` `Enter` | Maximize or restore |
 | `Ctrl` `Shift` `X` | Close terminal |
+| `Ctrl` `Shift` `T` | Reopen the last closed chat |
 | `Ctrl` `Shift` `L` | Observer |
 | `Ctrl` `Shift` `B` | Show or hide the sidebar |
 | `Ctrl` `Shift` `F` | Focus mode |

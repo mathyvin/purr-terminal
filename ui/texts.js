@@ -139,6 +139,7 @@ const TEXTS = {
   'resume.when': { en: 'Last used {time}', de: 'Zuletzt benutzt {time}' }, 'resume.note': { en: 'Only the program is started. Nothing is sent and no approval is answered.', de: 'Es wird nur das Programm gestartet. Es wird nichts gesendet und keine Freigabe beantwortet.' },
   'resume.gone': { en: 'The last session no longer exists. It may have been cleaned up.', de: 'Die letzte Sitzung gibt es nicht mehr. Vielleicht wurde sie aufgeräumt.' },
   'resume.all': { en: 'Continue all', de: 'Alle fortsetzen' }, 'resume.state': { en: 'Not started', de: 'Nicht gestartet' },
+  'closed.title': { en: 'Recently closed', de: 'Zuletzt geschlossen' }, 'closed.command': { en: 'Reopen the last closed chat', de: 'Zuletzt geschlossenen Chat wieder öffnen' }, 'closed.none': { en: 'No closed chat to reopen', de: 'Kein geschlossener Chat zum Öffnen da' },
   'resume.command.all': { en: 'Continue all last sessions', de: 'Alle letzten Sitzungen fortsetzen' }, 'resume.command': { en: 'Continue the last session of this window', de: 'Letzte Sitzung dieses Fensters fortsetzen' },
   'mode.title': { en: 'Approvals', de: 'Freigaben' },
   'mode.normal': { en: 'Normal', de: 'Normal' }, 'mode.edits': { en: 'Edits allowed', de: 'Änderungen erlaubt' }, 'mode.auto': { en: 'Checked automatically', de: 'Automatisch geprüft' }, 'mode.free': { en: 'Never asks', de: 'Ohne Nachfragen' },
