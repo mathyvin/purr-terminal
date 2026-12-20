@@ -67,12 +67,12 @@ function tipsStatus() {
   return parts;
 }
 function tipItem(t) {
-  const f = panes[t.paneId], title = t.title || tx(`tip.${t.kind}.title`, { name: t.skill?.id, ...t.params }), sentence = t.sentence || tx(`tip.${t.kind}.sentence`, t.params || {}), open = tipsOpen.has(t.id), foldable = t.kind !== 'skill' && (t.kind !== 'newskill' || t.draft === 'done'), id = esc(t.id);
+  const f = panes[t.paneId], title = t.title || tx(`tip.${t.kind}.title`, { name: t.skill?.id, ...t.params }), sentence = t.sentence || tx(`tip.${t.kind}.sentence`, t.params || {}), open = tipsOpen.has(t.id), library = t.kind === 'library', foldable = t.kind !== 'skill' && !library && (t.kind !== 'newskill' || t.draft === 'done'), id = esc(t.id);
   const button = (act, text, extra = '') => `<button class="btn quiet" data-tips="${act}" data-tip-id="${id}" data-fk="${act}:${id}" ${extra}>${text}</button>`;
-  const actions = t.kind === 'skill' ? `${button('copy-call', tx('tips.copyCall'))}${button('mute', tx('tips.mute'))}`
+  const actions = library || t.kind === 'skill' ? `${button(library ? 'copy' : 'copy-call', tx(library ? 'tips.copyInstall' : 'tips.copyCall'))}${button('mute', tx('tips.mute'))}`
     : t.kind === 'newskill' ? (t.draft === 'done' ? button('copy', tx('tips.copy')) : t.draft === 'running' ? button('draft', tx('tips.drafting'), 'disabled') : button('draft', tx(t.draft === 'failed' ? 'tips.draftRetry' : 'tips.draft')))
     : button('copy', tx('tips.copy'));
-  const body = (foldable ? open : true) ? `<div class="advice-body">${foldable ? `<pre class="advice-text">${esc(t.text)}</pre>${t.kind === 'prompt' && /\[[^\]\n]{2,80}\]/.test(t.text) ? `<p class="advice-meta">${esc(tx('tips.brackets'))}</p>` : ''}` : t.kind === 'newskill' && t.draft === 'failed' ? `<p class="advice-meta">${esc(tx('tips.draftFailed'))}</p>` : ''}<div class="advice-actions">${actions}${button('dismiss', tx('tips.dismiss'))}</div></div>` : '';
+  const body = (foldable ? open : true) ? `<div class="advice-body">${library ? `<p class="advice-meta">${esc(tx('tip.library.maker', { maker: t.skill.maker }))}</p><pre class="advice-text">${esc(t.text)}</pre><p class="advice-meta">${esc(tx('tip.library.how.' + (t.skill.program === 'codex' ? 'codex' : 'claude'), { name: t.skill.id }))}</p>` : ''}${foldable ? `<pre class="advice-text">${esc(t.text)}</pre>${t.kind === 'prompt' && /\[[^\]\n]{2,80}\]/.test(t.text) ? `<p class="advice-meta">${esc(tx('tips.brackets'))}</p>` : ''}` : t.kind === 'newskill' && t.draft === 'failed' ? `<p class="advice-meta">${esc(tx('tips.draftFailed'))}</p>` : ''}<div class="advice-actions">${actions}${button('dismiss', tx('tips.dismiss'))}</div></div>` : '';
   return `<li class="advice-item${t.read ? '' : ' unread'}${t.stale ? ' stale' : ''}"><button class="where" data-goto="${esc(t.paneId)}">${pixelIcon(t.paneId)}<span>${esc(f.name)}</span>${t.stale ? `<em>${esc(tx('tips.older'))}</em>` : ''}</button>
     <button class="advice-title" data-tips="open" data-tip-id="${id}" data-fk="open:${id}" ${foldable ? `aria-expanded="${open}"` : ''}><span>${esc(title)}</span>${foldable ? ic('chevron-down', 'sm') : ''}</button><p class="advice-sentence">${esc(sentence)}</p>${body}</li>`;
 }
@@ -92,7 +92,7 @@ async function tipsAct(act, id, button) {
   if (act === 'toggle') return tipsToggle();
   if (act === 'analyze') { const r = await bridge.tipsAction('analyze', active); if (r?.status === 'none') toast(tx('tips.noTask')); else if (r?.status === 'busy') toast(tx('tips.running')); else if (r?.status === 'bad') toast(tx('tips.bad')); return; }
   if (!t) return;
-  if (act === 'open') { if (t.kind === 'skill') return; if (tipsOpen.has(id)) tipsOpen.delete(id); else tipsOpen.add(id); if (!t.read) bridge.tipsAction('read', id); return tipsRender(); }
+  if (act === 'open') { if (t.kind === 'skill' || t.kind === 'library') return; if (tipsOpen.has(id)) tipsOpen.delete(id); else tipsOpen.add(id); if (!t.read) bridge.tipsAction('read', id); return tipsRender(); }
   if (act === 'copy') { tipsCopy(t.text); if (!t.read) bridge.tipsAction('read', id); return; }
   if (act === 'copy-call') { tipsCopy(t.text + ' '); if (!t.read) bridge.tipsAction('read', id); return; }
   if (act === 'dismiss') { tipsOpen.delete(id); return bridge.tipsAction('dismiss', id); }

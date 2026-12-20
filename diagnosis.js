@@ -9,7 +9,7 @@ const { countUsage } = require('./usage');
 const C = require('./checks');
 const { redact, shorten } = require('./redact');
 const { adviceRequest, checkAdvice, ADVICE_SCHEMA } = require('./advisor');
-const { preselect } = require('./skills');
+const { offer } = require('./skills');
 const P = require('./diagnosis-prompts');
 const A = require('./diagnosis-answers');
 
@@ -111,12 +111,12 @@ class Diagnosis {
   unavailable(reason) { return { status: 'unavailable', reason, facts: [], notes: [] }; }
   async lastTask(run) {
     const task = run.task; if (!task) return this.unavailable('notask');
-    const skills = preselect(task, this.o.skillsFor?.(run.project) || [], 8), r = await this.ask(run, 'advice', adviceRequest(task, skills, undefined, this.language), ADVICE_SCHEMA);
+    const own = this.o.skillsFor?.(run.project) || [], skills = offer(task, own, this.o.libraryFor?.(own) || []), r = await this.ask(run, 'advice', adviceRequest(task, skills, undefined, this.language), ADVICE_SCHEMA);
     if (run.cancelled) return this.unavailable('cancelled'); if (!r.ok) return this.fail(r);
     const a = checkAdvice(r.data, skills); if (!a) return this.fail({ error: 'bad' });
     const notes = [], same = a.improve && a.improved.replace(/\s+/g, ' ') === task.replace(/\s+/g, ' ');
     if (a.improve && !same) notes.push({ code: 'task.improve', weight: 100, params: {}, title: a.title, why: a.reason, copy: a.improved });
-    const s = a.skill ? skills.find(x => x.id === a.skill) : null; if (s) notes.push({ code: 'task.skill', weight: 60, params: { name: s.id }, why: a.skillReason, copy: s.invoke + ' ' });
+    const s = a.skill ? skills.find(x => x.id === a.skill) : null; if (s) notes.push(s.source === 'library' ? { code: 'task.library', weight: 60, params: { name: s.id, maker: s.maker }, why: a.skillReason, copy: s.invoke } : { code: 'task.skill', weight: 60, params: { name: s.id }, why: a.skillReason, copy: s.invoke + ' ' });
     return { status: notes.length ? 'notes' : 'ok', facts: [], notes };
   }
   /* kind: 'instructions' (CLAUDE.md of the project) or 'skill' (the chosen skill) */

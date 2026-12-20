@@ -23,9 +23,9 @@ const makeState = (ids, tree) => ({ v: 1, tree, order: ids, active: ids[0], coun
 const TWO = makeState(['w1', 'w2'], { dir: 'x', r: .5, a: { id: 'w1' }, b: { id: 'w2' } });
 
 function processTree(root) {
-  const out = execFileSync('powershell.exe', ['-NoProfile', '-Command', 'Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId | ConvertTo-Json -Compress'], { encoding: 'utf8' });
-  const l = JSON.parse(out), children = new Map(); for (const p of l) (children.get(p.ParentProcessId) || children.set(p.ParentProcessId, []).get(p.ParentProcessId)).push(p.ProcessId);
-  const r = []; (function g(p) { for (const k of children.get(p) || []) { r.push(k); g(k); } })(root); return r;
+  const out = execFileSync('powershell.exe', ['-NoProfile', '-Command', 'Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,@{n=\'t\';e={$_.CreationDate.Ticks/1e7}} | ConvertTo-Json -Compress'], { encoding: 'utf8' });
+  const l = JSON.parse(out), children = new Map(), since = new Map(l.map(p => [p.ProcessId, p.t])); /* Windows gives process numbers out again: whoever is older than its "parent" is not its child (20.12.2026: OneDrive) */ for (const p of l) (children.get(p.ParentProcessId) || children.set(p.ParentProcessId, []).get(p.ParentProcessId)).push(p.ProcessId);
+  const r = []; (function g(p) { for (const k of children.get(p) || []) { if (since.get(k) < since.get(p)) continue; r.push(k); g(k); } })(root); return r;
 }
 const alive = pid => { try { return execFileSync('powershell.exe', ['-NoProfile', '-Command', `(Get-Process -Id ${pid} -ErrorAction SilentlyContinue | Measure-Object).Count`], { encoding: 'utf8' }).trim() !== '0'; } catch { return false; } };
 const appAlive = a => a.proc.exitCode === null && a.proc.signalCode === null;
@@ -91,8 +91,8 @@ const fillScreen = folder => `(() => {
   tipsPrefs = { on: true, provider: 'claude' };
   tipsData = { enabled: true, provider: 'claude', busy: false, usage: { claude: 1 }, pausedUntil: 0, tips: [
     { id: 't1', paneId: 'w1', kind: 'context', art: 'rule', params: { pct: 85 }, read: false, stale: false, at: now, text: 'x' }, { id: 't2', paneId: 'w1', kind: 'corrections', art: 'rule', params: {}, read: false, stale: false, at: now - 1, text: 'x' },
-    { id: 't3', paneId: 'w2', kind: 'short', art: 'rule', params: {}, read: true, stale: true, at: now - 2, text: 'x' }, { id: 't4', paneId: 'w1', kind: 'many', art: 'rule', params: {}, read: true, stale: false, at: now - 3, text: 'x' },
-    { id: 't5', paneId: 'w1', kind: 'skill', art: 'skill', skill: { id: 'helper' }, params: {}, read: false, stale: false, at: now - 4, text: '/helper' }, { id: 't6', paneId: 'w1', kind: 'newskill', art: 'skill', params: {}, draft: 'failed', read: false, stale: false, at: now - 5, text: 'x' } ] };
+    { id: 't3', paneId: 'w2', kind: 'corrections', art: 'rule', params: {}, read: true, stale: true, at: now - 2, text: 'x' }, { id: 't4', paneId: 'w1', kind: 'many', art: 'rule', params: {}, read: true, stale: false, at: now - 3, text: 'x' },
+    { id: 't5', paneId: 'w1', kind: 'skill', art: 'skill', skill: { id: 'helper' }, params: {}, read: false, stale: false, at: now - 4, text: '/helper' }, { id: 't7', paneId: 'w1', kind: 'library', art: 'skill', skill: { id: 'frontend-design', maker: 'Anthropic', official: true, program: 'claude' }, params: {}, read: false, stale: false, at: now - 4.5, text: '/plugin install frontend-design@claude-plugins-official' }, { id: 't6', paneId: 'w1', kind: 'newskill', art: 'skill', params: {}, draft: 'failed', read: false, stale: false, at: now - 5, text: 'x' } ] };
   rulesData = { auto: true, hints: [{ key: 'k1', kind: 'both', name: 'project-a' }, { key: 'k2', kind: 'pending', global: true }, { key: 'k3', undo: 'u1', name: 'project-a' }] };
   diagData = { runId: 1, running: false, provider: 'claude', usage: { claude: 2 }, items: {
     context: { state: 'done', result: { status: 'notes', at: now, facts: [{ code: 'context', params: { pct: 88 } }, { code: 'age', params: { minutes: 130 } }], notes: [{ code: 'ctx.full', params: { pct: 88 } }, { code: 'cache.cold', params: {} }] } },

@@ -86,4 +86,8 @@ function preselect(task, skills, max = 8) {
   return scored.slice(0, max).map(x => x.s);
 }
 
-module.exports = { findSkills, preselect, parseHead, readHead, pluginFolders, invocation, words, HEAD_BYTES };
+/* What a call may choose from: the own skills first, then the library (library.js). As long as there are not too many, all own skills go along: comparing words misses a German task and an English description. */
+const MAX_OFFER = 40;
+const offer = (task, own, library = []) => [...(own.length <= MAX_OFFER ? own : preselect(task, own, MAX_OFFER)), ...library];
+
+module.exports = { findSkills, preselect, offer, MAX_OFFER, parseHead, readHead, pluginFolders, invocation, words, HEAD_BYTES };

@@ -16,15 +16,19 @@ function buildPane(id) {
     <footer class="foot" hidden><span class="hint" role="status" hidden></span><span class="spacer"></span><button class="meta changes" data-cmd="changes" hidden></button><span class="meta model" hidden></span><span class="context" hidden></span></footer>`;
   /* A click that only fetches the pane should trigger nothing in the terminal */
   e.addEventListener('pointerdown', ev => {
+    seen(id);
     const wasActive = active === id; if (!wasActive) { active = id; renderActive(); if (TERM[id]) TERM[id].focusOnly = true; setTimeout(() => { if (TERM[id]) TERM[id].focusOnly = false; }, 400); }
   }, true);
   e.addEventListener('pointerup', () => setTimeout(() => { if (TERM[id]) TERM[id].focusOnly = false; }, 80));
   $('#stage').append(e); el[id] = e;
 }
 
+/* Done without a running subagent. The green frame stays only until the user has been there: a click, a key, pasting, or a jump to the window. Only the class goes, so the button under the mouse is not redrawn. */
+const isFinished = f => f.state === 'done' && !f.agents;
+function seen(id) { const f = panes[id]; if (!f?.unseen) return; f.unseen = false; el[id]?.classList.remove('finished'); }
 function updatePane(id) {
   const e = el[id], f = panes[id]; if (!e || !f) return; const concealed = maximized && maximized !== id;
-  e.className = `pane s-${f.state}${f.state === 'done' && !f.agents ? ' finished' : ''}${id === active ? ' active' : ''}${maximized === id ? ' maximized' : ''}${concealed ? ' gone' : ''}${f.alive === false ? ' ended' : ''}`;
+  e.className = `pane s-${f.state}${isFinished(f) && f.unseen ? ' finished' : ''}${id === active ? ' active' : ''}${maximized === id ? ' maximized' : ''}${concealed ? ' gone' : ''}${f.alive === false ? ' ended' : ''}`;
   const kd = e.querySelector('.kind'); kd.hidden = !(f.kind === 'codex' || f.kind === 'claude' && order.some(o => panes[o]?.kind === 'codex')); /* only where it tells something apart: without a Codex window nothing is labelled */ kd.textContent = f.kind === 'codex' ? tx('kind.codex') : tx('kind.claude');
   const topic = topicOf(f); e.setAttribute('aria-label', `${f.name}${topic ? ', ' + topic : ''}, ${stateText(f)}`);
   const h2 = e.querySelector('h2'); h2.textContent = f.name; h2.dataset.tip = f.folder; paneTexts(e);
@@ -167,7 +171,7 @@ async function reopenClosed(key, z = {}) {
   } finally { reopening = false; }
 }
 function focusTerminal(id) { if (id && panes[id]?.offer) { el[id]?.querySelector('.offer .btn.main')?.focus(); return; } if (id && TERM[id]) TERM[id].term.focus(); }
-function focusPane(id) { if (!panes[id]) return; if (maximized && maximized !== id) maximized = id; active = id; maximized ? renderAll() : renderActive(); focusTerminal(id); save(); }
+function focusPane(id) { if (!panes[id]) return; seen(id); if (maximized && maximized !== id) maximized = id; active = id; maximized ? renderAll() : renderActive(); focusTerminal(id); save(); }
 function toggleMaximize(id = active) { if (!panes[id]) return; maximized = maximized === id ? null : id; active = id; renderAll(); focusTerminal(id); }
 function focusNeighbor(dx, dy) {
   if (!active || !rects[active]) return; const m = r => [r.x + r.w / 2, r.y + r.h / 2], [x, y] = m(rects[active]); let best = null, score = 1e9;

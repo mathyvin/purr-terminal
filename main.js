@@ -18,6 +18,7 @@ const os = require('node:os');
 const { Tips } = require('./tips');
 const { Advisor } = require('./advisor');
 const { findSkills } = require('./skills');
+const { findLibrary } = require('./library');
 const { Diagnosis, IDS: DIAGNOSIS_IDS } = require('./diagnosis');
 const { PictureMaker, checkStored: checkOwnPictures } = require('./pictures');
 const { Rules } = require('./rules');
@@ -299,7 +300,7 @@ else {
     const accountLimit = () => { const now = Date.now(), l = ['fiveHour', 'week'].map(k => hooks?.limits[k]).filter(x => x && x.resets * 1000 > now).map(x => x.pct); return l.length ? Math.max(...l) : null; };
     tips = new Tips({
       language: uiLanguage, userName: (() => { try { return os.userInfo().username; } catch { return ''; } })(), options: testOptions,
-      advise: (kind, { provider, prompt }) => advisor.run(provider, kind, prompt), skillsFor: (project, id) => findSkills({ program: kindOf.get(id) === 'codex' ? 'codex' : 'claude', home: skillHome, project: project || null }), /* a Codex window gets the skills of Codex and calls them with $name */
+      advise: (kind, { provider, prompt, schema }) => advisor.run(provider, kind, prompt, schema), libraryFor: (id, skills) => findLibrary({ program: kindOf.get(id) === 'codex' ? 'codex' : 'claude', home: skillHome, skills }), skillsFor: (project, id) => findSkills({ program: kindOf.get(id) === 'codex' ? 'codex' : 'claude', home: skillHome, project: project || null }), /* a Codex window gets the skills of Codex and calls them with $name */
       ownTexts: () => diagnosis?.suggested() || [], projectOf: id => folderOf.get(id) || '', typedAt: id => typedAt.get(id) || 0, limitOf: provider => provider === 'claude' ? accountLimit() : null,
       memory: { load: () => readJson(tipsFile(), null), save: o => writeJson(tipsFile(), o) }, onChange: s => send('tips', s)
     });
@@ -309,7 +310,7 @@ else {
       home: skillHome, language: uiLanguage, userName: (() => { try { return os.userInfo().username; } catch { return ''; } })(),
       advise: (kind, { provider, prompt, schema }) => diagAdvisor.run(provider, kind, prompt, schema), cancelAdvice: now => diagAdvisor.cancel(now), providerOf: () => tips.provider, countCall: provider => tips.countCall(provider),
       projectOf: id => folderOf.get(id) || '', valuesOf: id => ({ values: hooks?.values.get(id) || null, extras: hooks?.extrasOf(id) || null }), lastTaskOf: id => tips.lastTask(id),
-      skillsFor: project => findSkills({ program: 'claude', home: skillHome, project: project || null }), onChange: s => send('diagnosis', s)
+      skillsFor: project => findSkills({ program: 'claude', home: skillHome, project: project || null }), libraryFor: skills => findLibrary({ program: 'claude', home: skillHome, skills }), onChange: s => send('diagnosis', s)
     });
     /* Own pictures: their own program runner too, the same chosen provider and the same counter of the day */
     picAdvisor = new Advisor({ folder: path.join(ud, 'pictures-run'), overrides: advisor.overrides });

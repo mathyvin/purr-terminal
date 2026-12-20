@@ -125,7 +125,7 @@ canvas[data-avatar] { image-rendering: pixelated; flex: none; display: block; }
 .pane.s-waiting { border-color: var(--border-waiting); animation: call 900ms ease-out; }
 @keyframes call { from { border-color: var(--s-waiting); } 60% { border-color: var(--s-waiting); } }
 @media (prefers-reduced-motion: reduce) { .pane.s-waiting { animation: none; } }
-/* Done and no subagent left: green until the next prompt or the end of the session, also in the active pane */
+/* Done and not looked at yet: green until a click, a key or a jump to the window, also in the active pane */
 .pane.finished, .pane.finished.active { border-color: var(--border-done); }
 /* Both at once: amber or green on the pane, the neutral focus ring around it with a gap */
 .pane:is(.s-waiting, .finished).active { outline: 1px solid var(--line-active); outline-offset: 2px; }

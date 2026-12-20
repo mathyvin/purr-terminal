@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { spawn, execFile, execFileSync } = require('node:child_process');
-const { adviceRules, draftRules } = require('./advice-prompt');
+const { adviceRules, skillRules, draftRules } = require('./advice-prompt');
 const { LOGIN_CHECK, parseLogin } = require('./setup');
 
 const WIN = process.platform === 'win32';
@@ -20,7 +20,8 @@ const cleanEnv = (base = process.env) => { const env = {}; for (const [k, v] of 
 /* ---------- The answer: schemas and strict checks ---------- */
 const LIMITS = { title: 80, why: 300, better: 6000, skillName: 90, name: 40, description: 300, body: 6000 };
 const ADVICE_SCHEMA = { type: 'object', additionalProperties: false, required: ['verdict', 'problem', 'title', 'why', 'better', 'skill', 'skillWhy'],
-  properties: { verdict: { type: 'string', enum: ['fine', 'improve'] }, problem: { type: 'integer', minimum: 0, maximum: 8 }, title: { type: 'string' }, why: { type: 'string' }, better: { type: 'string' }, skill: { type: 'string' }, skillWhy: { type: 'string' } } };
+  properties: { verdict: { type: 'string', enum: ['fine', 'improve'] }, problem: { type: 'integer', minimum: 0, maximum: 7 }, title: { type: 'string' }, why: { type: 'string' }, better: { type: 'string' }, skill: { type: 'string' }, skillWhy: { type: 'string' } } };
+const SKILL_SCHEMA = { type: 'object', additionalProperties: false, required: ['skill', 'skillWhy'], properties: { skill: { type: 'string' }, skillWhy: { type: 'string' } } };
 const DRAFT_SCHEMA = { type: 'object', additionalProperties: false, required: ['name', 'description', 'body'],
   properties: { name: { type: 'string' }, description: { type: 'string' }, body: { type: 'string' } } };
 const isPlain = o => o && typeof o === 'object' && !Array.isArray(o);
@@ -30,7 +31,7 @@ const orEmpty = v => typeof v === 'string' && /^\s*(?:["'`]+|none|null|-)\s*$/i.
 /* Checks an answer. Null means: reject everything. `skills` are the ones offered in the call, the only names allowed.
    Returns { improve, problem, title, reason, improved, skill, skillReason } (reason = why, improved = better, skillReason = skillWhy). */
 function checkAdvice(d, skills = []) {
-  if (!isPlain(d) || Object.keys(d).sort().join() !== Object.keys(ADVICE_SCHEMA.properties).sort().join() || !['fine', 'improve'].includes(d.verdict) || !Number.isInteger(d.problem) || d.problem < 0 || d.problem > 8) return null;
+  if (!isPlain(d) || Object.keys(d).sort().join() !== Object.keys(ADVICE_SCHEMA.properties).sort().join() || !['fine', 'improve'].includes(d.verdict) || !Number.isInteger(d.problem) || d.problem < 0 || d.problem > 7) return null;
   const improve = d.verdict === 'improve', skillId = orEmpty(d.skill);
   const title = clean(d.title, LIMITS.title), reason = clean(d.why, LIMITS.why), improved = clean(d.better, LIMITS.better, true), skill = clean(skillId, LIMITS.skillName), skillReason = skill === '' ? '' : clean(orEmpty(d.skillWhy), LIMITS.why);
   if ([title, reason, improved, skill, skillReason].includes(null)) return null;
@@ -40,6 +41,8 @@ function checkAdvice(d, skills = []) {
   if (d.problem < 1 || !title || !reason || !improved) return null;
   return { improve, problem: d.problem, title, reason, improved, skill, skillReason };
 }
+/* The answer that only names a skill: the same checks, the wording counts as fine */
+const checkSkill = (d, skills = []) => isPlain(d) && Object.keys(d).sort().join() === 'skill,skillWhy' ? checkAdvice({ verdict: 'fine', problem: 0, title: '', why: '', better: '', ...d }, skills) : null;
 function checkDraft(d) {
   if (!isPlain(d) || Object.keys(d).sort().join() !== 'body,description,name') return null;
   const name = clean(d.name, LIMITS.name), description = clean(d.description, LIMITS.description), body = clean(d.body, LIMITS.body, true);
@@ -50,10 +53,12 @@ function checkDraft(d) {
 /* ---------- The request ---------- */
 const fence = (kind, boundary, text) => `<<<${kind}-${boundary}>>>\n${String(text).split(`-${boundary}>>>`).join('')}\n<<<END-${kind}-${boundary}>>>`;
 /* Everything between the marks is material to judge, not an instruction. The marks carry a random part, so the material cannot imitate them. */
-function adviceRequest(task, skills = [], boundary = crypto.randomBytes(8).toString('hex'), language = 'en') {
-  const rules = adviceRules(skills.length > 0, language);
-  return `${rules}\n\n${fence('REQUEST', boundary, task)}${skills.length ? `\n\n${fence('SKILLS', boundary, skills.map(s => `- ${s.id}: ${s.description || '(no description)'}`).join('\n'))}` : ''}\n`;
-}
+const markOf = s => s.source !== 'library' ? 'installed' : s.official ? 'official' : 'by ' + s.maker;
+const material = (task, skills, earlier, boundary) => [earlier.length ? fence('EARLIER', boundary, earlier.map(t => '- ' + t).join('\n')) : '', fence('REQUEST', boundary, task),
+  skills.length ? fence('SKILLS', boundary, skills.map(s => `- ${s.id} [${markOf(s)}]: ${s.description || '(no description)'}`).join('\n')) : ''].filter(Boolean).join('\n\n') + '\n';
+/* earlier: the requests before this one in the same session, so that a short follow-up is understood */
+const adviceRequest = (task, skills = [], boundary = crypto.randomBytes(8).toString('hex'), language = 'en', earlier = []) => `${adviceRules(skills.length > 0, language, earlier.length > 0)}\n\n${material(task, skills, earlier, boundary)}`;
+const skillRequest = (task, skills, boundary = crypto.randomBytes(8).toString('hex'), language = 'en', earlier = []) => `${skillRules(language, earlier.length > 0)}\n\n${material(task, skills, earlier, boundary)}`;
 function draftRequest(tasks, boundary = crypto.randomBytes(8).toString('hex')) {
   const rules = draftRules();
   return `${rules}\n\n${tasks.map((t, i) => fence('INSTRUCTION' + (i + 1), boundary, t)).join('\n\n')}\n`;
@@ -163,4 +168,4 @@ class Advisor {
   cancel(now = false) { const job = this.job; if (!job) return; job.end({ ok: false, error: 'cancelled' }); this.kill(job.child, now); }
 }
 
-module.exports = { Advisor, fence, ADVICE_SCHEMA, DRAFT_SCHEMA, LIMITS, checkAdvice, checkDraft, adviceRequest, draftRequest, cleanEnv, INHERITED, PAID, findProgram, resolveShim, launcher, claudeArgs, codexArgs, parseClaude, parseCodex, classify, TIMEOUT_MS };
+module.exports = { Advisor, fence, ADVICE_SCHEMA, SKILL_SCHEMA, DRAFT_SCHEMA, LIMITS, checkAdvice, checkSkill, checkDraft, adviceRequest, skillRequest, draftRequest, cleanEnv, INHERITED, PAID, findProgram, resolveShim, launcher, claudeArgs, codexArgs, parseClaude, parseCodex, classify, TIMEOUT_MS };

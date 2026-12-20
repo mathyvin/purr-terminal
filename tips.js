@@ -1,12 +1,13 @@
 'use strict';
-/* The tips of the observer: fixed rules (no model), the better-worded task and a fitting skill (one call per finished task at most),
+/* The tips of the observer: fixed rules (no model), a fitting skill, installed or from the library (one call per finished task at most),
+   a better-worded task (only on a click or after several corrections, then in the same call),
    and the hint at a new skill. Main process only, everything in memory. The prompts of the user are kept here only after cleaning,
    at most the last 20 per pane, and never written to disk. Nothing in here writes into a terminal or into a skill folder. */
 const { prepareTask, slashName } = require('./redact');
-const { preselect } = require('./skills');
-const { checkAdvice, checkDraft, adviceRequest, draftRequest } = require('./advisor');
+const { offer } = require('./skills');
+const { checkAdvice, checkSkill, checkDraft, adviceRequest, skillRequest, draftRequest, SKILL_SCHEMA } = require('./advisor');
 
-const MAX_PROMPTS = 20, MAX_TIPS = 5, MIN_TASK = 40, MIN_MANUAL = 10;
+const MAX_PROMPTS = 20, MAX_TIPS = 5, MIN_TASK = 40, MIN_MANUAL = 10, EARLIER = 4, EARLIER_CHARS = 400, LIBRARY_DAYS = 7;
 const PROVIDERS = ['claude', 'codex'];
 const isId = id => typeof id === 'string' && /^w\d{1,6}$/.test(id);
 const dayOf = ms => { const d = new Date(ms); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
@@ -22,12 +23,8 @@ function mostlyOwn(text, own, share = 0.6) {
   return (all - rest.replace(/\s+/g, ' ').trim().length) / all >= share;
 }
 const isCorrection = t => { const c = clean(t); return c.length > 0 && c.length <= 30 && CORRECTION.test(c); };
-const GREETING = /^(ja|nein|ok|okay|weiter|danke|hi|hallo|hey|test|yes|no|go|continue|thanks|moin|passt|gut|super|thank you|thx|hello|great|good|cool|sure|nice|fine|alright|yep|nope|perfect|lgtm|sounds good|looks good)$/;
-/* A very short first task without a recognizable goal: at most two words and 24 characters, no file or path in it, not just a greeting or a "yes" */
-function tooShortStart(t) {
-  const c = clean(t), w = c.split(' ').filter(Boolean); if (!c || c.length > 24 || w.length > 2 || String(t).length > 40) return false;
-  return !GREETING.test(c) && !/[\\/]|\.\w{1,5}\b/.test(String(t)) && (c.match(/\p{L}/gu) || []).length >= 3;
-}
+/* It did not go well: two of the last four requests before this one were short corrections, all within half an hour. Only then (or on a click) the wording is looked at. */
+const struggled = (before, now) => before.slice(-4).filter(x => now - x.at <= 1800000 && isCorrection(x.text)).length >= 2;
 const LIST_ITEM = /^\s*(?:[-*•]|\d{1,2}[.)])\s+\S/gm, CONNECTORS = /\b(außerdem|ausserdem|zusätzlich|zusaetzlich|und dann|danach|ach ja|noch etwas|als nächstes|nebenbei|und auch|dazu noch|also|and then|additionally|afterwards|oh and|one more thing|next up|by the way|and also|on top of that)\b/gi;
 /* Very many topics at once: six list items, four connecting phrases or five questions. Long pasted blocks do not count. */
 function manyTopics(t) {
@@ -50,12 +47,11 @@ function findCluster(item, others) {
 const RULE_COPY = {
   context: 'Summarize the current state briefly: goal, what is done, what is still open, important files and the next step. Write it into a note so that nothing is lost after /compact.',
   corrections: 'This is how it should look: [example of the wanted result]. Please do it exactly in this way and tell me briefly what you changed.',
-  short: 'Goal: [what should work or be finished at the end]\nContext: [where it happens, which files or parts]\nIt is done when: [how you can tell]',
   many: 'Let us go through this one after the other. Start only with this point: [most important point]. I will bring up the other points one by one afterwards.'
 };
 
 class Tips {
-  /* o.advise(kind, payload) -> Promise<{ ok, data } | { ok: false, error }>, o.skillsFor(project) -> skills, o.contextOf, o.projectOf, o.typedAt, o.limitOf(provider),
+  /* o.advise(kind, payload) -> Promise<{ ok, data } | { ok: false, error }>, o.skillsFor(project, paneId) -> skills, o.libraryFor(paneId, skills) -> entries of the library, o.contextOf, o.projectOf, o.typedAt, o.limitOf(provider),
      o.memory { load(), save(obj) }, o.onChange(snapshot). Everything with a time can be set (options), tests do. */
   constructor(o = {}) {
     this.o = o; this.now = o.now || Date.now; this.opt = { language: o.language === 'de' ? 'de' : 'en', typingQuietMs: 8000, intervalMs: 600000, pauseMs: 1800000, ruleMs: 3600000, limitHold: 90, retryMs: 1000, deadlineMs: 180000, ...o.options };
@@ -67,9 +63,11 @@ class Tips {
   loadMemory() {
     let m = null; try { m = this.o.memory?.load(); } catch {} const today = dayOf(this.now()); m = m && typeof m === 'object' ? m : {};
     const usage = m.usage?.day === today ? { day: today, claude: +m.usage.claude || 0, codex: +m.usage.codex || 0 } : { day: today, claude: 0, codex: 0 };
-    const suggested = {}; if (m.suggested && typeof m.suggested === 'object') for (const [k, v] of Object.entries(m.suggested)) if (v === today) suggested[k] = v;
+    const suggested = {}; if (m.suggested && typeof m.suggested === 'object') for (const [k, v] of Object.entries(m.suggested)) if (v === today || k.startsWith('library|') && this.recent(v)) suggested[k] = v;
     return { usage, muted: Array.isArray(m.muted) ? m.muted.filter(x => typeof x === 'string').slice(0, 500) : [], suggested };
   }
+  /* A plugin that is not installed is suggested at most once a week, in all projects together */
+  recent(day) { const t = Date.parse(day + 'T00:00:00'), age = this.now() - t; return Number.isFinite(t) && age >= 0 && age < LIBRARY_DAYS * 86400000; }
   saveMemory() { try { this.o.memory?.save(this.mem); } catch {} }
   bumpUsage(provider) { const today = dayOf(this.now()); if (this.mem.usage.day !== today) this.mem.usage = { day: today, claude: 0, codex: 0 }; this.mem.usage[provider]++; this.saveMemory(); }
   emit() { try { this.o.onChange?.(this.snapshot()); } catch {} }
@@ -83,7 +81,7 @@ class Tips {
     }
     this.enabled = true; this.provider = provider; this.emit();
   }
-  pane(id) { let p = this.panes.get(id); if (!p) this.panes.set(id, p = { prompts: [], promptSeq: 0, inSession: 0, sessionId: '', used: new Set(), task: null, retry: null }); return p; }
+  pane(id) { let p = this.panes.get(id); if (!p) this.panes.set(id, p = { prompts: [], promptSeq: 0, session: 0, sessionId: '', used: new Set(), task: null, retry: null }); return p; }
   forgetPane(id) { const p = this.panes.get(id); if (p) clearTimeout(p.retry); this.panes.delete(id); const n = this.tips.length; this.tips = this.tips.filter(t => t.paneId !== id); if (n !== this.tips.length) this.emit(); }
 
   /* ---------- Hooks ---------- */
@@ -95,13 +93,13 @@ class Tips {
     else if (event === 'Stop' && !d.agent_id) this.stopped(id, p);
     else if (event === 'SessionEnd') { this.newSession(p); const n = this.tips.length; this.tips = this.tips.filter(t => t.paneId !== id || t.kind !== 'context'); if (n !== this.tips.length) this.emit(); }
   }
-  newSession(p) { p.used = new Set(); p.inSession = 0; p.sessionId = ''; p.task = null; clearTimeout(p.retry); }
+  newSession(p) { p.used = new Set(); p.session++; p.sessionId = ''; p.task = null; clearTimeout(p.retry); }
   prompt(id, p, d) {
-    clearTimeout(p.retry); p.promptSeq++; p.inSession++; p.task = null;
+    clearTimeout(p.retry); p.promptSeq++; p.task = null;
     const name = slashName(typeof d.prompt === 'string' ? d.prompt : '') || /^\s*\$([A-Za-z0-9][A-Za-z0-9._-]{0,63})(?:\s|$)/.exec(typeof d.prompt === 'string' ? d.prompt.slice(0, 200) : '')?.[1]; /* Codex calls a skill with $name */ if (name) { p.used.add(name.toLowerCase()); const i = name.indexOf(':'); if (i > 0) p.used.add(name.slice(i + 1).toLowerCase()); }
     const text = prepareTask(d.prompt, this.o.userName);
     if (text) {
-      const item = { id: ++this.n, paneId: id, text, at: this.now() }; p.prompts.push(item); if (p.prompts.length > MAX_PROMPTS) p.prompts.shift(); p.task = { seq: p.promptSeq, text, advised: false, stopAt: 0 };
+      const item = { id: ++this.n, paneId: id, session: p.session, text, at: this.now() }; p.prompts.push(item); if (p.prompts.length > MAX_PROMPTS) p.prompts.shift(); p.task = { id: item.id, seq: p.promptSeq, text, advised: false, stopAt: 0 };
       this.rules(id, p, item); this.clusterCheck(id, item);
     }
     this.emit();
@@ -110,7 +108,6 @@ class Tips {
   rules(id, p, item) {
     const last = p.prompts.slice(-3);
     if (last.length === 3 && last.every(x => isCorrection(x.text)) && last[2].at - last[0].at <= 1800000) this.ruleTip(id, p, 'corrections');
-    else if (p.inSession === 1 && tooShortStart(item.text)) this.ruleTip(id, p, 'short');
     else if (manyTopics(item.text)) this.ruleTip(id, p, 'many');
   }
   ruleTip(id, p, rule, params = null) {
@@ -154,30 +151,34 @@ class Tips {
   /* The button: now, for the last task of the pane, regardless of the interval, typing and pause (but never two at once) */
   async analyzeNow(id) {
     if (!this.enabled || !this.provider) return { status: 'off' }; const p = this.panes.get(id), last = p?.prompts.findLast(x => x.text.length >= MIN_MANUAL); /* the last real task, not a short "nein" */
-    const t = p?.task && p.task.text.length >= MIN_MANUAL ? p.task : last ? { text: last.text, seq: p.promptSeq } : null; if (!t) return { status: 'none' }; if (this.busy) return { status: 'busy' };
+    const t = p?.task && p.task.text.length >= MIN_MANUAL ? p.task : last ? { id: last.id, text: last.text, seq: p.promptSeq } : null; if (!t) return { status: 'none' }; if (this.busy) return { status: 'busy' };
     return this.analyze(id, p, true, t);
   }
+  /* What a call may offer: no skill that was muted, used in this session or suggested lately */
+  offerFor(id, p, project, text) {
+    const today = dayOf(this.now()), own = this.o.skillsFor?.(project, id) || [], muted = s => this.mem.muted.includes(s.id);
+    const library = (this.o.libraryFor?.(id, own) || []).filter(s => !muted(s) && !this.isUsed(p, s) && !this.recent(this.mem.suggested['library|' + s.id]));
+    return offer(text, own.filter(s => !muted(s) && !this.isUsed(p, s) && this.mem.suggested[project + '|' + s.id] !== today), library);
+  }
+  /* By itself only a skill is looked for. The wording comes along on a click or when it did not go well, both with the requests before it. */
   async analyze(id, p, manual, task = p.task) {
     const provider = this.provider, epoch = this.epoch, stamp = p.promptSeq; if (task.advised !== undefined) task.advised = true;
+    const before = p.prompts.filter(x => x.session === p.session && x.id < task.id), earlier = before.slice(-EARLIER).map(x => x.text.replace(/\s+/g, ' ').slice(0, EARLIER_CHARS)), wording = manual || struggled(before, this.now());
+    const project = this.o.projectOf?.(id) || ''; let skills = [], r; try { skills = this.offerFor(id, p, project, task.text); } catch {}
+    if (!wording && !skills.length) return { status: 'nothing' }; /* nothing to ask, so no call */
     this.busy = true; this.lastCallAt = this.now(); this.note = null; this.bumpUsage(provider); this.emit();
-    let skills = [], r; const project = this.o.projectOf?.(id) || '';
-    try {
-      const all = this.o.skillsFor?.(project, id) || [], today = dayOf(this.now());
-      const usable = all.filter(s => !this.mem.muted.includes(s.id) && !this.isUsed(p, s) && this.mem.suggested[project + '|' + s.id] !== today);
-      skills = preselect(task.text, usable, 8);
-      r = await this.o.advise('advice', { provider, prompt: adviceRequest(task.text, skills, undefined, this.opt.language) });
-    } catch { r = { ok: false, error: 'error' }; }
+    try { r = await (wording ? this.o.advise('advice', { provider, prompt: adviceRequest(task.text, skills, undefined, this.opt.language, earlier) }) : this.o.advise('skill', { provider, prompt: skillRequest(task.text, skills, undefined, this.opt.language, earlier), schema: SKILL_SCHEMA })); } catch { r = { ok: false, error: 'error' }; }
     if (epoch !== this.epoch || !this.enabled) return { status: 'discarded' }; this.busy = false; /* in this order: a dropped call must not free the place of a newer one */
     if (this.panes.get(id) !== p) { this.emit(); return { status: 'discarded' }; } /* the pane was closed meanwhile */
     if (!r?.ok) { this.pause(r?.error); this.emit(); return { status: 'error', error: r?.error || 'error' }; }
     this.pausedUntil = 0; /* an answer came: the service works again */
-    const a = checkAdvice(r.data, skills); if (!a) { this.emit(); return { status: 'bad' }; }
+    const a = (wording ? checkAdvice : checkSkill)(r.data, skills); if (!a) { this.emit(); return { status: 'bad' }; }
     let shown = 0;
     if (a.improve && a.improved.replace(/\s+/g, ' ') !== task.text.replace(/\s+/g, ' ')) { this.addTip({ paneId: id, art: 'prompt', kind: 'prompt', title: a.title, sentence: a.reason, text: a.improved, stamp }); shown++; }
-    const s = a.skill ? skills.find(x => x.id === a.skill) : null; /* the check in checkAdvice comes first, this is the second lock */
+    const s = a.skill ? skills.find(x => x.id === a.skill) : null, library = s?.source === 'library'; /* the check in checkAdvice comes first, this is the second lock */
     if (s) {
-      this.mem.suggested[project + '|' + s.id] = dayOf(this.now()); this.saveMemory();
-      this.addTip({ paneId: id, art: 'skill', kind: 'skill', title: '', sentence: a.skillReason, text: s.invoke, skill: { id: s.id, invoke: s.invoke }, stamp }); shown++;
+      this.mem.suggested[(library ? 'library' : project) + '|' + s.id] = dayOf(this.now()); this.saveMemory();
+      this.addTip({ paneId: id, art: 'skill', kind: library ? 'library' : 'skill', title: '', sentence: a.skillReason, text: s.invoke, skill: { id: s.id, invoke: s.invoke, ...(library ? { maker: s.maker, official: s.official, program: s.program } : {}) }, stamp }); shown++;
     }
     if (!shown && manual) this.note = { kind: 'good', paneId: id, at: this.now() };
     this.emit(); return { status: shown ? 'shown' : 'nothing' };
@@ -199,7 +200,7 @@ class Tips {
   markRead(id) { const t = this.tip(id); if (t && !t.read) { t.read = true; this.emit(); } }
   muteSkill(name) {
     if (typeof name !== 'string' || !name || this.mem.muted.includes(name)) return; this.mem.muted.push(name); this.saveMemory();
-    this.tips = this.tips.filter(t => !(t.kind === 'skill' && t.skill?.id === name)); this.emit();
+    this.tips = this.tips.filter(t => !(t.art === 'skill' && t.skill?.id === name)); this.emit();
   }
   /* "Entwurf schreiben": only now the call for the new skill happens. The result is text, no file is written. */
   async draft(id) {
@@ -223,4 +224,4 @@ class Tips {
   }
 }
 
-module.exports = { Tips, mostlyOwn, isCorrection, tooShortStart, manyTopics, similarity, findCluster, RULE_COPY, dayOf, MIN_TASK, MAX_TIPS };
+module.exports = { Tips, mostlyOwn, isCorrection, struggled, manyTopics, similarity, findCluster, RULE_COPY, dayOf, MIN_TASK, MAX_TIPS };

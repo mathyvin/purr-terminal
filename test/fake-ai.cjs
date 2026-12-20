@@ -13,7 +13,9 @@ process.stdin.on('end', () => {
   let cwdContent = []; try { cwdContent = fs.readdirSync(process.cwd()); } catch {}
   fs.appendFileSync(path.join(dir, 'calls.jsonl'), JSON.stringify({ provider, at: Date.now(), argv: process.argv.slice(2), stdin: input, cwd: process.cwd(), cwdContent, envNames: Object.keys(process.env), pid: process.pid }) + '\n');
   const marker = mode.byMarker && Object.keys(mode.byMarker).find(k => input.includes(k)); /* byMarker: { text that stands in the request: answer }, for runs that mix several kinds of calls */
-  const answer = marker ? mode.byMarker[marker] : input.includes('INSTRUCTION1') ? (mode.draft ?? mode.answer) : mode.answer;
+  const picked = marker ? mode.byMarker[marker] : input.includes('INSTRUCTION1') ? (mode.draft ?? mode.answer) : mode.answer;
+  /* The automatic call only asks for a skill (the schema has no verdict): of a full answer only these two fields are given */
+  const answer = input.includes('Do not judge how the request is worded') && picked?.verdict ? { skill: picked.skill, skillWhy: picked.skillWhy } : picked;
   const respond = () => {
     if (mode.stderr) process.stderr.write(mode.stderr + '\n');
     const text = mode.raw !== undefined ? mode.raw : JSON.stringify(answer ?? {});

@@ -117,6 +117,7 @@ function keyFilter(id, e) {
   const t = TERM[id];
   if (e.type === 'keydown') {
     if (shortcutOf(e)) return false;
+    if (!['Control', 'Shift', 'Alt', 'AltGraph', 'Meta'].includes(e.key)) seen(id); /* not for a key that is only held for a shortcut */
     const ctrl = e.ctrlKey && !e.altKey && !e.metaKey, k = e.key.toLowerCase();
     if (ctrl && k === 'c' && t.term.hasSelection()) { bridge.copy(t.term.getSelection()); t.term.clearSelection(); return false; }
     if (ctrl && k === 'v') { e.preventDefault(); bridge.clipboard().then(x => pasteText(id, x)); return false; } /* no ^V into the shell */
@@ -131,7 +132,7 @@ function keyFilter(id, e) {
 }
 /* Pasting: several lines never submit themselves */
 function pasteText(id, text) {
-  const t = TERM[id]; if (!t) return;
+  const t = TERM[id]; if (!t) return; seen(id);
   text = text.replace(/\r\n?/g, '\n'); if (!text) return;
   if (!t.term.modes.bracketedPasteMode) text = text.replace(/\n+$/, '').replace(/\n/g, ' ');
   t.term.paste(text);
@@ -143,8 +144,9 @@ bridge.onData((id, d) => { const t = TERM[id]; if (t) t.term.write(d, () => brid
 const bumpSeq = f => { f.seq = (f.seq || 0) + 1; }; /* one number per pane: answers that started with an older one are dropped */
 bridge.onEnd(id => { const f = panes[id]; if (!f) return; bumpSeq(f); f.alive = false; f.state = 'ready'; f.agents = 0; f.mode = null; f.model = ''; f.context = null; f.changes = null; f.topic = ''; TERM[id]?.term.write(`\r\n\x1b[2m${tx('term.ended')}\x1b[0m\r\n`); if (panes[id]) panes[id].guard = false; updatePane(id); renderSidebar(); renderTopbar(); });
 bridge.onState((id, st) => {
-  const f = panes[id]; if (!f) return; const before = f.state, isNew = st.state !== before;
+  const f = panes[id]; if (!f) return; const before = f.state, isNew = st.state !== before, wasFinished = isFinished(f);
   Object.assign(f, { state: st.state, since: st.since, agents: st.agents.length, mode: st.mode || null });
+  if (!isFinished(f)) f.unseen = false; else if (!wasFinished) f.unseen = true; /* newly done: green until the user has been there */
   if (isNew && st.state === 'done') successUntil = Date.now() + 4000;
   if (isNew && st.state === 'waiting') announceCall(id);
   updatePane(id); renderSidebar(); renderTopbar(); if (isNew) animate(id); if (observerOpen) renderObserver();

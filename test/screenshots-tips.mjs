@@ -20,13 +20,17 @@ await a.click('#topbar [data-cmd="observer"]'); await a.wait(300); await a.mouse
 /* 1 the question */
 await a.click('#observer [data-tips="toggle"]'); await a.wait(600); await a.mouse('mouseMoved', 700, 5, { button: 'none' }); await a.screenshot(B + '/tips-1-question.png');
 await a.click('#tipsDialog [data-provider="claude"]'); await a.wait(600);
-/* tips of every kind: rule (w2), better task and skill (w1), new skill (w3) */
+/* tips of every kind: rule (w2), better task and skill of the library (w1), new skill (w3) */
 for (let i = 0; i < 3; i++) await post('w2', 'UserPromptSubmit', { prompt: ['nein', 'immer noch', 'falsch'][i] });
 const SIMILAR = ['Prüfe den deutschen Text auf typische KI-Formulierungen, schreibe ihn natürlicher um, behalte Überschriften und Formatierung bei und liste am Ende alle geänderten Stellen als Aufzählung auf.', 'Prüfe diesen deutschen Text auf KI-typische Formulierungen, schreibe ihn natürlicher um, behalte Überschriften und die Formatierung bei und liste am Ende alle geänderten Stellen auf.', 'Bitte prüfe den deutschen Text auf typische KI-Formulierungen und schreibe ihn natürlicher um. Überschriften und Formatierung bleiben gleich, am Ende eine Liste der geänderten Stellen.'];
 for (const t of SIMILAR) await post('w3', 'UserPromptSubmit', { prompt: t });
-setMode({ answer: { verdict: 'improve', problem: 1, title: 'Sag, was am Ende fertig sein soll', why: 'Dein Auftrag nennt kein Ergebnis, daran kann man nicht erkennen, wann er fertig ist.', better: 'Formuliere die Startseite von japan-lernen so um, dass der erste Absatz in zwei Sätzen sagt, wofür die App gut ist. Behalte den Ton bei und ändere nur den Text, nicht das Layout. Fertig ist es, wenn [welche Seite] die neue Fassung zeigt.', skill: 'formulierungs-helfer', skillWhy: 'Der Skill schärft Aufträge auf Ziel, Kontext und Ergebnis.' }, draft: { name: 'text-natuerlicher', description: 'Schreibt deutsche Texte natürlicher um und behält die Formatierung.', body: '1. Prüfe den Text auf typische KI-Formulierungen.\n2. Schreibe ihn natürlicher um, ohne Überschriften oder Formatierung zu ändern.\n3. Liste am Ende alle geänderten Stellen auf.' } });
-await post('w1', 'UserPromptSubmit', { prompt: 'Mach bitte die Startseite von japan-lernen besser formuliert, sie klingt noch zu sehr nach Werbung.' }); await post('w1', 'Stop');
-for (let k = 0; k < 60 && (await a.js('bridge.tipsState().then(s => s.tips.length)')) < 4; k++) await a.wait(250);
+setMode({ answer: { skill: "frontend-design", skillWhy: "Der Skill gestaltet Webseiten eigenständiger, damit die Startseite nicht nach Vorlage aussieht." } });
+const count = n => a.js("bridge.tipsState().then(s => s.tips.length)").then(x => x >= n), reach = async n => { for (let k = 0; k < 60 && !(await count(n)); k++) await a.wait(250); };
+await post("w1", "UserPromptSubmit", { prompt: "Mach bitte die Startseite von japan-lernen schöner, sie sieht noch zu sehr nach Vorlage aus." }); await post("w1", "Stop"); await reach(3);
+/* the better wording only comes on a click */
+setMode({ answer: { verdict: "improve", problem: 2, title: "Sag, woran man sieht, dass es fertig ist", why: "Mit einer Prüfung am Ende muss niemand nachfragen.", better: "Redesign the start page of japan-lernen so that it no longer looks like a template. Keep the text. It is done when [check, for example a screenshot at 390 px and 1280 px].", skill: "", skillWhy: "" } });
+await a.js("bridge.tipsAction('analyze', 'w1')"); setMode({ draft: { name: "ki-deutsch-glaetten", description: "Use this when a German text sounds like AI.", body: "Rewrite the text naturally.\nKeep headings and formatting.\nList all changed places at the end." } });
+await reach(4);
 await a.click('.pane[data-id="w1"] .term'); await a.mouse('mouseMoved', 700, 5, { button: 'none' }); await a.wait(800); await a.screenshot(B + '/tips-2-bar-collapsed.png');
 /* unfolded: the better task, the rule, the draft of the new skill */
 for (let k = 0; k < 2; k++) { await a.click('#observer .advice-title[aria-expanded="false"]'); await a.wait(200); }
