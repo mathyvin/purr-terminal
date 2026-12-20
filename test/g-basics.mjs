@@ -118,6 +118,19 @@ await test('Ctrl+C with a selection copies to the substitute clipboard', async (
   check((await a.js('bridge.clipboard()')).includes('KOPIERMICH'), 'clipboard'); await a.js('TERM.w1.term.clearSelection()');
 });
 
+/* OSC 52: Claude Code marks text itself (it catches the mouse) and copies it with this sequence. Written here by PowerShell, right after the Enter of the user, or later on its own. */
+const osc52 = (value, delay = 0) => `${delay ? `sleep -m ${delay}; ` : ''}[Console]::Write([char]27 + "]52;c;${value}" + [char]7)`;
+const b64 = t => Buffer.from(t, 'utf8').toString('base64');
+await test('A program copies with OSC 52 right after a key or click of the user: the text is in the clipboard, and a short note says so', async () => {
+  await a.js('bridge.copy("old")'); await command(a, 'w1', osc52(b64('Grüße aus Claude, zwei\nZeilen')), 1200);
+  equal(await a.js('bridge.clipboard()'), 'Grüße aus Claude, zwei\nZeilen', 'clipboard'); check((await a.js('document.querySelector("#toast").innerText')).includes(say('term.copied')), 'note');
+});
+await test('OSC 52 without input just before (a file that is only shown), a request to read the clipboard, and broken data change nothing', async () => {
+  await a.js('bridge.copy("stays")'); await command(a, 'w1', osc52(b64('sneaked in'), 4000), 300); await a.wait(5200); check((await text(a, 'w1')).includes('sleep -m 4000'), 'control: the command ran');
+  for (const v of ['?', '', '%%%not-base64']) await command(a, 'w1', osc52(v), 1000); equal(await a.js('bridge.clipboard()'), 'stays', 'clipboard unchanged');
+  check(!(await text(a, 'w1')).includes('c;c3RheXM'), 'nothing of the clipboard was written back');
+});
+
 /* Links from the terminal */
 await test('Links: the main process only lets http, https and local files through', async () => {
   const kindOf = u => checkLink(u)?.kind;

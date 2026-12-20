@@ -121,6 +121,8 @@ class Sessions {
     this.list.set(id, e);
     return { ok: true, pid: p.pid };
   }
+  /* Did the user type or click in this window a moment ago? (a program that copies with OSC 52 does it right after a mouse release or a key) */
+  recentInput(id, ms) { const e = this.list.get(id); return !!e && Date.now() - e.lastInput < ms; }
   resize(id, c, r) { try { this.list.get(id)?.pty.resize(c, r); } catch {} }
   has(id) { return this.list.has(id); }
   /* The interface has processed n characters: once there is room again, the PTY continues */

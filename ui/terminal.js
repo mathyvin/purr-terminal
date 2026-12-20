@@ -74,6 +74,7 @@ async function startTerm(id, opts = {}) {
   const u = new Unicode11Addon.Unicode11Addon(); term.loadAddon(u); term.unicode.activeVersion = '11';
   term.open(host); nameTerminalField(id);
   term.parser.registerOscHandler(7777, d => { t.extendedKeys = false; onFolderReport(id, d); return true; }); /* folder of the shell, checked in the main process */
+  term.parser.registerOscHandler(52, d => { bridge.terminalCopy(id, d.slice(0, 1.4e6)).then(ok => { if (ok) toast(tx('term.copied')); }, () => {}); return true; }); /* a program copies (Claude Code after marking with the mouse); the main process checks */
   term.onTitleChange(title => onTitle(id, title)); /* the window title of Claude Code: the main process turns it into the topic of the window */
   try { const w = new WebglAddon.WebglAddon(); w.onContextLoss(() => w.dispose()); term.loadAddon(w); } catch {} /* falls back to the DOM renderer */
   const t = TERM[id] = { term, fit, focusOnly: false, started: false, stuck: null, timer: null, extendedKeys: false };

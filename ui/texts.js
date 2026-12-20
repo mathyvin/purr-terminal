@@ -278,6 +278,7 @@ const TEXTS = {
   'foot.changes.aria': { en: '{tip}, {plus} lines added, {minus} removed', de: '{tip}, {plus} Zeilen neu, {minus} entfernt' }, 'foot.changes.aria.atLeast': { en: '{tip}, at least {plus} lines added, {minus} removed', de: '{tip}, mindestens {plus} Zeilen neu, {minus} entfernt' },
   'foot.context.tip': { en: 'Context {p} % used', de: 'Kontext zu {p} % belegt' }, 'foot.context.detail': { en: 'About {used} of {size} tokens. Applies to this session only.', de: 'Rund {used} von {size} Token. Gilt nur für diese Session.' }, 'foot.context.only': { en: 'Applies to this session only.', de: 'Gilt nur für diese Session.' },
   'foot.ended': { en: 'Session ended', de: 'Sitzung beendet' }, 'foot.guard': { en: 'Approval waiting, typing paused for a moment', de: 'Freigabe wartet, Eingabe kurz angehalten' },
+  'term.copied': { en: 'Copied', de: 'Kopiert' },
   'term.ended': { en: '[Session ended]', de: '[Sitzung beendet]' },
   'link.none': { en: 'Will not be opened', de: 'Wird nicht geöffnet' }, 'link.click.mac': { en: 'Cmd+click opens', de: 'Cmd+Klick öffnet' }, 'link.click.win': { en: 'Ctrl+click opens', de: 'Strg+Klick öffnet' },
   'quit.stuck': { en: 'Purr is not responding. Quit anyway?', de: 'Purr reagiert gerade nicht. Trotzdem beenden?' },

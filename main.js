@@ -206,6 +206,12 @@ function registerBridge() {
   handle('ack', (id, n) => { if (isId(id) && Number.isInteger(n) && n >= 0) sessions.ack(id, n); });
   handle('copy', t => { if (typeof t === 'string' && t.length < 1e6) copyText(t); });
   handle('clipboard', () => readClipboard().slice(0, 1e6));
+  /* OSC 52 from a program in a terminal (Claude Code copies a marked text this way). Only setting, never reading, only text, and only within 3 s after a key or click in that window: a file that is merely shown cannot fill the clipboard. */
+  handle('terminalCopy', (id, d) => {
+    if (!isId(id) || typeof d !== 'string' || d.length > 1.4e6 || !sessions.recentInput(id, 3000)) return false;
+    const m = /^[cpqs0-7]*;([A-Za-z0-9+/]+={0,2})$/.exec(d.replace(/\s+/g, '')); if (!m) return false; /* "?" (reading) and an empty value (clearing) are not served */
+    const t = Buffer.from(m[1], 'base64').toString('utf8'); if (!t || t.length > 1e6 || t.includes('\ufffd')) return false; copyText(t); return true;
+  });
   handle('titleBarHeight', px => { if (!MAC && win && isInt(Math.round(px), 20, 120)) win.setTitleBarOverlay({ color: BAR, symbolColor: SYMBOL, height: Math.round(px) }); });
   handle('link', t => { const r = checkLink(t); if (!r) return false; if (r.kind === 'external') shell.openExternal(r.target); else shell.showItemInFolder(r.target); return true; });
   handle('closeAlive', () => win?.closing?.alive());
