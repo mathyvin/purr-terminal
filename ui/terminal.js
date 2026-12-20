@@ -20,10 +20,13 @@ function shortLink(text) {
   try { const u = new URL(text); if (u.protocol === 'http:' || u.protocol === 'https:') { const p = u.pathname + u.search; return u.protocol + '//' + u.host + (p.length > 48 ? p.slice(0, 40) + '…' + p.slice(-6) : p === '/' ? '' : p); } if (u.protocol === 'file:') { const p = decodeURIComponent(u.pathname); return p.length > 60 ? '…' + p.slice(-58) : p; } } catch {}
   return null;
 }
+const VIEW_FILE = /\.(md|markdown|png|jpe?g|gif|webp|svg|bmp|ico|avif)$/i;
+/* A link to a Markdown file or picture: file:, or the editor links Codex writes (vscode://file/C:/x.md:12). It opens in the viewer with a plain click, like a name in the text. */
+const viewableLink = t => /^(file:|(vscode|vscode-insiders|cursor|windsurf):\/\/file\/)/i.test(t) && VIEW_FILE.test(t.split(/[?#]/)[0].replace(/(:\d+){1,2}$/, ''));
 const linkHandler = {
   allowNonHttpProtocols: true, /* only for file:, the main process drops everything except http, https and local files */
-  activate(e, text) { if (isMac() ? e.metaKey : e.ctrlKey) openLink(text); },
-  hover(e, text) { const k = shortLink(text), t = $('#tip'); t.classList.remove('long'); t.innerHTML = `<div><span>${esc(k || tx('link.none'))}</span>${k ? `<kbd>${esc(tx(isMac() ? 'link.click.mac' : 'link.click.win'))}</kbd>` : ''}</div>`; t.showPopover(); const q = t.getBoundingClientRect(); t.style.left = clamp(e.clientX + 8, 6, innerWidth - q.width - 6) + 'px'; t.style.top = (e.clientY + 22 + q.height > innerHeight ? e.clientY - q.height - 10 : e.clientY + 22) + 'px'; },
+  activate(e, text) { if (viewableLink(text)) { if (!TERM[e.target?.closest?.('.pane')?.dataset.id]?.focusOnly) openViewer({ link: text }); return; } if (isMac() ? e.metaKey : e.ctrlKey) openLink(text); },
+  hover(e, text) { if (viewableLink(text)) return fileLinkTip(e, linkPathText(text)); const k = shortLink(text), t = $('#tip'); t.classList.remove('long'); t.innerHTML = `<div><span>${esc(k || tx('link.none'))}</span>${k ? `<kbd>${esc(tx(isMac() ? 'link.click.mac' : 'link.click.win'))}</kbd>` : ''}</div>`; t.showPopover(); const q = t.getBoundingClientRect(); t.style.left = clamp(e.clientX + 8, 6, innerWidth - q.width - 6) + 'px'; t.style.top = (e.clientY + 22 + q.height > innerHeight ? e.clientY - q.height - 10 : e.clientY + 22) + 'px'; },
   leave() { hideTip(); }
 };
 
@@ -75,6 +78,7 @@ async function startTerm(id, opts = {}) {
   term.open(host); nameTerminalField(id);
   term.parser.registerOscHandler(7777, d => { t.extendedKeys = false; onFolderReport(id, d); return true; }); /* folder of the shell, checked in the main process */
   term.parser.registerOscHandler(52, d => { bridge.terminalCopy(id, d.slice(0, 1.4e6)).then(ok => { if (ok) toast(tx('term.copied')); }, () => {}); return true; }); /* a program copies (Claude Code after marking with the mouse); the main process checks */
+  term.registerLinkProvider(fileLinkProvider(id)); /* names of Markdown files and pictures (viewer.js) */
   term.onTitleChange(title => onTitle(id, title)); /* the window title of Claude Code: the main process turns it into the topic of the window */
   try { const w = new WebglAddon.WebglAddon(); w.onContextLoss(() => w.dispose()); term.loadAddon(w); } catch {} /* falls back to the DOM renderer */
   const t = TERM[id] = { term, fit, focusOnly: false, started: false, stuck: null, timer: null, extendedKeys: false };

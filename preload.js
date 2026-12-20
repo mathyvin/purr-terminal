@@ -6,7 +6,7 @@ const listen = k => fn => { const h = (_e, ...a) => fn(...a); ipcRenderer.on(k, 
 contextBridge.exposeInMainWorld('bridge', Object.freeze({
   start: call('start'), setLanguage: call('setLanguage'), resumeOffer: call('resumeOffer'), closedList: call('closedList'), write: call('write'), resize: call('resize'), end: call('end'), isRunning: call('isRunning'),
   branch: call('branch'), paneState: call('paneState'), limits: call('limits'), changes: call('changes'), reportFolder: call('reportFolder'), changeList: call('changeList'), patch: call('patch'), onChanges: listen('changes'), chooseFolder: call('chooseFolder'), folderExists: call('folderExists'),
-  ack: call('ack'), loadState: call('loadState'), saveState: call('saveState'), copy: call('copy'), clipboard: call('clipboard'), terminalCopy: call('terminalCopy'),
+  ack: call('ack'), loadState: call('loadState'), saveState: call('saveState'), copy: call('copy'), clipboard: call('clipboard'), terminalCopy: call('terminalCopy'), viewFind: call('viewFind'), viewOpen: call('viewOpen'), viewStamp: call('viewStamp'), viewOutside: call('viewOutside'),
   titleBarHeight: call('titleBarHeight'), openLink: call('link'), platform: call('platform'), menuActive: call('menuActive'),
   onData: listen('data'), onEnd: listen('ended'), onState: listen('state'), onGuard: listen('guard'), onValues: listen('values'), onLimits: listen('limits'), onCloseRequest: listen('close-request'), closeAlive: call('closeAlive'), closeAnswer: call('closeAnswer'),
   setupStatus: call('setupStatus'), setupGuide: call('setupGuide'), tipsConfigure: call('tipsConfigure'), tipsAvailable: call('tipsAvailable'), tipsState: call('tipsState'), tipsAction: call('tipsAction'), onTips: listen('tips'),

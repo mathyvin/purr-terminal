@@ -8,6 +8,7 @@ const { HookServer } = require('./hooks');
 const { Sessions } = require('./sessions');
 const { branchOf } = require('./git');
 const { checkLink } = require('./links');
+const Viewer = require('./viewer');
 const { Changes } = require('./changes');
 const { checkCwd, projectOf, suggestProjects, instructionText } = require('./cwd');
 const { Topics, cleanLabel } = require('./topic');
@@ -213,7 +214,23 @@ function registerBridge() {
     const t = Buffer.from(m[1], 'base64').toString('utf8'); if (!t || t.length > 1e6 || t.includes('\ufffd')) return false; copyText(t); return true;
   });
   handle('titleBarHeight', px => { if (!MAC && win && isInt(Math.round(px), 20, 120)) win.setTitleBarOverlay({ color: BAR, symbolColor: SYMBOL, height: Math.round(px) }); });
-  handle('link', t => { const r = checkLink(t); if (!r) return false; if (r.kind === 'external') shell.openExternal(r.target); else shell.showItemInFolder(r.target); return true; });
+  /* Opening something outside: test runs write it to a file instead */
+  const openOutside = (how, target) => { if (process.env.TERMINAL_TEST_OPEN_LOG) fs.appendFileSync(process.env.TERMINAL_TEST_OPEN_LOG, how + ' ' + target + '\n'); else if (how === 'external') shell.openExternal(target); else if (how === 'reveal') shell.showItemInFolder(target); else if (how === 'app') shell.openPath(target); };
+  handle('link', t => { const r = checkLink(t); if (!r) return false; openOutside(r.kind, r.target); return true; });
+  /* Viewer for Markdown and pictures (viewer.js). Names from a terminal are looked up in the folder of the window and in its project, a link in a Markdown file next to that file. */
+  handle('viewFind', (id, names) => { if (!isId(id) || !folderOf.has(id) || !Array.isArray(names) || names.length > 40) return []; const bases = [...new Set([cwds.get(id), folderOf.get(id)].filter(Boolean))]; return names.map(n => Viewer.resolveName(n, bases, HOME)); });
+  handle('viewOpen', o => {
+    if (!o || typeof o !== 'object') return null;
+    if (typeof o.from === 'string' && Viewer.viewable(o.from) && path.isAbsolute(o.from)) { const f = Viewer.resolveName(o.name, [path.dirname(o.from)], HOME); return f && Viewer.readFile(f); }
+    if (typeof o.link === 'string' && o.link.length < 2000) { /* a file link (OSC 8) from a terminal, also the editor links of Codex */
+      const m = /^(?:vscode|vscode-insiders|cursor|windsurf):\/\/file\/([^?#]+)$/i.exec(o.link);
+      if (m) { let p; try { p = decodeURIComponent(m[1]).replace(/(?::\d+){1,2}$/, ''); } catch { return null; } if (!/^[a-z]:[\\/]/i.test(p)) p = '/' + p.replace(/^\/+/, ''); return Viewer.readFile(path.normalize(p)); }
+      const r = checkLink(o.link); return r?.kind === 'reveal' ? Viewer.readFile(r.target) : null;
+    }
+    return Viewer.readFile(o.path);
+  });
+  handle('viewStamp', f => Viewer.stampOf(f));
+  handle('viewOutside', (how, f) => { if ((how !== 'reveal' && how !== 'app') || Viewer.stampOf(f) === null) return false; openOutside(how, f); return true; }); /* only files the viewer serves itself, so nothing that runs */
   handle('closeAlive', () => win?.closing?.alive());
   handle('closeAnswer', yes => win?.closing?.answer(yes));
   handle('menuActive', () => Menu.getApplicationMenu() !== null);

@@ -120,6 +120,14 @@ Data folder: `%APPDATA%\Purr` with `state.json`, `limits.json`, `window.json`, `
 - "Neues Terminal" and splitting in all four directions ask: same or other project.
 - Shortcuts: Ctrl + / Ctrl - / Ctrl 0 (Mac: Cmd) for the terminal font. Splitting: Ctrl+Alt+arrow (all four directions), Ctrl+Shift+D/E (right), Ctrl+Shift+O (down). Mac like iTerm2 (Cmd+D, Cmd+Shift+D, Cmd+Ctrl+arrow, Cmd+Option+arrow, Cmd+[ ], Cmd+T, Cmd+W), only checked via a set platform, not on a real Mac. Ctrl+D and Ctrl+Shift+- stay with the shell.
 
+## Viewer for Markdown and pictures
+
+- Names in a terminal line (`README.md`, `docs/plan.md:12`, `~/x.png`, `C:\\a\\b.md`) are found by a link provider in `ui/viewer.js`. Claude Code 2.1 writes file names as plain text (OSC 8 only for web addresses), Codex may write editor links (`vscode://file/C:/x.md:12`); both open with a plain click. Web addresses still need Ctrl+click.
+- Only the main process touches the disk (`viewer.js`): a name becomes a link only if it is an existing file with one of the extensions (md, markdown, png, jpg, jpeg, gif, webp, svg, bmp, ico, avif), looked up in the folder of the window and in its project. Network and device paths are refused. Markdown up to 2 MB, pictures up to 30 MB, and a picture is only shown if its first bytes match its extension.
+- Markdown is turned into elements by `ui/viewer.js` itself, no package: every text is escaped first, raw HTML is not taken over (pictures and links in it become Markdown, other tags are dropped), `javascript:` links are dropped, pictures from the web are not loaded (Purr makes no network requests), local ones next to the file are. A link to another Markdown file opens it in the viewer with a way back.
+- While open, the file is checked every 1.5 s and shown anew at the same place. "Show in folder" and "Open in its usual program" only work for files the viewer serves, so never for a program.
+- Tests: `npm test -- viewer`. Images: `node test/screenshots-viewer.mjs [folder]`.
+
 ## Hidden windows
 
 - A window can be hidden (minus in its header, Ctrl+Shift+H, palette) and brought back (click in the sidebar, menu "n hidden" in the top bar, Ctrl+Shift+U for the last one, palette, observer, "needs you"). Nothing is ended: the PTY runs on, states, calls, tips and the question on quitting count it like any other.
