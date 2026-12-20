@@ -52,10 +52,10 @@ async function start() {
     if (z.tips && typeof z.tips === 'object' && ['claude', 'codex'].includes(z.tips.provider)) tipsPrefs = { on: z.tips.on === true, provider: z.tips.provider };
     if (z.diagnosis && Array.isArray(z.diagnosis.checked)) diagPrefs = { checked: DIAG_IDS.filter(id => z.diagnosis.checked.includes(id)) };
     const ok = [...new Set(Array.isArray(z.order) ? z.order : [])].filter(id => typeof id === 'string' && /^w\d+$/.test(id) && z.panes?.[id] && typeof z.panes[id].folder === 'string' && ['claude', 'codex', 'terminal'].includes(z.panes[id].kind));
-    ok.forEach(id => { const { folder, kind } = z.panes[id], project = typeof z.panes[id].project === 'string' ? z.panes[id].project : folder; panes[id] = { id, folder, project, kind, name: projectName(project), icon: iconOfProject(project), label: typeof z.panes[id].label === 'string' ? z.panes[id].label.slice(0, 60) : '', topic: '', state: kind === 'codex' ? 'unknown' : 'ready', since: Date.now(), agents: 0, branch: '', model: '', context: null, changes: null, alive: true }; });
+    ok.forEach(id => { const { folder, kind } = z.panes[id], project = typeof z.panes[id].project === 'string' ? z.panes[id].project : folder; panes[id] = { id, folder, project, kind, name: projectName(project), icon: iconOfProject(project), label: typeof z.panes[id].label === 'string' ? z.panes[id].label.slice(0, 60) : '', hiddenSince: z.panes[id].hiddenSince > 0 && Number.isFinite(z.panes[id].hiddenSince) ? z.panes[id].hiddenSince : 0, topic: '', state: kind === 'codex' ? 'unknown' : 'ready', since: Date.now(), agents: 0, branch: '', model: '', context: null, changes: null, alive: true }; });
     counter = Math.max(counter, ...ok.map(id => +id.slice(1))); /* never hand out a number that a pane already has */
     order = ok; tree = z.tree && isValidTree(z.tree, ok) && ids(z.tree).length === ok.length ? z.tree : ok.length ? buildLayout('grid', ok, ok[0], 1200, 800) : null; layout = z.layout || null;
-    active = ok.includes(z.active) ? z.active : ok[0] || null;
+    active = ok.includes(z.active) && !isHidden(z.active) ? z.active : visibleIds()[0] || null;
   }
   order.forEach(buildPane); order.forEach(id => ensureIcon(panes[id].project)); applySettings(); loading = false; arrange(true); tipsStart(); refreshClosed(); if (!setupDone) openSetup();
   await nextFrame(); arrange(true);

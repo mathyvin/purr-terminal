@@ -13,7 +13,7 @@ let counter = 0, recent = [], profiles = [], platform = 'win32', successUntil = 
 const leaf = id => ({ id }), split = (dir, a, b, r = .5) => ({ dir, r, a, b });
 
 let saveTimer;
-const snapshot = () => ({ v: 1, tree, order, active, counter, layout, settings, setup: { done: setupDone }, tips: tipsPrefs, diagnosis: diagPrefs, recent, profiles, icons: projectIcons, panes: Object.fromEntries(order.map(id => [id, { folder: panes[id].folder, project: panes[id].project, kind: panes[id].kind, ...(panes[id].label ? { label: panes[id].label } : {}) }])) });
+const snapshot = () => ({ v: 1, tree, order, active, counter, layout, settings, setup: { done: setupDone }, tips: tipsPrefs, diagnosis: diagPrefs, recent, profiles, icons: projectIcons, panes: Object.fromEntries(order.map(id => [id, { folder: panes[id].folder, project: panes[id].project, kind: panes[id].kind, ...(panes[id].label ? { label: panes[id].label } : {}), ...(panes[id].hiddenSince ? { hiddenSince: panes[id].hiddenSince } : {}) }])) });
 function save() { if (loading) return; clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, 300); }
 function saveNow() { if (loading) return Promise.resolve(); clearTimeout(saveTimer); return bridge.saveState(snapshot()); }
 function updateSettings(o) { Object.assign(settings, o); applySettings(); save(); }

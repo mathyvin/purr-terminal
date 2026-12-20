@@ -4,14 +4,14 @@ const iconButton = (command, icon, text, extra = '') => `<button class="icon-btn
 /* The texts of a pane's header buttons, set on every update so that they follow the language */
 function paneTexts(e) {
   const set = (sel, key) => { const b = e.querySelector(sel); if (!b) return; const t = tx(key); b.dataset.tip = t; b.setAttribute('aria-label', t); };
-  set('.head-icon', 'icon.change'); set('[data-cmd="splitRight"]', 'pane.splitRight'); set('[data-cmd="splitDown"]', 'pane.splitDown'); set('[data-cmd="close"]', 'common.close');
+  set('.head-icon', 'icon.change'); set('[data-cmd="splitRight"]', 'pane.splitRight'); set('[data-cmd="splitDown"]', 'pane.splitDown'); set('[data-cmd="hide"]', 'pane.hide'); set('[data-cmd="close"]', 'common.close');
 }
 const pixelIcon = id => `<canvas class="pixel" width="12" height="12" data-icon="${id}" aria-hidden="true"></canvas>`;
 
 function buildPane(id) {
   const e = document.createElement('section'); e.className = 'pane'; e.dataset.id = id;
   e.innerHTML = `<header class="head"><button class="head-icon" data-cmd="pickIcon" aria-haspopup="dialog">${pixelIcon(id)}</button><h2></h2><span class="meta kind" hidden></span><span class="topic" hidden></span><span class="meta branch" hidden></span><span class="mode" hidden></span><div class="state"></div><button class="chip num" hidden></button>
-    <div class="tools">${iconButton('splitRight', 'square-split-horizontal', '', 'small')}${iconButton('splitDown', 'square-split-vertical', '', 'small')}${iconButton('maximize', 'maximize-2', '', 'small')}${iconButton('close', 'x', '', 'small')}</div></header>
+    <div class="tools">${iconButton('splitRight', 'square-split-horizontal', '', 'small')}${iconButton('splitDown', 'square-split-vertical', '', 'small')}${iconButton('hide', 'minus', '', 'small')}${iconButton('maximize', 'maximize-2', '', 'small')}${iconButton('close', 'x', '', 'small')}</div></header>
     <div class="body"><div class="offer" hidden></div><div class="term"></div></div>
     <footer class="foot" hidden><span class="hint" role="status" hidden></span><span class="spacer"></span><button class="meta changes" data-cmd="changes" hidden></button><span class="meta model" hidden></span><span class="context" hidden></span></footer>`;
   /* A click that only fetches the pane should trigger nothing in the terminal */
@@ -27,7 +27,7 @@ function buildPane(id) {
 const isFinished = f => f.state === 'done' && !f.agents;
 function seen(id) { const f = panes[id]; if (!f?.unseen) return; f.unseen = false; el[id]?.classList.remove('finished'); }
 function updatePane(id) {
-  const e = el[id], f = panes[id]; if (!e || !f) return; const concealed = maximized && maximized !== id;
+  const e = el[id], f = panes[id]; if (!e || !f) return; const concealed = isHidden(id) || maximized && maximized !== id;
   e.className = `pane s-${f.state}${isFinished(f) && f.unseen ? ' finished' : ''}${id === active ? ' active' : ''}${maximized === id ? ' maximized' : ''}${concealed ? ' gone' : ''}${f.alive === false ? ' ended' : ''}`;
   const kd = e.querySelector('.kind'); kd.hidden = !(f.kind === 'codex' || f.kind === 'claude' && order.some(o => panes[o]?.kind === 'codex')); /* only where it tells something apart: without a Codex window nothing is labelled */ kd.textContent = f.kind === 'codex' ? tx('kind.codex') : tx('kind.claude');
   const topic = topicOf(f); e.setAttribute('aria-label', `${f.name}${topic ? ', ' + topic : ''}, ${stateText(f)}`);
@@ -104,8 +104,9 @@ let rects = {};
 function arrange(instant) {
   const b = $('#stage'), W = b.clientWidth, H = b.clientHeight, G = 6, handles = [];
   if (instant) { b.classList.add('dragging'); requestAnimationFrame(() => requestAnimationFrame(() => { if (!b._dragging) b.classList.remove('dragging'); })); }
-  rects = {}; if (tree) (function place(n, x, y, w, h) {
+  rects = {}; if (shows(tree)) (function place(n, x, y, w, h) {
     if (n.id) { rects[n.id] = { x, y, w, h }; return; }
+    if (!shows(n.a)) return place(n.b, x, y, w, h); if (!shows(n.b)) return place(n.a, x, y, w, h); /* a hidden part leaves its room to the other one */
     const horizontal = n.dir === 'x', l = (horizontal ? w : h) - G, a = Math.round(l * n.r);
     if (horizontal) { place(n.a, x, y, a, h); handles.push({ n, x: x + a, y, w: G, h, s: x, l }); place(n.b, x + a + G, y, l - a, h); }
     else { place(n.a, x, y, w, a); handles.push({ n, x, y: y + a, w, h: G, s: y, l }); place(n.b, x, y + a + G, w, l - a); }
@@ -133,19 +134,19 @@ function newHandle() {
 const MIN_W = 240, MIN_H = 120, GAP = 6;
 /* Where does another pane fit? The requested direction first, then the other one, then the largest pane. Null if nothing fits. */
 function splitSpot(target, dir) {
-  const fits = (r, d) => d === 'x' ? r.w >= 2 * MIN_W + GAP : r.h >= 2 * MIN_H + GAP, existing = id => ids(tree).includes(id) ? id : null;
-  const z = existing(target) || existing(active) || ids(tree)[0], r = rects[z] || { w: 2, h: 1 }, first = dir || (r.w >= r.h * 1.3 ? 'x' : 'y'), second = first === 'x' ? 'y' : 'x';
+  const fits = (r, d) => d === 'x' ? r.w >= 2 * MIN_W + GAP : r.h >= 2 * MIN_H + GAP, onStage = ids(visibleTree(tree)), existing = id => onStage.includes(id) ? id : null;
+  const z = existing(target) || existing(active) || onStage[0], r = rects[z] || { w: 2, h: 1 }, first = dir || (r.w >= r.h * 1.3 ? 'x' : 'y'), second = first === 'x' ? 'y' : 'x';
   if (fits(r, first)) return { id: z, dir: first }; if (fits(r, second)) return { id: z, dir: second };
-  const bySize = Object.entries(rects).filter(([i]) => ids(tree).includes(i)).sort((p, q) => q[1].w * q[1].h - p[1].w * p[1].h);
+  const bySize = Object.entries(rects).filter(([i]) => onStage.includes(i)).sort((p, q) => q[1].w * q[1].h - p[1].w * p[1].h);
   for (const [i, q] of bySize) { const d = q.w >= q.h * 1.3 ? 'x' : 'y'; if (fits(q, d)) return { id: i, dir: d }; if (fits(q, d === 'x' ? 'y' : 'x')) return { id: i, dir: d === 'x' ? 'y' : 'x' }; }
   return null;
 }
 async function openPane(folder, kind, target = null, dir = null, id = 'w' + (counter + 1), before = false, mode = 'normal', signIn = '', closed = null) {
-  let spot = null; if (tree) { spot = splitSpot(target, dir); if (!spot) { toast(tx('pane.noRoom')); return null; } }
+  let spot = null; if (shows(tree)) { spot = splitSpot(target, dir); if (!spot) { toast(tx('pane.noRoom')); return null; } }
   counter++; if (!signIn) rememberFolder(folder); rememberLayout(); ensureIcon(folder);
   panes[id] = { id, folder, project: folder, kind, name: projectName(folder), icon: iconOfProject(folder), label: closed?.label || '', topic: '', state: kind === 'codex' ? 'unknown' : 'ready', since: Date.now(), agents: 0, branch: '', model: '', context: null, changes: null, alive: true };
   order.push(id); maximized = null;
-  if (!tree) tree = leaf(id); else tree = replaceNode(tree, spot.id, n => before ? split(spot.dir, leaf(id), n) : split(spot.dir, n, leaf(id)));
+  if (!tree) tree = leaf(id); else if (!spot) tree = split('x', tree, leaf(id)); /* all others are hidden */ else tree = replaceNode(tree, spot.id, n => before ? split(spot.dir, leaf(id), n) : split(spot.dir, n, leaf(id)));
   layout = null; active = id; buildPane(id); renderAll(); save(); await nextFrame(); arrange(true);
   if (await startTerm(id, { mode, signIn, closed: closed?.key }) && panes[id]) { loadBranch(id); if (active === id && !$('dialog[open]')) focusTerminal(id); } return id;
 }
@@ -156,7 +157,7 @@ async function closePane(id, force) {
   rememberLayout(); bridge.end(id, { label: f.label, topic: f.topic }).then(refreshClosed, () => {}); TERM[id]?.term.dispose(); delete TERM[id];
   tree = replaceNode(tree, id, () => null); order = order.filter(x => x !== id); layout = null; if (maximized === id) maximized = null;
   el[id]?.remove(); delete el[id]; delete panes[id]; clearTimeout(animations[id]);
-  if (active === id) active = ids(tree)[0] || null; renderAll(); save(); if (active) focusTerminal(active);
+  if (active === id) active = ids(visibleTree(tree))[0] || null; renderAll(); save(); if (active) focusTerminal(active);
 }
 /* The chats of windows that were closed, newest first (resume.js). The list is kept here, so that dialog and palette show it at once. */
 let closedChats = [], reopening = false;
@@ -171,7 +172,15 @@ async function reopenClosed(key, z = {}) {
   } finally { reopening = false; }
 }
 function focusTerminal(id) { if (id && panes[id]?.offer) { el[id]?.querySelector('.offer .btn.main')?.focus(); return; } if (id && TERM[id]) TERM[id].term.focus(); }
-function focusPane(id) { if (!panes[id]) return; seen(id); if (maximized && maximized !== id) maximized = id; active = id; maximized ? renderAll() : renderActive(); focusTerminal(id); save(); }
+/* Hiding a pane, like minimizing a program: it leaves the stage, everything in it keeps running, the sidebar and the top bar still show it. Only the user brings it back, a call does not. */
+function hidePane(id = active) {
+  if (!panes[id] || isHidden(id)) return; const l = ids(visibleTree(tree)), i = l.indexOf(id);
+  panes[id].hiddenSince = Math.max(Date.now(), ...hiddenIds().map(x => panes[x].hiddenSince + 1)); layout = null; if (maximized === id) maximized = null;
+  if (active === id) active = l[i + 1] || l[i - 1] || null; renderAll(); active ? focusTerminal(active) : $('#empty button')?.focus();
+}
+function showAllHidden() { const l = hiddenIds(); if (!l.length) return; for (const id of l) panes[id].hiddenSince = 0; layout = maximized = null; active = l.at(-1); seen(active); renderAll(); focusTerminal(active); }
+const showLastHidden = () => focusPane(hiddenIds().at(-1));
+function focusPane(id) { if (!panes[id]) return; seen(id); const back = isHidden(id); if (back) { panes[id].hiddenSince = 0; layout = null; } if (maximized && maximized !== id) maximized = id; active = id; maximized || back ? renderAll() : renderActive(); focusTerminal(id); save(); }
 function toggleMaximize(id = active) { if (!panes[id]) return; maximized = maximized === id ? null : id; active = id; renderAll(); focusTerminal(id); }
 function focusNeighbor(dx, dy) {
   if (!active || !rects[active]) return; const m = r => [r.x + r.w / 2, r.y + r.h / 2], [x, y] = m(rects[active]); let best = null, score = 1e9;
@@ -210,5 +219,5 @@ $('#stage').addEventListener('dblclick', e => { if (e.target.closest('.head') &&
 $('#stage').addEventListener('click', e => {
   const id = e.target.closest('.pane')?.dataset.id, b = e.target.closest('[data-cmd]'); if (!id || !b) return;
   if (b.dataset.cmd === 'pickIcon' && Date.now() - lastDragEnd < 400) return; /* the end of a drag that began on the picture is no click */
-  ({ splitRight: () => openNewDialog(id, 'x'), splitDown: () => openNewDialog(id, 'y'), maximize: () => toggleMaximize(id), close: () => closePane(id), changes: () => openSheet(id), pickIcon: () => openIconPicker(id, b), resumeSession: () => continuePane(id, true), freshSession: () => continuePane(id, false) })[b.dataset.cmd]?.();
+  ({ splitRight: () => openNewDialog(id, 'x'), splitDown: () => openNewDialog(id, 'y'), hide: () => hidePane(id), maximize: () => toggleMaximize(id), close: () => closePane(id), changes: () => openSheet(id), pickIcon: () => openIconPicker(id, b), resumeSession: () => continuePane(id, true), freshSession: () => continuePane(id, false) })[b.dataset.cmd]?.();
 });

@@ -95,6 +95,7 @@ One click shows everything that is not committed yet, file by file, without leav
 - **One set of rules for both agents.** Purr notices when `CLAUDE.md` and `AGENTS.md` drift apart and offers to keep the shared part in one file. Every change is backed up, and you can take it back right after.
 - **Pictures per project.** Each project gets a small pixel icon. You can pick another one or have one drawn.
 - **Split, move, maximize.** Windows are split with a key, dragged to a new place and laid out as a grid, in columns, in rows, or with one large window.
+- **Hide and bring back.** A window can leave the stage while its agent keeps working. The list still shows it, it still calls when it needs you, and it comes back to the same place.
 - **English and German.** The language switches at once, running terminals stay untouched.
 - **Usable by more people.** Measured contrast, every function by keyboard, an option for screen readers, and Windows high contrast.
 
@@ -150,6 +151,8 @@ On macOS use Cmd in place of Ctrl.
 | `Ctrl` `Shift` `S` | New terminal |
 | `Ctrl` `Alt` `←` `→` `↑` `↓` | Split in that direction |
 | `Ctrl` `Shift` `Enter` | Maximize or restore |
+| `Ctrl` `Shift` `H` | Hide terminal, it keeps running |
+| `Ctrl` `Shift` `U` | Show the last hidden terminal |
 | `Ctrl` `Shift` `X` | Close terminal |
 | `Ctrl` `Shift` `T` | Reopen the last closed chat |
 | `Ctrl` `Shift` `L` | Observer |

@@ -120,6 +120,14 @@ Data folder: `%APPDATA%\Purr` with `state.json`, `limits.json`, `window.json`, `
 - "Neues Terminal" and splitting in all four directions ask: same or other project.
 - Shortcuts: Ctrl + / Ctrl - / Ctrl 0 (Mac: Cmd) for the terminal font. Splitting: Ctrl+Alt+arrow (all four directions), Ctrl+Shift+D/E (right), Ctrl+Shift+O (down). Mac like iTerm2 (Cmd+D, Cmd+Shift+D, Cmd+Ctrl+arrow, Cmd+Option+arrow, Cmd+[ ], Cmd+T, Cmd+W), only checked via a set platform, not on a real Mac. Ctrl+D and Ctrl+Shift+- stay with the shell.
 
+## Hidden windows
+
+- A window can be hidden (minus in its header, Ctrl+Shift+H, palette) and brought back (click in the sidebar, menu "n hidden" in the top bar, Ctrl+Shift+U for the last one, palette, observer, "needs you"). Nothing is ended: the PTY runs on, states, calls, tips and the question on quitting count it like any other.
+- `hiddenSince` (a time, in `state.json` per pane) is the whole state. The leaf stays in `tree`, `arrange()` gives the room of a hidden part to the other one, so a window comes back to exactly its old place. `tree` always holds every pane of `order`; whatever is about the stage uses `visibleIds()` and `visibleTree()`.
+- A new arrangement or profile is made of the visible windows, the hidden ones get a place at its edge (`keepHidden`). If windows were opened in the meantime, one that comes back can be smaller than 240 x 120, it is never refused.
+- A hidden window that needs the user calls but never appears by itself, so that the keyboard does not land in an approval. `active` is null when everything is hidden.
+- Tests: `npm test -- hide`. Images: `node test/screenshots-hide.mjs [folder]`.
+
 ## Codex windows
 
 A third kind of window next to Claude and Terminal (choice in "Neues Terminal", splitting, restart; grayed out with a hint if Codex is not installed). The head carries the word "Codex"; Claude windows say "Claude" only while a Codex window is open. No logo, no new color.

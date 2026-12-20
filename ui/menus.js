@@ -9,20 +9,23 @@ const COMMANDS = {
   splitDown: { get label() { return tx('cmd.splitDown'); }, icon: 'square-split-vertical', keys: ['C S o', 'A C ArrowDown'], macKeys: ['C S d', 'C S o', 'C K ArrowDown'], run: () => active && openNewDialog(active, 'y'), available: () => active },
   splitUp: { get label() { return tx('cmd.splitUp'); }, icon: 'square-split-vertical', keys: 'A C ArrowUp', macKeys: 'C K ArrowUp', run: () => active && openNewDialog(active, 'y', true), available: () => active },
   maximize: { get label() { return tx('cmd.maximize'); }, icon: 'maximize-2', keys: 'C S Enter', run: () => toggleMaximize(), available: () => active },
+  hide: { get label() { return tx('cmd.hide'); }, icon: 'eye-off', keys: 'C S h', run: () => hidePane(), available: () => active },
+  showHidden: { get label() { return tx('cmd.showHidden'); }, icon: 'eye', keys: 'C S u', run: showLastHidden, available: () => hiddenIds().length },
+  showAllHidden: { get label() { return tx('cmd.showAllHidden'); }, icon: 'eye', run: showAllHidden, available: () => hiddenIds().length > 1 },
   close: { get label() { return tx('cmd.close'); }, icon: 'x', keys: 'C S x', macKeys: ['C w', 'C S x'], run: () => active && closePane(active), available: () => active },
   reopen: { get label() { return tx('closed.command'); }, icon: 'history', keys: 'C S t', run: () => reopenClosed() },
-  previous: { get label() { return tx('cmd.previous'); }, icon: 'arrow-left', macKeys: 'C [', run: () => cyclePane(-1), available: () => order.length > 1 },
-  next: { get label() { return tx('cmd.next'); }, icon: 'arrow-right', macKeys: 'C ]', run: () => cyclePane(1), available: () => order.length > 1 },
+  previous: { get label() { return tx('cmd.previous'); }, icon: 'arrow-left', macKeys: 'C [', run: () => cyclePane(-1), available: () => visibleIds().length > 1 },
+  next: { get label() { return tx('cmd.next'); }, icon: 'arrow-right', macKeys: 'C ]', run: () => cyclePane(1), available: () => visibleIds().length > 1 },
   fontLarger: { get label() { return tx('cmd.fontLarger'); }, icon: 'plus', keys: ['C =', 'C +', 'C S +'], run: () => stepFont(1) },
   fontSmaller: { get label() { return tx('cmd.fontSmaller'); }, icon: 'minus', keys: 'C -', run: () => stepFont(-1) },
   fontReset: { get label() { return tx('cmd.fontReset'); }, icon: 'minus', keys: 'C 0', run: () => stepFont(0) },
   sidebar: { get label() { return tx('cmd.sidebar'); }, icon: 'panel-left', keys: 'C S b', run: () => { if (focusMode) { focusMode = false; if (settings.sidebar !== 'off') return renderAll(); } if (settings.sidebar === 'off') return updateSettings({ sidebar: sidebarBefore }); sidebarBefore = settings.sidebar; updateSettings({ sidebar: 'off' }); } },
   focusMode: { get label() { return tx('cmd.focusMode'); }, icon: 'focus', keys: 'C S f', run: () => { focusMode = !focusMode; renderAll(); focusTerminal(active); } },
   observer: { get label() { return tx('cmd.observer'); }, icon: 'eye', keys: 'C S l', run: () => { observerOpen = focusMode ? true : !observerOpen; focusMode = false; renderAll(); if (!observerOpen) focusTerminal(active); } },
-  layoutGrid: { get label() { return tx('cmd.layoutGrid'); }, icon: 'layout-grid', run: () => setLayout('grid'), available: () => order.length },
-  layoutColumns: { get label() { return tx('cmd.layoutColumns'); }, icon: 'columns-3', run: () => setLayout('columns'), available: () => order.length },
-  layoutRows: { get label() { return tx('cmd.layoutRows'); }, icon: 'rows-2', run: () => setLayout('rows'), available: () => order.length },
-  layoutMain: { get label() { return tx('cmd.layoutMain'); }, icon: 'layout-panel-left', run: () => setLayout('main'), available: () => order.length },
+  layoutGrid: { get label() { return tx('cmd.layoutGrid'); }, icon: 'layout-grid', run: () => setLayout('grid'), available: () => visibleIds().length },
+  layoutColumns: { get label() { return tx('cmd.layoutColumns'); }, icon: 'columns-3', run: () => setLayout('columns'), available: () => visibleIds().length },
+  layoutRows: { get label() { return tx('cmd.layoutRows'); }, icon: 'rows-2', run: () => setLayout('rows'), available: () => visibleIds().length },
+  layoutMain: { get label() { return tx('cmd.layoutMain'); }, icon: 'layout-panel-left', run: () => setLayout('main'), available: () => visibleIds().length },
   layoutBack: { get label() { return tx('cmd.layoutBack'); }, icon: 'undo-2', keys: 'C S z', run: restoreLayout },
   settings: { get label() { return tx('cmd.settings'); }, icon: 'settings-2', keys: 'C ,', run: () => { const m = $('#settingsMenu'); m.matches(':popover-open') ? m.hidePopover() : m.showPopover(); } },
   changes: { get label() { return tx('cmd.changes'); }, icon: 'file-diff', run: () => openSheet(), available: () => active && panes[active]?.changes },
@@ -75,7 +78,7 @@ $('#ask').addEventListener('click', e => { const w = e.target.closest('[data-ans
 $('#ask').addEventListener('cancel', e => { e.preventDefault(); answerDialog(false); });
 $('#ask').addEventListener('close', () => { if (!$('#ask').open) answerDialog(false); });
 
-const cyclePane = d => { if (order.length > 1) focusPane(order[(order.indexOf(active) + d + order.length) % order.length]); };
+const cyclePane = d => { const l = visibleIds(); if (l.length > 1) focusPane(l[(l.indexOf(active) + d + l.length) % l.length]); };
 /* Terminal font in steps of 1 px, same setting and same limits as in the menu */
 function stepFont(d) { const g = d === 0 ? 14 : clamp(settings.fontSize + d, 11, 24); if (g !== settings.fontSize) updateSettings({ fontSize: g }); toast(tx('font.toast', { n: g })); }
 let newAvailable = {}; /* which programs are installed (only Codex can be missing here) */
@@ -143,7 +146,7 @@ function openPalette() {
 }
 function search(q) {
   const w = q.toLowerCase().split(/\s+/).filter(Boolean), matches = t => w.every(x => t.toLowerCase().includes(x));
-  const s = [...waitingPanes(), ...order.filter(id => panes[id].state !== 'waiting')].filter(id => matches(panes[id].name + ' ' + topicOf(panes[id]) + ' ' + stateText(panes[id]))).map(id => ({ group: tx('palette.terminals'), html: `${pixelIcon(id)}<span>${esc(panes[id].name)}${topicOf(panes[id]) ? `<span class="topic">${esc(topicOf(panes[id]))}</span>` : ''}</span>${glyph(panes[id].state)}<kbd class="num">${esc(stateText(panes[id]))}</kbd>`, run: () => focusPane(id) }));
+  const s = [...waitingPanes(), ...order.filter(id => panes[id].state !== 'waiting')].filter(id => matches(panes[id].name + ' ' + topicOf(panes[id]) + ' ' + stateText(panes[id]) + (isHidden(id) ? ' ' + tx('pane.hidden') : ''))).map(id => ({ group: tx('palette.terminals'), html: `${pixelIcon(id)}<span>${esc(panes[id].name)}${topicOf(panes[id]) ? `<span class="topic">${esc(topicOf(panes[id]))}</span>` : ''}</span>${hiddenMark(panes[id])}${glyph(panes[id].state)}<kbd class="num">${esc(stateText(panes[id]))}</kbd>`, run: () => focusPane(id) }));
   const b = Object.entries(COMMANDS).filter(([, x]) => !x.silent && (!x.available || x.available()) && matches(x.label)).map(([k, x]) => ({ group: tx('palette.commands'), html: `${ic(x.icon)}<span>${esc(x.label)}</span><kbd>${keysLabel(k)}</kbd>`, run: x.run }));
   const p = profiles.filter(x => matches(tx('palette.profile') + ' ' + x.name)).map(x => ({ group: tx('palette.profiles'), html: `${ic('layout-panel-left')}<span>${esc(x.name)}</span><kbd>${esc(tx('palette.layout'))}</kbd>`, run: () => loadProfile(x.name) }));
   const c = closedChats.filter(x => matches(tx('closed.title') + ' ' + closedName(x) + ' ' + closedInfo(x))).map(x => ({ group: tx('closed.title'), html: `${ic('history')}<span>${esc(closedName(x))}</span><kbd>${esc(closedInfo(x))}</kbd>`, run: () => reopenClosed(x.key) }));
@@ -164,12 +167,15 @@ const commandItem = (b, t, on) => `<button class="item" data-cmd="${b}">${ic(COM
 const avatarPicker = () => `<h3>${esc(tx('set.avatar'))}<span>${esc(avatarName())}</span></h3><div class="avatars" role="radiogroup" aria-label="${esc(tx('set.avatar.aria'))}">${AVATARS.list.map(a => `<button role="radio" data-pick-avatar="${a.id}" aria-checked="${a.id === settings.avatar}" aria-label="${esc(a.name)}, ${esc(tx(`avatar.${a.id}.kind`))}" data-tip="${esc(a.name)}" data-tip2="${esc(tx(`avatar.${a.id}.motto`))}">${avatarCanvas(24, a.id)}</button>`).join('')}</div>${checkItem('avatarColored', esc(tx('set.avatar.colored')))}${checkItem('avatarMoves', esc(tx('set.avatar.moves')))}`;
 let addingProfile = false;
 function layoutMenu() {
-  const z = (b, t, kind) => `<button class="item" data-cmd="${b}">${ic(COMMANDS[b].icon)}<span>${t}</span><kbd class="num">${order.length ? sizeTextFor(kind) : ''}</kbd>${layout === kind ? ic('check') : '<i class="slot"></i>'}</button>`;
+  const z = (b, t, kind) => `<button class="item" data-cmd="${b}">${ic(COMMANDS[b].icon)}<span>${t}</span><kbd class="num">${visibleIds().length ? sizeTextFor(kind) : ''}</kbd>${layout === kind ? ic('check') : '<i class="slot"></i>'}</button>`;
   return `<h3>${esc(tx('lay.title'))}<em>${esc(tx('lay.hint'))}</em></h3>${z('layoutGrid', esc(tx('lay.grid')), 'grid')}${z('layoutMain', esc(tx('lay.main')), 'main')}${z('layoutColumns', esc(tx('lay.columns')), 'columns')}${z('layoutRows', esc(tx('lay.rows')), 'rows')}<hr>${commandItem('maximize', esc(tx(maximized ? 'pane.restore' : 'lay.maximize')))}${commandItem('layoutBack')}<hr>
     <h3>${esc(tx('lay.profiles'))}</h3>${profiles.map(p => `<div class="item profile"><button data-load-profile="${esc(p.name)}">${esc(p.name)}</button><button class="icon-btn small" data-delete-profile="${esc(p.name)}" data-tip="${esc(tx('lay.delete'))}" aria-label="${esc(tx('lay.delete.aria', { name: p.name }))}">${ic('x', 'sm')}</button></div>`).join('')}
     ${addingProfile ? `<form class="item profile-form"><input id="profileName" maxlength="40" placeholder="${esc(tx('lay.placeholder'))}" aria-label="${esc(tx('lay.name.aria'))}" autocomplete="off"></form>` : `<button class="item" data-new-profile>${ic('plus')}<span>${esc(tx('lay.save'))}</span></button>`}`;
 }
+/* The hidden windows, the last one first */
+const hiddenMenu = () => { const l = hiddenIds().reverse(); return `<h3>${esc(tx('hidden.menu'))}</h3>${l.map(id => { const f = panes[id], topic = topicOf(f); return `<button class="item" data-show="${id}">${pixelIcon(id)}<span class="name">${esc(f.name)}${topic ? `<span class="topic">${esc(topic)}</span>` : ''}</span>${glyph(f.state)}<kbd class="num">${esc(stateText(f))}</kbd></button>`; }).join('')}${l.length > 1 ? `<hr>${commandItem('showAllHidden', esc(tx('hidden.all')))}` : ''}`; };
 const MENUS = {
+  hiddenMenu,
   settingsMenu: () => `${stepper('fontSize', tx('set.font'), settings.fontSize + ' px')}${stepper('ui', tx('set.ui'), Math.round(settings.ui * 100) + ' %')}<hr>
     <div class="item"><span>${esc(tx('lang.label'))}</span>${seg('lang', [['en', esc(tx('lang.en'))], ['de', esc(tx('lang.de'))]])}</div><hr>
     <h3>${esc(tx('set.sidebar'))}</h3><div class="item">${seg('sidebar', [['full', esc(tx('set.wide'))], ['icons', esc(tx('set.narrow'))], ['off', esc(tx('set.off'))]])}</div>
@@ -182,10 +188,10 @@ const MENUS = {
     ${avatarPicker()}<hr>${checkItem('dimIdle', esc(tx('set.dim')))}${checkItem('screenReader', esc(tx('set.reader')))}${commandItem('focusMode', null, focusMode)}${commandItem('palette')}${commandItem('setup')}`,
   layoutMenu: layoutMenu
 };
-function renderMenu(m) { const o = m.scrollTop; m.innerHTML = MENUS[m.id](); m.scrollTop = o; drawAvatars(); }
-const MENU_BUTTON = { settingsMenu: '[data-cmd="settings"]', layoutMenu: '[data-cmd="layout"]' };
+function renderMenu(m) { const o = m.scrollTop; m.innerHTML = MENUS[m.id](); m.scrollTop = o; drawAvatars(); if (m.id === 'hiddenMenu') drawIcons(); }
+const MENU_BUTTON = { settingsMenu: '[data-cmd="settings"]', layoutMenu: '[data-cmd="layout"]', hiddenMenu: '[data-cmd="hiddenMenu"]' };
 $$('.menu').forEach(m => {
-  m.addEventListener('beforetoggle', e => { const q = $('#topbar ' + MENU_BUTTON[m.id]); q?.setAttribute('aria-expanded', e.newState === 'open'); if (e.newState !== 'open' || !q) return; renderMenu(m); const r = q.getBoundingClientRect(); m.style.top = r.bottom + 4 + 'px'; m.style.right = Math.max(8, innerWidth - r.right) + 'px'; });
+  m.addEventListener('beforetoggle', e => { const q = $('#topbar ' + MENU_BUTTON[m.id]); q?.setAttribute('aria-expanded', e.newState === 'open'); if (e.newState !== 'open' || !q) return; renderMenu(m); const r = q.getBoundingClientRect(); m.style.top = r.bottom + 4 + 'px'; if (m.id === 'hiddenMenu') m.style.left = Math.max(8, Math.min(r.left, innerWidth - 8 - 19 * 16 * settings.ui)) + 'px'; /* its button is on the left */ else m.style.right = Math.max(8, innerWidth - r.right) + 'px'; });
   m.addEventListener('toggle', e => { if (e.newState === 'closed') { addingProfile = false; if (!$('dialog[open]')) focusTerminal(active); } });
   m.addEventListener('click', e => {
     const q = s => e.target.closest(s); let x;
@@ -193,6 +199,7 @@ $$('.menu').forEach(m => {
       if (x = q('[data-load-profile]')) { m.hidePopover(); return loadProfile(x.dataset.loadProfile); } if (x = q('[data-delete-profile]')) { deleteProfile(x.dataset.deleteProfile); return renderMenu(m); }
       if (q('[data-new-profile]')) { addingProfile = true; renderMenu(m); const i = $('#profileName'); i.focus(); i.form.onsubmit = ev => { ev.preventDefault(); saveProfile(i.value); m.hidePopover(); }; return; }
     }
+    if (x = q('[data-show]')) { m.hidePopover(); return focusPane(x.dataset.show); }
     if (x = q('[data-tips-menu]')) { tipsToggle(); return; } if (x = q('[data-tips-provider]')) { tipsSetProvider(x.dataset.tipsProvider); return; }
     if (x = q('[data-pick-avatar]')) updateSettings({ avatar: x.dataset.pickAvatar });
     else if (x = q('[data-step]')) { const d = +x.dataset.delta; updateSettings(x.dataset.step === 'ui' ? { ui: UI_SCALES[clamp(UI_SCALES.indexOf(settings.ui) + d, 0, UI_SCALES.length - 1)] } : { fontSize: clamp(settings.fontSize + d, 11, 24) }); }

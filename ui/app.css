@@ -55,11 +55,12 @@ canvas[data-avatar] { image-rendering: pixelated; flex: none; display: block; }
 .topbar .count { color: var(--text-2); font-size: var(--fs-small); margin-left: var(--sp1); white-space: nowrap; }
 .topbar .call { height: 1.75rem; padding: 0 var(--sp2); margin-left: var(--sp2); border-radius: var(--radius-small); display: flex; align-items: center; gap: var(--sp2); font-size: var(--fs-small); white-space: nowrap; transition: background var(--fast); }
 .topbar .call:hover { background: var(--hover); }
+.topbar .btn[data-cmd="hiddenMenu"] { font-size: var(--fs-small); gap: .375rem; color: var(--text-2); } .topbar .btn[data-cmd="hiddenMenu"]:is(:hover, [aria-expanded="true"]) { color: var(--text-1); background: var(--hover); }
 .topbar .spacer { flex: 1; }
 .topbar .call-n { display: none; }
 /* When the bar gets too narrow (a narrow window or a large interface), the count of terminals and the words of the call give way, the call keeps its sign, its number and its name for screen readers */
 .topbar { container: topbar / inline-size; }
-@container topbar (max-width: 30rem) { .topbar .count, .topbar .call-word { display: none; } .topbar .call-n { display: inline; } }
+@container topbar (max-width: 30rem) { .topbar .count, .topbar .call-word, .topbar .away-word { display: none; } .topbar .call-n { display: inline; } }
 /* ---------- Sidebar ---------- */
 .main { display: flex; min-height: 0; min-width: 0; }
 .sidebar { container: sidebar / inline-size; width: var(--sidebar-wide); flex: none; background: var(--sidebar); border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; position: relative; }
@@ -88,6 +89,9 @@ canvas[data-avatar] { image-rendering: pixelated; flex: none; display: block; }
 .session.single .name { font-weight: 500; }
 .session .step { font-size: var(--fs-small); line-height: 1.35; color: var(--text-2); }
 .session .brief { display: flex; align-items: center; gap: .3125rem; font-size: var(--fs-small); flex: none; }
+/* Hidden, still running. In the narrow bar the mark sits at the corner of the picture, opposite the state. */
+.session.away .pixel { opacity: .45; } .away-mark, .item > .away-mark { flex: none; color: var(--text-2); }
+[data-mode="icons"] .away-mark { position: absolute; left: 0; bottom: 0; padding: 1px; border-radius: var(--radius-small); background: var(--sidebar); } [data-mode="icons"] .away-mark .ic { width: .75rem; height: .75rem; }
 .session:hover { background: var(--hover); }
 .session.selected { background: var(--selected); }
 .session.selected, .session.s-waiting, .session:hover { color: var(--text-1); }
@@ -259,7 +263,7 @@ dialog::backdrop { background: rgb(0 0 0 / .5); }
 .calm .pane:not(.active, .s-waiting, .highlighted, .ended, :hover) .body { opacity: .88; }
 #empty { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: var(--sp3); text-align: center; color: var(--text-2); }
 #empty h2 { color: var(--text-1); font-size: var(--fs-title); font-weight: 600; }
-#empty .btn { margin-top: var(--sp2); }
+#empty .btn { margin-top: var(--sp2); } #empty .actions { justify-content: center; }
 .actions { display: flex; gap: var(--sp2); justify-content: flex-end; }
 #ask { width: min(24rem, calc(100vw - 2rem)); margin: auto; padding: var(--sp4); border-radius: 8px; }
 #ask h2 { font-size: var(--fs-title); font-weight: 600; margin-bottom: var(--sp2); }
@@ -368,7 +372,7 @@ dialog::backdrop { background: rgb(0 0 0 / .5); }
 .head-icon:hover, .head-icon:focus-visible, .head-icon[aria-expanded="true"] { background: var(--hover); }
 .head .topic { flex: 0 3 auto; min-width: 0; color: var(--text-2); font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @container pane (max-width: 24rem) { .head .topic { display: none; } }
-.row .name .topic { margin-left: var(--sp2); color: var(--text-2); font-size: var(--fs-small); }
+:is(.row .name, .item) .topic { margin-left: var(--sp2); color: var(--text-2); font-size: var(--fs-small); }
 .picker { width: 19rem; }
 .picker h3 { padding: .375rem var(--sp2) 2px; color: var(--text-2); font-size: var(--fs-small); font-weight: 400; display: flex; justify-content: space-between; } .picker h3 span { color: var(--text-1); }
 .picker hr { border: 0; border-top: 1px solid var(--line); margin: var(--sp1) calc(-1 * var(--sp1)); }

@@ -25,15 +25,15 @@ addEventListener('pointerover', e => { avatarHover = !!e.target.closest?.('[data
 
 /* ---------- Top bar ---------- */
 function renderTopbar() { if (holdRender(renderTopbar)) return;
-  const r = waitingPanes().length, important = order.filter(id => ['waiting', 'error', 'done'].includes(panes[id].state)).length, countBadge = n => n ? `<span class="num">${n}</span>` : '';
+  const away = hiddenIds().length, r = waitingPanes().length, important = order.filter(id => ['waiting', 'error', 'done'].includes(panes[id].state)).length, countBadge = n => n ? `<span class="num">${n}</span>` : '';
   const unreadTips = tipsUnread().length, k = (b, image, text, on, n = 0, extra = '', note = '') => `<button class="icon-btn${n || extra ? ' with-count' : ''}" data-cmd="${b}" data-tip="${text}" aria-label="${text}${n ? tx('bar.open', { n }) : ''}${note}" ${on !== undefined ? `aria-pressed="${on}"` : ''}>${image}${countBadge(n)}${extra}</button>`;
   $('#topbar').innerHTML = `${k('sidebar', ic('panel-left'), tx('bar.sidebar'), settings.sidebar !== 'off' && !focusMode)}<canvas class="pixel logo" width="12" height="12" data-icon="logo" aria-hidden="true"></canvas>
-    <span class="count num">${plural(order.length, 'count.terminals')}</span>${setupResume !== null ? `<button class="btn quiet" data-cmd="setup">${ic('settings-2', 'sm')}${esc(tx('setup.continue'))}</button>` : ''}${offerIds().filter(id => !panes[id].offer.gone).length > 1 ? `<button class="btn quiet" data-cmd="resumeAll">${ic('history', 'sm')}${esc(tx('resume.all'))}</button>` : ''}${r ? `<button class="call" data-cmd="nextCall" data-tip="${esc(tx('call.next'))}" aria-label="${esc(plural(r, 'call'))}">${glyph('waiting')}<span class="call-n num">${r}</span><span class="call-word">${plural(r, 'call')}</span></button>` : ''}<span class="spacer"></span>
+    <span class="count num">${plural(order.length, 'count.terminals')}</span>${away ? `<button class="btn quiet" data-cmd="hiddenMenu" data-tip="${esc(tx('hidden.menu'))}" aria-label="${esc(tx('hidden.menu'))}: ${away}">${ic('eye-off', 'sm')}<span class="num">${away}</span><span class="away-word">${esc(tx('pane.hidden'))}</span></button>` : ''}${setupResume !== null ? `<button class="btn quiet" data-cmd="setup">${ic('settings-2', 'sm')}${esc(tx('setup.continue'))}</button>` : ''}${offerIds().filter(id => !panes[id].offer.gone).length > 1 ? `<button class="btn quiet" data-cmd="resumeAll">${ic('history', 'sm')}${esc(tx('resume.all'))}</button>` : ''}${r ? `<button class="call" data-cmd="nextCall" data-tip="${esc(tx('call.next'))}" aria-label="${esc(plural(r, 'call'))}">${glyph('waiting')}<span class="call-n num">${r}</span><span class="call-word">${plural(r, 'call')}</span></button>` : ''}<span class="spacer"></span>
     ${k('observer', avatarCanvas(24), tx('bar.observer'), observerOpen && !focusMode, important, tipsBadge(), unreadTips ? `, ${tx(unreadTips === 1 ? 'tips.count.one' : 'tips.count.many', { n: unreadTips })}` : '')}${k('new', ic('plus'), tx('bar.new'))}${k('layout', ic('layout-grid'), tx('bar.layout'))}${k('settings', ic('settings-2'), tx('bar.settings'))}`;
-  $('#topbar [data-cmd="layout"]').popoverTargetElement = $('#layoutMenu'); $('#topbar [data-cmd="settings"]').popoverTargetElement = $('#settingsMenu');
+  $('#topbar [data-cmd="layout"]').popoverTargetElement = $('#layoutMenu'); $('#topbar [data-cmd="settings"]').popoverTargetElement = $('#settingsMenu'); if (away) $('#topbar [data-cmd="hiddenMenu"]').popoverTargetElement = $('#hiddenMenu');
   drawIcons('logo'); drawAvatars(); document.title = r ? `(${r}) Purr` : 'Purr';
 }
-$('#topbar').addEventListener('click', e => { const b = e.target.closest('[data-cmd]')?.dataset.cmd; if (b && b !== 'layout' && b !== 'settings') COMMANDS[b].run(); });
+$('#topbar').addEventListener('click', e => { const b = e.target.closest('[data-cmd]')?.dataset.cmd; if (b && !['layout', 'settings', 'hiddenMenu'].includes(b)) COMMANDS[b].run(); });
 
 /* ---------- Sidebar ---------- */
 /* The list of windows and the usage limits are in sidebar.js */
@@ -73,10 +73,11 @@ for (const a of ['pointerleave', 'focusout']) $('#observer').addEventListener(a,
 
 /* ---------- Empty state ---------- */
 function renderEmpty() {
-  let l = $('#empty'); const isEmpty = !order.length;
+  let l = $('#empty'); const away = hiddenIds().length, isEmpty = order.length === away;
   if (!isEmpty) return l?.remove();
   if (!l) { l = document.createElement('div'); l.id = 'empty'; $('#stage').append(l); }
-  l.innerHTML = `<canvas class="pixel logo" width="12" height="12" data-icon="logo" aria-hidden="true"></canvas><h2>${esc(tx('empty.title'))}</h2><p>${esc(tx('empty.text'))}</p><button class="btn main" data-cmd="new">${ic('folder', 'sm')}${esc(tx('empty.choose'))}</button>`;
+  const button = (cmd, icon, key, main) => `<button class="btn${main ? ' main' : ''}" data-cmd="${cmd}">${icon ? ic(icon, 'sm') : ''}${esc(tx(key))}</button>`;
+  l.innerHTML = `<canvas class="pixel logo" width="12" height="12" data-icon="logo" aria-hidden="true"></canvas><h2>${esc(tx(away ? 'hidden.title' : 'empty.title'))}</h2><p>${esc(tx(away ? 'hidden.text' : 'empty.text'))}</p>${away ? `<div class="actions">${away > 1 ? button('showAllHidden', '', 'hidden.all') : ''}${button('showHidden', 'eye', away > 1 ? 'hidden.last' : 'hidden.one', true)}</div>` : button('new', 'folder', 'empty.choose', true)}`;
   l.querySelector('canvas').style.width = l.querySelector('canvas').style.height = pixelSize(48) + 'px'; drawIcons('logo');
 }
-$('#stage').addEventListener('click', e => { if (e.target.closest('#empty [data-cmd="new"]')) COMMANDS.new.run(); });
+$('#stage').addEventListener('click', e => { const b = e.target.closest('#empty [data-cmd]'); if (b) COMMANDS[b.dataset.cmd].run(); });
