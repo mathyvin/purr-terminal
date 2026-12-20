@@ -120,6 +120,8 @@ function keyFilter(id, e) {
     const ctrl = e.ctrlKey && !e.altKey && !e.metaKey, k = e.key.toLowerCase();
     if (ctrl && k === 'c' && t.term.hasSelection()) { bridge.copy(t.term.getSelection()); t.term.clearSelection(); return false; }
     if (ctrl && k === 'v') { e.preventDefault(); bridge.clipboard().then(x => pasteText(id, x)); return false; } /* no ^V into the shell */
+    /* Ctrl+Backspace deletes a word. xterm sends ^H, which PowerShell reads as a plain Backspace, so it goes out as Ctrl+W: that deletes a word in the shells, Claude Code and Codex. */
+    if (ctrl && !e.shiftKey && e.key === 'Backspace' && !isMac()) { e.preventDefault(); toPty(id, '\x17'); return false; }
     /* Ctrl+X starts a key sequence in Claude Code (Ctrl+X Ctrl+S: send now). Held a little too long, its repeats would cancel the sequence again. */
     if (ctrl && !e.shiftKey && k === 'x' && e.repeat && t.extendedKeys) { e.preventDefault(); return false; }
     /* Shift+Enter (new line) and Ctrl+Enter (send now) would both arrive as a plain Enter. Only for a program that can read them, a shell keeps its Enter. */

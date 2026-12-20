@@ -39,6 +39,7 @@
   --s-error: #c66f69;
   --s-idle: #8a8a8a;
   --border-waiting: rgb(227 163 59 / .7);
+  --border-done: #4cc46a; /* stronger than --s-done: a thin line has to differ from the gray frame of the active pane */
 
   /* Terminal palette, deliberately without amber. Body text slightly darker than the interface,
      otherwise light text on black glares and looks bold. */

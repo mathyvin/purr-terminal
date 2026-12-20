@@ -117,16 +117,18 @@ canvas[data-avatar] { image-rendering: pixelated; flex: none; display: block; }
 }
 .dragging .pane { transition: none; }
 .pane.active { border-color: var(--line-active); }
-.pane.active:not(.s-waiting):focus-within { border-color: var(--line-focus); }
+.pane.active:not(.s-waiting, .finished):focus-within { border-color: var(--line-focus); }
 .pane.active.s-waiting { border-color: var(--s-waiting); }
 .active > :is(.head, .agents), .active > .head .tools { background: var(--head-active); }
-.pane.highlighted:not(.s-waiting) { border-color: var(--text-2); }
+.pane.highlighted:not(.s-waiting, .finished) { border-color: var(--text-2); }
 .pane.highlighted.s-waiting { border-color: var(--s-waiting); }
 .pane.s-waiting { border-color: var(--border-waiting); animation: call 900ms ease-out; }
 @keyframes call { from { border-color: var(--s-waiting); } 60% { border-color: var(--s-waiting); } }
 @media (prefers-reduced-motion: reduce) { .pane.s-waiting { animation: none; } }
-/* Both at once: amber on the pane, the neutral focus ring around it with a gap */
-.pane.s-waiting.active { outline: 1px solid var(--line-active); outline-offset: 2px; }
+/* Done and no subagent left: green until the next prompt or the end of the session, also in the active pane */
+.pane.finished, .pane.finished.active { border-color: var(--border-done); }
+/* Both at once: amber or green on the pane, the neutral focus ring around it with a gap */
+.pane:is(.s-waiting, .finished).active { outline: 1px solid var(--line-active); outline-offset: 2px; }
 .pane.gone { visibility: hidden; }
 .head { position: relative; background: var(--head-bg); height: var(--head); flex: none; display: flex; align-items: center; gap: var(--sp2); padding: 0 .375rem 0 var(--sp3); border-bottom: 1px solid transparent; }
 .head h2 { font-weight: 500; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; transition: color var(--medium); }

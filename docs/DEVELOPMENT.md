@@ -101,6 +101,10 @@ In `ui/`: `state.js` (shared state and saving), `helpers.js`, `layout.js` (arran
 
 States: `unknown` (Codex window before its first report), `ready`, `working`, `waiting`, `done`, `error`, `limit` (StopFailure with `rate_limit`, ends with the next UserPromptSubmit; shows "bis HH:MM" only if an exhausted limit with a future end was reported). The mapping is in `transition()` in `hooks.js`.
 
+Done: a pane in the state `done` without a running subagent has a green frame (class `finished`, color `--border-done`) until the next prompt or the end of the session. Amber stays for "needs you".
+
+Leftover modes: a program that is killed cannot switch its terminal modes off again (mouse, bracketed paste, win32 keys, second screen), and marking, copying and typing would be broken in the shell. On Windows the prompt function switches them off every time (`LEFTOVER_MODES` in `sessions.js`). zsh and bash do not do this yet.
+
 The hooks come from one settings file per pane in the app's data folder. A shell function `claude` calls the real executable with `--settings`, also for a `claude` typed by hand. Global settings are not touched.
 
 Data folder: `%APPDATA%\Purr` with `state.json`, `limits.json`, `window.json`, `tips.json` and `error.log` (and `tips-run` for the calls of the tips). Earlier versions used `%APPDATA%\terminal-app` and `%APPDATA%\eigenes-terminal`. On the first start their data is taken over, the old folders stay as they are.

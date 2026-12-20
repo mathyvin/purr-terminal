@@ -1,5 +1,5 @@
 /* Test group: main run with two panes: input, splitting, hooks, states, menus, closing, restart. Runs alone with: npm test -- basics */
-import { say, launch, existsSync, pathToFileURL, createRequire, checkLink, T, FOLDER, FOLDER2, test, equal, check, TWO, processTree, alive, appAlive, closeWindow, quitApp, text, lines, ready, command, focusPane, termSize, until, PROBLEMS, visitViews, finish } from './shared.mjs';
+import { say, launch, existsSync, writeFileSync, pathToFileURL, createRequire, checkLink, T, FOLDER, FOLDER2, test, equal, check, TWO, processTree, alive, appAlive, closeWindow, quitApp, text, lines, ready, command, focusPane, termSize, until, PROBLEMS, visitViews, finish } from './shared.mjs';
 /* ---------- Group 2: main run with two panes ---------- */
 const a = await launch({ dataDir: T + '/ud-main', state: TWO }); await a.wait(1500); await ready(a, 'w1'); await ready(a, 'w2');
 const root = a.proc.pid;
@@ -60,6 +60,23 @@ await test('Pending approvals: whole input in the key, identical parallel reques
   s = transition(initialState(), 'PermissionRequest', bash('main')); s = transition(s, 'PermissionRequest', { ...bash('sub'), agent_id: 'ag' }); s = transition(s, 'SubagentStop', { agent_id: 'ag' }); equal([s.pending.length, s.state], [1, 'waiting'], 'the approval of the main agent stays');
   s = transition(initialState(), 'Notification', { notification_type: 'permission_prompt' }); equal(s.pending.length, 1, 'provisional entry'); s = transition(s, 'PermissionRequest', bash('r')); equal(s.pending.length, 1, 'PermissionRequest replaces it');
   s = transition(s, 'PostToolUse', bash('r')); equal([s.pending.length, s.state], [0, 'working'], 'after the tool nothing is pending any more');
+});
+await test('Done: green frame without subagents, also in the active pane, gone with the next prompt and never over a call', async () => {
+  const frame = async id => { await a.wait(600); return a.js(`(()=>{const p=document.createElement('i');p.style.color='var(--border-done)';document.body.append(p);const g=getComputedStyle(p).color;p.remove();return getComputedStyle(document.querySelector('.pane[data-id="${id}"]')).borderTopColor===g})()`); };
+  for (const id of ['w1', 'w2']) {
+    await focusPane(a, 'w1'); await post('UserPromptSubmit', {}, null, id); equal(await frame(id), false, id + ' working');
+    await post('SubagentStart', { agent_id: 'bg' }, null, id); await post('Stop', {}, null, id); equal(await frame(id), false, id + ' a subagent is still running'); await post('SubagentStop', { agent_id: 'bg' }, null, id); await post('Stop', {}, null, id); equal(await frame(id), true, id + ' done');
+    await post('PermissionRequest', { tool_name: 'Bash', tool_input: { command: 'x' } }, null, id); equal(await frame(id), false, id + ' needs the user'); await post('Stop', {}, null, id); equal(await frame(id), true, id + ' done again'); await post('UserPromptSubmit', {}, null, id); equal(await frame(id), false, id + ' next prompt'); await post('Interrupt', {}, null, id);
+  }
+});
+await test('A program that dies without cleaning up leaves a usable shell: marking, pasting, keys, first screen, the cursor stays in place', async () => {
+  writeFileSync(T + '/dies.cjs', "process.stdin.setRawMode(true); process.stdin.resume(); process.stdout.write('\\x1b[?1049h\\x1b[?1000h\\x1b[?1003h\\x1b[?1006h\\x1b[?1004h\\x1b[?2004h\\x1b[?1h\\x1b[?9001h', () => setTimeout(() => process.kill(process.pid), 1500));");
+  const modes = () => a.js(`(()=>{const m=TERM.w1.term.modes;return [m.mouseTrackingMode,m.bracketedPasteMode,m.applicationCursorKeysMode,TERM.w1.term.buffer.active.type]})()`), last = async () => (await text(a, 'w1')).trimEnd().split('\n').at(-1);
+  await command(a, 'w1', 'echo before-it', 600); await a.type(`& '${process.execPath}' '${T}/dies.cjs'`); await a.press('Enter');
+  check(await until(a, async () => (await modes())[0] === 'any'), 'control: the modes were on: ' + JSON.stringify(await modes())); check(await until(a, async () => (await modes())[3] === 'normal'), 'still on the second screen'); await a.wait(600); equal(await modes(), ['none', false, false, 'normal'], 'modes');
+  check((await text(a, 'w1')).includes('before-it'), 'the text before it is still there'); await a.js(`bridge.copy('echo one two'); 0`); await focusPane(a, 'w1'); await a.press('v', 'C'); await a.wait(700); check(/> echo one two$/.test(await last()), 'pasted: ' + await last());
+  await a.press('Backspace', 'C'); await a.wait(400); check(/> echo one$/.test((await last()).trimEnd()), 'Ctrl+Backspace deletes the word: ' + await last()); await a.press('Escape'); await a.wait(200);
+  for (const w of ['first', 'second']) await command(a, 'w1', 'echo ' + w, 700); const l = (await text(a, 'w1')).trimEnd().split('\n').slice(-5).map(x => x.replace(/^PS .*> ?/, '> ').trim()); equal(l, ['> echo first', 'first', '> echo second', 'second', '>'], 'nothing is overwritten at a normal prompt');
 });
 await test('Broken hook bodies do not crash the main process (B3)', async () => {
   for (const k of [{ agent_id: { toString: null }, tool_name: { a: 1 }, tool_input: 5 }, { agent_id: ['x'], notification_type: {} }, []]) for (const e of ['PermissionRequest', 'SubagentStart', 'Stop', 'Notification', 'PostToolUse']) equal((await post(e, k)).status, 200, e);
