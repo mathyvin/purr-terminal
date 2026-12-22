@@ -6,6 +6,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { readHead, parseHead, pluginFolders } = require('./skills');
+const { PRICES } = require('./prices');
 
 const MAX_FILE = 256 * 1024;
 const note = (code, weight, params = {}, copy = null) => ({ code, weight, params, copy });
@@ -94,14 +95,14 @@ function referencedFiles(text) {
 /* Every file of a project as a path with slashes, for names that are written from a subfolder ("architektur/x.md" under a heading "docs/"). Bounded in number, depth and time.
    complete: false means the limit came first, then nothing may be called missing because of this list. */
 const SKIP_DIRS = new Set(['.git', 'node_modules', '.next', '.nuxt', 'dist', 'build', 'out', 'target', '.venv', 'venv', '__pycache__', '.turbo', '.cache', 'coverage', '.vercel']);
-function projectFiles(root, { max = 60000, ms = 1500, now = Date.now } = {}) {
+function projectFiles(root, { max = 60000, ms = 1500, now = Date.now, keepCase = false } = {}) {
   const files = [], end = now() + ms; let complete = true;
   const walk = (dir, rel, depth) => {
     let l; try { l = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
     for (const e of l) {
       if (files.length >= max || now() > end) { complete = false; return; }
       if (e.isDirectory()) { if (depth < 14 && !SKIP_DIRS.has(e.name)) walk(path.join(dir, e.name), rel + e.name + '/', depth + 1); else if (depth >= 14) complete = false; }
-      else files.push((rel + e.name).toLowerCase());
+      else files.push(keepCase ? rel + e.name : (rel + e.name).toLowerCase());
     }
   };
   walk(root, '', 0); return { files, complete };
@@ -180,4 +181,35 @@ function checkSkills({ project, home }) {
   return done(facts, notes);
 }
 
-module.exports = { projectFiles, checkContext, checkUsageResult, checkInstructions, checkSkills, allSkills, instructionFiles, reallyInside, readLimited, referencedFiles, sentencesOf, shoutingLines, countLines, note, MAX_FILE, LONG_DESCRIPTION, TOTAL_CHARS };
+/* ---------- Models: names of Claude models in the code of the project ---------- */
+/* Code and settings only. Notes, reports and measurements (md, json) name old models on purpose. A real .env is never opened, only its example. */
+const MODEL_FILE = /(?:\.(?:[cm]?[jt]sx?|py|rb|go|rs|java|kt|cs|php|swift|sh|zsh|ps1|ya?ml|toml)|(?:^|\/)\.env\.(?:example|sample|template))$/i;
+/* claude-opus-5-5, claude-opus-4-20250514 and the old order claude-3-5-sonnet. Not inside a longer name (my-claude-opus-5). */
+const MODEL_NAME = /(?<![\w-])claude-(?:(fable|mythos|opus|sonnet|haiku)-(\d{1,2})(?!\d)(?:-(\d{1,2})(?!\d))?|(\d)(?:-(\d))?-(opus|sonnet|haiku))(?![a-z]|-\d{1,2}(?!\d))/g;
+const rank = v => { const [a, b = 0] = v.split('.').map(Number); return a * 100 + b; };
+const newestOf = family => Object.keys(PRICES[family]).sort((a, b) => rank(b) - rank(a))[0];
+const shown = (family, version) => family[0].toUpperCase() + family.slice(1) + '\u00a0' + version;
+/* The models a text names, each once: { family, version } */
+function modelsIn(text) {
+  const found = new Map(); for (const m of String(text).matchAll(MODEL_NAME)) { const family = m[1] || m[6], version = (m[2] || m[4]) + (m[3] || m[5] ? '.' + (m[3] || m[5]) : ''); found.set(family + ' ' + version, { family, version }); }
+  return [...found.values()];
+}
+/* Reads in small steps so that the app stays reachable. Bounded in number and time; what was left out is said. */
+async function checkModels({ project, flag = {}, onProgress, max = 8000, ms = 10000, now = Date.now }) {
+  const all = projectFiles(project, { keepCase: true }), files = all.files.filter(f => MODEL_FILE.test(f) && !f.startsWith('.claude/worktrees/')), end = now() + ms, found = new Map(); let complete = all.complete && files.length <= max, pause = now(), withModel = 0;
+  for (const [i, rel] of files.slice(0, max).entries()) {
+    if (now() - pause > 15) { onProgress?.(i, files.length); await new Promise(r => setImmediate(r)); pause = now(); if (flag.cancelled) return { status: 'unavailable', reason: 'cancelled', facts: [], notes: [] }; if (pause > end) { complete = false; break; } }
+    const file = path.join(project, rel), t = reallyInside(project, file) ? readLimited(file) : null; if (!t) continue; if (t.cut) complete = false;
+    const models = modelsIn(t.text); if (models.length) withModel++; for (const m of models) { const k = m.family + ' ' + m.version; (found.get(k) || found.set(k, { ...m, files: [] }).get(k)).files.push(rel); }
+  }
+  const models = [...found.values()].sort((a, b) => a.family.localeCompare(b.family) || rank(b.version) - rank(a.version)), facts = [], notes = [];
+  facts.push(models.length ? fact('ids', { n: withModel, names: list(models.map(m => shown(m.family, m.version)), 8) }) : fact('noids')); if (!complete) facts.push(fact('partial'));
+  for (const family of new Set(models.map(m => m.family))) {
+    const newest = newestOf(family), old = models.filter(m => m.family === family && rank(m.version) < rank(newest)); if (!old.length) continue;
+    const id = v => `claude-${family}-${v.replace('.', '-')}`, where = [...new Set(old.flatMap(m => m.files))];
+    notes.push(note('model.old', 45, { names: list(old.map(m => shown(family, m.version)), 4), newest: shown(family, newest), n: where.length }, `/claude-api migrate all files of this project from ${old.map(m => m.version).map(v => shown(family, v).replace('\u00a0', ' ')).join(', ')} to ${id(newest)}. The old names are in ${where.slice(0, 8).join(', ')}${where.length > 8 ? ` and ${where.length - 8} more files` : ''}. Also adapt the request settings the new model rejects, run the tests, and leave price tables and notes about past measurements as they are.`));
+  }
+  return done(facts, notes);
+}
+
+module.exports = { checkModels, modelsIn, projectFiles, checkContext, checkUsageResult, checkInstructions, checkSkills, allSkills, instructionFiles, reallyInside, readLimited, referencedFiles, sentencesOf, shoutingLines, countLines, note, MAX_FILE, LONG_DESCRIPTION, TOTAL_CHARS };

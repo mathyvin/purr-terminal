@@ -15,7 +15,7 @@ const A = require('./diagnosis-answers');
 
 /* The checks in the order they run: free ones first, then the ones with a call. cost: number of calls. */
 const CHECKS = [
-  { id: 'context', cost: 0 }, { id: 'usage', cost: 0 }, { id: 'instructions', cost: 0 }, { id: 'skills', cost: 0 },
+  { id: 'context', cost: 0 }, { id: 'usage', cost: 0 }, { id: 'instructions', cost: 0 }, { id: 'skills', cost: 0 }, { id: 'models', cost: 0 },
   { id: 'lastTask', cost: 1 }, { id: 'instructionsDeep', cost: 1 }, { id: 'skillDeep', cost: 1 }, { id: 'split', cost: 1 }
 ];
 const IDS = CHECKS.map(c => c.id), costOf = id => CHECKS.find(c => c.id === id)?.cost ?? 0;
@@ -96,6 +96,7 @@ class Diagnosis {
       }
       case 'instructions': return C.checkInstructions({ project, home });
       case 'skills': return C.checkSkills({ project, home });
+      case 'models': return C.checkModels({ project, flag: run.flag, onProgress: (done, total) => { item.progress = { done, total }; this.emit(); } });
       case 'lastTask': return this.lastTask(run);
       case 'instructionsDeep': return this.fileCheck(run, 'instructions');
       case 'skillDeep': return this.fileCheck(run, 'skill');

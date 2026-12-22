@@ -1,5 +1,5 @@
 /* Test group: main run with two panes: input, splitting, hooks, states, menus, closing, restart. Runs alone with: npm test -- basics */
-import { say, launch, existsSync, writeFileSync, pathToFileURL, createRequire, checkLink, T, FOLDER, FOLDER2, test, equal, check, TWO, processTree, alive, appAlive, closeWindow, quitApp, text, lines, ready, command, focusPane, termSize, until, PROBLEMS, visitViews, finish } from './shared.mjs';
+import { makeState, say, launch, existsSync, writeFileSync, pathToFileURL, createRequire, checkLink, T, FOLDER, FOLDER2, test, equal, check, TWO, processTree, alive, appAlive, closeWindow, quitApp, text, lines, ready, command, focusPane, termSize, until, PROBLEMS, visitViews, finish } from './shared.mjs';
 /* ---------- Group 2: main run with two panes ---------- */
 const a = await launch({ dataDir: T + '/ud-main', state: TWO }); await a.wait(1500); await ready(a, 'w1'); await ready(a, 'w2');
 const root = a.proc.pid;
@@ -271,6 +271,17 @@ await test('The settings files of the hooks are removed after the end', async ()
   });
   await test('Restart: no script errors', async () => equal([b.errors, b.mainErrors], [[], []], 'errors'));
   await quitApp(b);
+}
+
+/* ---------- The real clipboard ---------- */
+/* All other tests use a stand-in. Here the app reads the real one, only reading: nothing of it is printed or changed. (22.12.2026: Electron answers with a promise, the stand-in did not, and Ctrl+V was broken for days while every test passed.) */
+{
+  const d = await launch({ dataDir: T + '/ud-clipboard', env: { TERMINAL_TEST_CLIPBOARD: '0' }, state: makeState(['w1'], { id: 'w1' }) }); await ready(d, 'w1');
+  await test('The real clipboard can be read: the main process answers with a text, not with an error', async () => equal(await d.js(`bridge.clipboard().then(x => typeof x, e => 'error: ' + e.message)`), 'string', 'answer'));
+  await quitApp(d);
+  const e = await launch({ dataDir: T + '/ud-clipboard2', env: { TERMINAL_TEST_CLIPBOARD: 'broken' }, state: makeState(['w1'], { id: 'w1' }) }); await ready(e, 'w1');
+  await test('If the clipboard cannot be read, Ctrl+V says so instead of doing nothing', async () => { await focusPane(e, 'w1'); await e.press('v', 'C'); check(await until(e, async () => (await e.js('document.querySelector("#toast").textContent')).includes(say('term.pasteFailed'))), 'no note'); });
+  await quitApp(e);
 }
 
 finish();

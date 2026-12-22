@@ -2,7 +2,7 @@
 /* Diagnosis in the observer: the list of checks with ticks, the start, the progress and the results. Everything shown here is text that the main process
    has already checked, and it only ever enters the page as text. Nothing in here writes into a terminal or changes a file. */
 const DIAG_CHECKS = [
-  { id: 'context', cost: 0 }, { id: 'usage', cost: 0 }, { id: 'instructions', cost: 0 }, { id: 'skills', cost: 0 },
+  { id: 'context', cost: 0 }, { id: 'usage', cost: 0 }, { id: 'instructions', cost: 0 }, { id: 'skills', cost: 0 }, { id: 'models', cost: 0 },
   { id: 'lastTask', cost: 1 }, { id: 'instructionsDeep', cost: 1 }, { id: 'skillDeep', cost: 1 }, { id: 'split', cost: 1 }
 ];
 const DIAG_IDS = DIAG_CHECKS.map(c => c.id);
@@ -91,6 +91,7 @@ function diagFactHtml(f) {
     case 'cache': return line(tx('diag.fact.cache', { pct: Math.round(p.pct) }));
     case 'unpriced': return line(tx('diag.fact.unpriced', { names: p.names.map(diagModel).join(', ') }));
     case 'skipped': return line(diagTx('diag.fact.skipped', p));
+    case 'ids': return line(diagTx('diag.fact.ids', p));
     case 'file': return line(tx('diag.fact.file', p));
     case 'skills': return line(tx('diag.fact.skills', p));
     case 'chars': return line(tx('diag.fact.chars', { tokens: diagNum(p.tokens) }));

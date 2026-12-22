@@ -40,8 +40,10 @@ protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: t
 
 /* In test runs (the switch is only set there) the clipboard lives in memory, the user's real one stays untouched */
 const SETUP_MS = Number.isFinite(+process.env.TERMINAL_TEST_SETUP_MS) && +process.env.TERMINAL_TEST_SETUP_MS > 0 ? +process.env.TERMINAL_TEST_SETUP_MS : 8000; /* time limit of one login question, a test run may shorten it */
-const TEST_CLIPBOARD = process.env.TERMINAL_TEST_CLIPBOARD === '1'; let fakeClipboard = '';
-const copyText = t => TEST_CLIPBOARD ? (fakeClipboard = t) : clipboard.writeText(t), readClipboard = () => TEST_CLIPBOARD ? fakeClipboard : clipboard.readText();
+const TEST_CLIPBOARD = process.env.TERMINAL_TEST_CLIPBOARD; /* 1: in memory, broken: reading fails */ let fakeClipboard = '';
+/* Electron answers with promises here. The stand-in does the same, otherwise the tests pass while pasting is broken in the real app. */
+const BOARD = TEST_CLIPBOARD === '1' || TEST_CLIPBOARD === 'broken' ? { writeText: async t => { fakeClipboard = t; }, readText: async () => { if (TEST_CLIPBOARD === 'broken') throw new Error('broken'); return fakeClipboard; } } : clipboard;
+const copyText = t => BOARD.writeText(t), readClipboard = async () => String(await BOARD.readText() ?? '');
 const changes = new Changes(), folderOf = new Map(), kindOf = new Map(), changeTimers = new Map(); /* pane id -> folder, only the main process decides which folder is queried */
 let setupAsk = null, codexRead = null, win = null, hooks = null, sessions = null, quitting = false, tips = null, advisor = null, diagnosis = null, diagAdvisor = null, picAdvisor = null, pictureMaker = null;
 /* The language of the interface ('en' or 'de'), told by the interface. It decides the language of the answers of the observer and of the texts the operating system needs. */
@@ -205,13 +207,13 @@ function registerBridge() {
   });
   handle('saveState', o => { if (o && typeof o === 'object' && JSON.stringify(o).length < 2e6) writeJson(stateFile(), o); });
   handle('ack', (id, n) => { if (isId(id) && Number.isInteger(n) && n >= 0) sessions.ack(id, n); });
-  handle('copy', t => { if (typeof t === 'string' && t.length < 1e6) copyText(t); });
-  handle('clipboard', () => readClipboard().slice(0, 1e6));
+  handle('copy', async t => { if (typeof t === 'string' && t.length < 1e6) await copyText(t); });
+  handle('clipboard', async () => (await readClipboard()).slice(0, 1e6));
   /* OSC 52 from a program in a terminal (Claude Code copies a marked text this way). Only setting, never reading, only text, and only within 3 s after a key or click in that window: a file that is merely shown cannot fill the clipboard. */
-  handle('terminalCopy', (id, d) => {
+  handle('terminalCopy', async (id, d) => {
     if (!isId(id) || typeof d !== 'string' || d.length > 1.4e6 || !sessions.recentInput(id, 3000)) return false;
     const m = /^[cpqs0-7]*;([A-Za-z0-9+/]+={0,2})$/.exec(d.replace(/\s+/g, '')); if (!m) return false; /* "?" (reading) and an empty value (clearing) are not served */
-    const t = Buffer.from(m[1], 'base64').toString('utf8'); if (!t || t.length > 1e6 || t.includes('\ufffd')) return false; copyText(t); return true;
+    const t = Buffer.from(m[1], 'base64').toString('utf8'); if (!t || t.length > 1e6 || t.includes('\ufffd')) return false; await copyText(t); return true;
   });
   handle('titleBarHeight', px => { if (!MAC && win && isInt(Math.round(px), 20, 120)) win.setTitleBarOverlay({ color: BAR, symbolColor: SYMBOL, height: Math.round(px) }); });
   /* Opening something outside: test runs write it to a file instead */

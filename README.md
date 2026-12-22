@@ -61,7 +61,7 @@ Tips are off until you choose who writes them, Claude or Codex, and they use you
 
 ### A diagnosis you start yourself
 
-Pick a window, tick what you want to know, press Start. Four checks run only on your computer and cost no tokens:
+Pick a window, tick what you want to know, press Start. Five checks run only on your computer and cost no tokens:
 
 | Check | What it tells you |
 | --- | --- |
@@ -69,6 +69,7 @@ Pick a window, tick what you want to know, press Start. Four checks run only on 
 | Usage, 7 days | What your usage of the last week went into, weighted by price |
 | Instructions | `CLAUDE.md` and `AGENTS.md`: length, dead references, repeats |
 | Skills | Duplicate names, descriptions that are missing or too long |
+| Models in the code | Older Claude models in your project, with a ready `/claude-api migrate` request |
 
 Four more ask a model once each and say beforehand exactly what is sent: the last task, the instructions in detail, one skill in detail, and whether a job is better split between several agents.
 

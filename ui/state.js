@@ -5,7 +5,7 @@ const UI_SCALES = [.9, 1, 1.1, 1.25, 1.5];
 let settings = { ...DEFAULTS };
 const panes = {}, el = {};
 let order = [], tree = null, active = null, maximized = null, previousLayout = null, layout = null, focusMode = false, observerOpen = false;
-const DIAG_DEFAULT = ['context', 'usage', 'instructions', 'skills']; /* the free checks are ticked at first, the ones with a call are not */
+const DIAG_DEFAULT = ['context', 'usage', 'instructions', 'skills', 'models']; /* the free checks are ticked at first, the ones with a call are not */
 let diagPrefs = { checked: [...DIAG_DEFAULT] }, diagData = null, observerView = 'tips'; /* diagnosis: the ticks are saved, the results come from the main process */
 let setupDone = false; /* the setup of the first start: saved as { done: true } once it was finished or skipped */
 let tipsPrefs = { on: false, provider: '' }, tipsData = null; const tipsOpen = new Set(); /* tips: switch and provider are saved, the data comes from the main process */
