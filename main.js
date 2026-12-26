@@ -25,8 +25,10 @@ const { PictureMaker, checkStored: checkOwnPictures } = require('./pictures');
 const { Rules } = require('./rules');
 const { SessionMemory, launchArgs, sessionExists } = require('./resume');
 const Setup = require('./setup');
-const { Control } = require('./control');
+const { Control, Refused } = require('./control');
 const { configArgs } = require('./codex-hook');
+const { writePlugin, openCodeWorks, checkScript } = require('./opencode');
+const { Teamwork, HEAD } = require('./teamwork');
 const { textIn } = require('./ui/texts.js');
 
 const MAC = process.platform === 'darwin';
@@ -46,7 +48,7 @@ const TEST_CLIPBOARD = process.env.TERMINAL_TEST_CLIPBOARD; /* 1: in memory, bro
 const BOARD = TEST_CLIPBOARD === '1' || TEST_CLIPBOARD === 'broken' ? { writeText: async t => { fakeClipboard = t; }, readText: async () => { if (TEST_CLIPBOARD === 'broken') throw new Error('broken'); return fakeClipboard; } } : clipboard;
 const copyText = t => BOARD.writeText(t), readClipboard = async () => String(await BOARD.readText() ?? '');
 const changes = new Changes(), folderOf = new Map(), kindOf = new Map(), changeTimers = new Map(); /* pane id -> folder, only the main process decides which folder is queried */
-let setupAsk = null, codexRead = null, win = null, hooks = null, sessions = null, quitting = false, tips = null, advisor = null, diagnosis = null, diagAdvisor = null, picAdvisor = null, pictureMaker = null, control = null;
+let setupAsk = null, codexRead = null, win = null, hooks = null, sessions = null, quitting = false, tips = null, advisor = null, diagnosis = null, diagAdvisor = null, picAdvisor = null, pictureMaker = null, control = null, team = null;
 /* The language of the interface ('en' or 'de'), told by the interface. It decides the language of the answers of the observer and of the texts the operating system needs. */
 let uiLanguage = 'en';
 const checkLanguage = l => l === 'de' ? 'de' : 'en';
@@ -56,6 +58,9 @@ const resumeFile = () => path.join(app.getPath('userData'), 'resume.json');
 const isDir = p => { try { return fs.statSync(p).isDirectory(); } catch { return false; } };
 /* Is the remembered session still there (its file) and its folder too? A test run without its own home never looks into the real Codex files. */
 const resumable = e => !!e && isDir(e.folder) && !(e.kind === 'codex' && NO_REAL_CODEX) && sessionExists(e.kind, e.session, { home: HOME, env: LOOKUP_ENV });
+/* OpenCode: found and version 2 (asked once at the start), the start script of the user, and the windows that were started with it.
+   Such a window is not continued by itself: only the script knows the settings, and without them the conversation could go to another model than the user wants. */
+let openReady = Promise.resolve(false); const scripted = new Set(), openFile = () => path.join(app.getPath('userData'), 'opencode.json'), openScript = () => checkScript(readJson(openFile(), null)?.script), scriptAnswer = () => { const s = openScript(); return { name: s && path.basename(s), path: s }; };
 const typedAt = new Map(); /* pane id -> when the user typed last (only kept while the tips are on) */
 const topics = new Topics(); /* the automatic topic of each window, only in memory */
 const claudeRuns = id => !!hooks && (hooks.values.has(id) || !['ready', 'unknown'].includes(hooks.stateOf(id)?.state || 'ready'));
@@ -69,7 +74,7 @@ const seqs = new Map(), inflight = new Map(), cwds = new Map(), STALE = Object.f
 const seqOf = id => seqs.get(id) || 0, bumpSeq = id => { seqs.set(id, seqOf(id) + 1); return seqOf(id); };
 function once(kind, id, fn) { const k = kind + id, l = inflight.get(k); if (l && l.n === seqOf(id)) return l.p; const p = fn().finally(() => { if (inflight.get(k)?.p === p) inflight.delete(k); }); inflight.set(k, { n: seqOf(id), p }); return p; }
 /* A pane is over (ended, session gone, interface reloaded): forget everything about it */
-function forget(id) { topics.forget(id); rules?.touch(); tips?.forgetPane(id); typedAt.delete(id); bumpSeq(id); folderOf.delete(id); kindOf.delete(id); cwds.delete(id); clearTimeout(changeTimers.get(id)); changeTimers.delete(id); changes.forget(id); }
+function forget(id) { team?.forget(id); scripted.delete(id); topics.forget(id); rules?.touch(); tips?.forgetPane(id); typedAt.delete(id); bumpSeq(id); folderOf.delete(id); kindOf.delete(id); cwds.delete(id); clearTimeout(changeTimers.get(id)); changeTimers.delete(id); changes.forget(id); }
 const stateFile = () => path.join(app.getPath('userData'), 'state.json');
 const limitsFile = () => path.join(app.getPath('userData'), 'limits.json');
 const boundsFile = () => path.join(app.getPath('userData'), 'window.json');
@@ -137,13 +142,14 @@ const isInt = (n, a, b) => Number.isInteger(n) && n >= a && n <= b;
 
 function registerBridge() {
   handle('start', async o => {
-    if (!o || typeof o !== 'object' || !isId(o.id) || typeof o.folder !== 'string' || o.folder.length > 1000 || !['claude', 'codex', 'terminal'].includes(o.kind) || !isInt(o.cols, 1, 1000) || !isInt(o.rows, 1, 500)) return { ok: false, error: 'invalid' };
+    if (!o || typeof o !== 'object' || !isId(o.id) || typeof o.folder !== 'string' || o.folder.length > 1000 || !['claude', 'codex', 'opencode', 'terminal'].includes(o.kind) || !isInt(o.cols, 1, 1000) || !isInt(o.rows, 1, 500)) return { ok: false, error: 'invalid' };
     if (sessions.has(o.id)) return { ok: false, error: 'running' };
     /* What the program is started with is decided here: continuing (id from the memory, never from the interface, no mode) or a new session (mode from the fixed list, anything else is normal) */
+    const script = o.kind === 'opencode' ? openScript() : ''; await Promise.race([openReady, new Promise(ok => setTimeout(ok, 1500))]); if (sessions.has(o.id)) return { ok: false, error: 'running' };
     let folder = o.folder, launch = [], shellKind = o.kind;
     if (o.signIn !== undefined) { /* the sign-in window of the setup: a plain terminal that starts exactly one fixed command (setup.js), nothing from the interface but the name of the program */
       if (o.kind !== 'terminal' || !Setup.isProvider(o.signIn)) return { ok: false, error: 'invalid' }; launch = Setup.signInArgs(o.signIn); shellKind = o.signIn;
-    } else if (o.kind !== 'terminal') {
+    } else if (o.kind !== 'terminal' && !script) {
       if (o.closed !== undefined) { /* a window that was closed before: the interface names only the key */
         await Promise.race([Promise.all(sessions.ending), new Promise(ok => setTimeout(ok, 5000))]); if (sessions.has(o.id)) return { ok: false, error: 'running' }; /* the old program may still be writing its session */
         const e = memory.closedEntry(o.closed); if (!e || e.kind !== o.kind || !resumable(e)) return { ok: false, gone: true, error: 'sessionGone' };
@@ -153,12 +159,12 @@ function registerBridge() {
         folder = e.folder; launch = launchArgs({ kind: o.kind, session: e.session });
       } else launch = launchArgs({ kind: o.kind, mode: o.mode });
     }
-    bumpSeq(o.id); const file = hooks.register(o.id, folder, o.kind), r = sessions.start(o.id, { ...o, kind: shellKind, folder, launch, language: checkLanguage(o.language) }, hooks, file);
-    if (!r.ok) hooks.remove(o.id); else { if (o.fresh === true && o.kind !== 'terminal') memory.forget(o.id); /* only now: a start that failed must not cost the old session */ if (o.closed !== undefined && o.kind !== 'terminal') memory.reopened(o.id, o.closed); r.folder = folder; folderOf.set(o.id, folder); kindOf.set(o.id, o.kind); cwds.set(o.id, folder); rules?.touch(); }
+    bumpSeq(o.id); const file = hooks.register(o.id, folder, o.kind), r = sessions.start(o.id, { ...o, kind: shellKind, folder, launch, script, language: checkLanguage(o.language) }, hooks, file);
+    if (!r.ok) hooks.remove(o.id); else { if (script) scripted.add(o.id); if (o.fresh === true && o.kind !== 'terminal') memory.forget(o.id); /* only now: a start that failed must not cost the old session */ if (o.closed !== undefined && o.kind !== 'terminal') memory.reopened(o.id, o.closed); r.folder = folder; folderOf.set(o.id, folder); kindOf.set(o.id, o.kind); cwds.set(o.id, folder); rules?.touch(); }
     return r;
   });
   /* Window control: the switch of the settings, and the answers of the interface to a call */
-  handle('controlConfigure', on => { control.enabled = on === true; return control.enabled; });
+  handle('controlConfigure', on => { control.enabled = on === true; if (!control.enabled) team.clear(); return control.enabled; });
   handle('agentAnswer', (n, r) => { control.answered(n, r); });
   /* The interface tells its language at the start and whenever it changes */
   handle('setLanguage', l => { uiLanguage = checkLanguage(l); tips?.setLanguage(uiLanguage); diagnosis?.setLanguage(uiLanguage); return uiLanguage; });
@@ -166,12 +172,12 @@ function registerBridge() {
   handle('resize', (id, c, r) => { if (isId(id) && isInt(c, 1, 1000) && isInt(r, 1, 500)) sessions.resize(id, c, r); });
   handle('end', (id, names) => { if (!isId(id)) return; hooks.remove(id); forget(id); const name = v => typeof v === 'string' && v.length <= 400 ? cleanLabel(v) : ''; memory.close(id, { label: name(names?.label), topic: name(names?.topic) }); sessions.end(id); }); /* the window is closed on purpose: its session moves to the closed ones */
   /* The windows closed last, newest first, only those whose session is still there. Never the id. */
-  handle('closedList', () => memory.closed.filter(resumable).map(({ key, kind, folder, at, label, topic }) => ({ key, kind, folder, at, label, topic })));
+  handle('closedList', () => memory.closed.filter(e => resumable(e) && !(e.kind === 'opencode' && openScript())).map(({ key, kind, folder, at, label, topic }) => ({ key, kind, folder, at, label, topic })));
   /* After a restart: is there a session to continue for this window? Only the time and whether it is still there go back, never the id. */
-  handle('resumeOffer', (id, kind) => { if (!isId(id) || (kind !== 'claude' && kind !== 'codex') || sessions.has(id)) return null; const e = memory.get(id); return e && e.kind === kind ? { at: e.at, gone: !resumable(e) } : null; });
+  handle('resumeOffer', (id, kind) => { if (!isId(id) || !['claude', 'codex', 'opencode'].includes(kind) || sessions.has(id)) return null; if (kind === 'opencode' && openScript()) return { at: 0, gone: true, script: true }; const e = memory.get(id); return e && e.kind === kind ? { at: e.at, gone: !resumable(e) } : null; });
   /* The folder the shell reports, after checking the key. Answer: { folder, project } or null (invalid or outdated). A folder other than the last one raises the pane's number. */
   handle('reportFolder', async (id, d) => {
-    if (!isId(id) || !folderOf.has(id) || typeof d !== 'string') return null; const o = checkCwd(hooks.oscOf(id), d); if (!o) return null;
+    if (!isId(id) || !folderOf.has(id) || typeof d !== 'string') return null; const o = checkCwd(hooks.oscOf(id), d); if (!o) return null; hooks.sawPrompt(id);
     if (cwds.get(id) !== o) { cwds.set(id, o); bumpSeq(id); } const n = seqOf(id);
     if (CWD_DELAY) await new Promise(ok => setTimeout(ok, CWD_DELAY)); /* test runs only */
     const project = await projectOf(o, { home: HOME }); if (seqOf(id) !== n || !folderOf.has(id)) return null;
@@ -202,6 +208,13 @@ function registerBridge() {
   handle('branch', id => !isId(id) || !folderOf.has(id) ? null : once('z', id, async () => { const n = seqOf(id), z = await branchOf(folderOf.get(id)); return seqOf(id) === n ? z : null; }));
   handle('limits', () => hooks.limits);
   handle('paneState', id => isId(id) ? hooks.stateOf(id) || null : null);
+  /* The start script of OpenCode: only from the file dialog, the interface never names a path */
+  handle('openCodeScript', scriptAnswer);
+  handle('openCodeChoose', async () => {
+    const test = process.env.TERMINAL_TEST_SCRIPT, r = test ? { filePaths: [test] } : await dialog.showOpenDialog(win, { properties: ['openFile'], title: textIn(uiLanguage, 'dialog.openScript'), filters: [{ name: 'Script', extensions: process.platform === 'win32' ? ['bat', 'cmd', 'ps1'] : ['sh', 'command'] }] });
+    const s = r.canceled ? '' : checkScript(r.filePaths[0]); if (s) writeJson(openFile(), { script: s }); return { ...scriptAnswer(), ...(r.canceled || s ? {} : { refused: true }) };
+  });
+  handle('openCodeReset', () => { try { fs.rmSync(openFile(), { force: true }); } catch {} return scriptAnswer(); });
   handle('chooseFolder', async () => { const r = await dialog.showOpenDialog(win, { properties: ['openDirectory'], title: textIn(uiLanguage, 'dialog.chooseFolder') }); return r.canceled ? null : r.filePaths[0]; });
   /* Saved own pictures go through the same strict check as a fresh answer */
   handle('loadState', () => {
@@ -325,7 +338,7 @@ else {
     /* Tips: the stand-ins for the programs, the skill folder and the timings can only be changed by switches for test runs */
     const testOptions = (() => { try { const o = JSON.parse(process.env.TERMINAL_TEST_TIPS_OPTIONS || '{}'); return Object.fromEntries(Object.entries(o).filter(([, v]) => Number.isFinite(v))); } catch { return {}; } })();
     const skillHome = process.env.TERMINAL_TEST_SKILLS_HOME || os.homedir();
-    advisor = new Advisor({ folder: path.join(ud, 'tips-run'), overrides: Object.fromEntries([['claude', process.env.TERMINAL_TEST_CLAUDE], ['codex', process.env.TERMINAL_TEST_CODEX]].filter(([, v]) => v).map(([k, v]) => [k, v === 'none' ? false : v])) });
+    advisor = new Advisor({ folder: path.join(ud, 'tips-run'), overrides: Object.fromEntries([['claude', process.env.TERMINAL_TEST_CLAUDE], ['codex', process.env.TERMINAL_TEST_CODEX], ['opencode', process.env.TERMINAL_TEST_OPENCODE || (process.env.TERMINAL_TEST_QUIET === '1' ? 'none' : '')]].filter(([, v]) => v).map(([k, v]) => [k, v === 'none' ? false : v])) });
     const accountLimit = () => { const now = Date.now(), l = ['fiveHour', 'week'].map(k => hooks?.limits[k]).filter(x => x && x.resets * 1000 > now).map(x => x.pct); return l.length ? Math.max(...l) : null; };
     tips = new Tips({
       language: uiLanguage, userName: (() => { try { return os.userInfo().username; } catch { return ''; } })(), options: testOptions,
@@ -353,16 +366,18 @@ else {
     /* Remember the account limits across restarts, with their age. They are checked on load just like on receipt. */
     const stored = readJson(limitsFile(), {}); for (const kind of ['fiveHour', 'week']) { const l = stored?.[kind]; if (l && typeof l.pct === 'number' && l.pct >= 0 && l.pct <= 100 && Number.isInteger(l.resets) && l.resets > 1e9 && l.resets < 4e9 && Number.isFinite(l.at) && l.at > 1e12 && l.at <= Date.now() + 60000) hooks.limits[kind] = { pct: l.pct, resets: l.resets, at: l.at }; }
     memory = new SessionMemory({ load: () => readJson(resumeFile(), null), save: o => writeJson(resumeFile(), o) });
-    hooks.onSession = (id, sid) => { const kind = kindOf.get(id); if ((kind === 'claude' || kind === 'codex') && sessions?.has(id)) memory.note(id, kind, sid, cwds.get(id) || folderOf.get(id)); };
+    hooks.onSession = (id, sid) => { const kind = kindOf.get(id); if (kind && kind !== 'terminal' && !scripted.has(id) && sessions?.has(id)) memory.note(id, kind, sid, cwds.get(id) || folderOf.get(id)); };
     hooks.onSessionName = (id, name) => topicChanged(id, topics.sessionName(id, name, topicContext(id)));
     hooks.onValues = (id, w) => { send('values', id, w); tips.values(id, w); topicChanged(id, w ? topics.refresh(id, topicContext(id)) : topics.end(id)); };
     /* Recount after tool runs and answers, bundled: several events in quick succession give one query */
-    hooks.onEvent = (id, e, data) => { tips.hook(id, e, data); if (e === 'UserPromptSubmit') topicChanged(id, topics.prompt(id, data.prompt, topicContext(id), (() => { try { return os.userInfo().username; } catch { return ''; } })())); if (e === 'SessionEnd') topicChanged(id, topics.end(id)); if (e !== 'PostToolUse' && e !== 'Stop') return; clearTimeout(changeTimers.get(id)); changeTimers.set(id, setTimeout(async () => { changeTimers.delete(id); const o = folderOf.get(id), n = seqOf(id); if (!o) return; const r = await changes.get(o); if (!quitting && seqOf(id) === n) send('changes', id, changes.summary(r)); }, 500)); };
+    hooks.onEvent = (id, e, data) => { const task = typeof data.prompt === 'string' && HEAD.test(data.prompt); /* from another window, not written by the user: no tips about it */ tips.hook(id, e, task ? { ...data, prompt: '' } : data); if (e === 'UserPromptSubmit') topicChanged(id, topics.prompt(id, task ? data.prompt.replace(HEAD, '') : data.prompt, topicContext(id), (() => { try { return os.userInfo().username; } catch { return ''; } })())); if (e === 'SessionEnd') topicChanged(id, topics.end(id)); if (e !== 'PostToolUse' && e !== 'Stop') return; clearTimeout(changeTimers.get(id)); changeTimers.set(id, setTimeout(async () => { changeTimers.delete(id); const o = folderOf.get(id), n = seqOf(id); if (!o) return; const r = await changes.get(o); if (!quitting && seqOf(id) === n) send('changes', id, changes.summary(r)); }, 500)); };
     hooks.onLimits = l => { send('limits', l); if (tips.enabled) tips.emit(); try { writeJson(limitsFile(), l); } catch {} };
     control = hooks.control = new Control({
       send: (n, op, args) => { if (op === 'focus' && isId(args.window)) sessions.approval(args.window); /* a short quiet period: a key on its way must not land in an approval there */ send('agent', n, op, args); },
       folderOf: id => cwds.get(id) || folderOf.get(id) || '', installed: kind => advisor.available()[kind] === true, cleanName: cleanLabel, home: HOME, version: app.getVersion()
     });
+    team = control.team = new Teamwork({ hooks, sessions: () => sessions, ui: (op, args, ms) => control.ui(op, args, ms), fail: code => new Refused(code), on: () => control.enabled, times: (() => { try { return JSON.parse(process.env.TERMINAL_TEST_TEAM || '{}'); } catch { return {}; } })() /* shorter times, test runs only */ });
+    openReady = openCodeWorks(advisor.fileFor('opencode')).then(ok => { if (ok) hooks.plugin = writePlugin(path.join(ud, 'shell')); return ok; }).catch(e => { logError('OpenCode', e); return false; });
     await hooks.start();
     sessions = new Sessions(path.join(ud, 'shell'), send, (id, code) => { hooks.remove(id); forget(id); send('ended', id, code); }); sessions.onProblem = e => logError('Hook launcher', e);
     sessions.onAnswer = id => hooks.answer(id);

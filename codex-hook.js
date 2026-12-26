@@ -15,7 +15,7 @@ function pickFields(j) {
   try { const s = JSON.stringify(o.tool_input ?? null); if (s && s.length <= MAX_INPUT) input = o.tool_input; } catch {}
   return {
     session_id: text(o.session_id, 200), tool_name: text(o.tool_name, 100), tool_use_id: text(o.tool_use_id, 200), model: text(o.model, 100),
-    prompt: text(o.prompt, 300), agent_id: text(o.agent_id, 200), ...(input !== undefined ? { tool_input: input } : {})
+    prompt: text(o.prompt, 300), last_assistant_message: text(o.last_assistant_message, 30000), /* only so that a window the user allowed can read the result */ agent_id: text(o.agent_id, 200), ...(input !== undefined ? { tool_input: input } : {})
   };
 }
 

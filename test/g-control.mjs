@@ -15,14 +15,14 @@ const call = async (name, args = {}, id = 'w1') => { const r = (await rpc('tools
 const order = () => a.js('order'), pause = () => a.wait(3200); /* longer than the 3 s after a key */
 
 await test('The programs get the server for their one start: address of the window in a file, the token only by its name', async () => {
-  const c = calls(COUT)[0]; equal(c.control.length, 1, 'one argument'); const file = c.control[0].slice('--mcp-config='.length), j = JSON.parse(readFileSync(file, 'utf8')); equal(j.mcpServers.purr.url, BASE + '/m/w1', 'address'); check(!readFileSync(file, 'utf8').includes(TK.w1), 'token in the file');
+  const c = calls(COUT)[0]; equal(c.control.length, 1, 'one argument'); const file = c.control[0].slice('--mcp-config='.length), j = JSON.parse(readFileSync(file, 'utf8')); equal(j.mcpServers.purr.url, BASE + '/m/w1', 'address'); equal(j.mcpServers.purr.timeout, 300000, 'time to wait for another window'); check(!readFileSync(file, 'utf8').includes(TK.w1), 'token in the file');
   equal(JSON.parse(readFileSync(file.replace('.control', ''), 'utf8')).permissions, { allow: ['mcp__purr__*'] }, 'only the tools of Purr are allowed');
   await command(a, 'w2', 'codex', 1500); const x = calls(XOUT).at(-1); equal(x.control.length, 1, 'codex'); check(x.control[0].includes(BASE + '/m/w2') && !x.control[0].includes(TK.w2), 'codex: ' + x.control[0]);
   await command(a, 'w2', 'codex exec hi', 1500); equal(calls(XOUT).at(-1).control, [], 'a subcommand stays as typed'); await command(a, 'w2', 'claude auth status', 1500); equal(calls(COUT).at(-1).control, [], 'the sign-in too');
 });
 await test('Protocol: handshake, notification, list of tools, unknown method, broken text', async () => {
   const i = (await rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } })).result; equal([i.protocolVersion, i.serverInfo.name], ['2025-06-18', 'purr'], 'handshake'); equal((await rpc('initialize', { protocolVersion: '1999-01-01' })).result.protocolVersion, '2025-11-25', 'unknown version');
-  const r = await http('w1', { jsonrpc: '2.0', method: 'notifications/initialized' }); equal([r.status, await r.text()], [202, ''], 'notification'); equal((await rpc('tools/list')).result.tools.map(t => t.name), ['list_windows', 'open_window', 'focus_window', 'rename_window', 'arrange_windows'], 'tools');
+  const r = await http('w1', { jsonrpc: '2.0', method: 'notifications/initialized' }); equal([r.status, await r.text()], [202, ''], 'notification'); equal((await rpc('tools/list')).result.tools.map(t => t.name), ['list_windows', 'open_window', 'focus_window', 'rename_window', 'arrange_windows', 'send_task', 'wait_for_window', 'read_window'], 'tools');
   equal((await rpc('nope')).error.code, -32601, 'method'); equal((await http('w1', '{')).status, 400, 'broken'); equal((await http('w1', '', { method: 'GET' })).status, 405, 'no stream');
 });
 await test('Without the token, or with the one of another window, nothing gets in', async () => {
@@ -52,7 +52,7 @@ await test('rename_window and arrange_windows', async () => {
   await call('rename_window', { name: 'Server\u001b[31m  <b>' }); const l = await a.js('panes.w1.label'); check(l.startsWith('Server') && !/[\u0000-\u001f]/.test(l), 'cleaned: ' + JSON.stringify(l)); check(!(await a.js(`!!document.querySelector('.pane[data-id="w1"] .head b:not([class])')`)), 'as text');
   await call('rename_window', { name: '' }); equal(await a.js('panes.w1.label'), '', 'empty'); await call('arrange_windows', { layout: 'columns' }); equal(await a.js('layout'), 'columns', 'layout'); equal(await a.js('new Set(visibleIds().map(i=>rects[i].y)).size'), 1, 'side by side'); check((await call('arrange_windows', { layout: 'x' })).error, 'unknown layout');
 });
-await test('There is no tool to type, send, answer, close or choose a mode', () => { const all = JSON.stringify(TOOLS.map(t => [t.name, Object.keys(t.inputSchema.properties)])); check(!/type|send|write|close|mode|approve|command|text/i.test(all), all); });
+await test('There is no tool to press keys, answer, close or choose a mode, and only one that hands over text (send_task, see g-team)', () => { const all = JSON.stringify(TOOLS.filter(t => t.name !== 'send_task').map(t => [t.name, Object.keys(t.inputSchema.properties)])); check(!/type|send|write|close|mode|approve|answer|command|text|task|key/i.test(all), all); });
 await test('At most 12 windows', async () => { const r = await a.js(`AGENT_OPS.open({ by: 'w1', folder: panes.w1.folder, kind: 'terminal', beside: 'w1', place: null, label: '', max: order.length })`); equal(r, { error: 'tooMany' }, 'limit'); });
 await test('Switched off in the settings: every call is refused at once, a new window gets no server, and on again it works', async () => {
   await a.js('updateSettings({ agentControl: false })'); await a.wait(200); equal((await call('list_windows')).error, ERRORS.off, 'call'); const k = calls(COUT).length; await a.js(`(async()=>{await openPane(panes.w2.folder,'claude',null,null)})()`); check(await until(a, () => calls(COUT).length > k), 'started'); equal(calls(COUT).at(-1).control, [], 'no argument');

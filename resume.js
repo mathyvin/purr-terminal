@@ -5,8 +5,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-/* A session id, only as a UUID (lower case). Everything else is null. */
-const sessionId = v => typeof v === 'string' && v.length === 36 && UUID.test(v.toLowerCase()) ? v.toLowerCase() : null;
+/* A session id: a UUID (lower case), or the form of OpenCode. Everything else is null. With a kind, only the form of that program. */
+const OPENCODE_ID = /^ses_[A-Za-z0-9]{10,40}$/, KINDS = ['claude', 'codex', 'opencode'];
+const sessionId = (v, kind) => { const open = typeof v === 'string' && OPENCODE_ID.test(v); if (open) return kind === undefined || kind === 'opencode' ? v : null; return kind !== 'opencode' && typeof v === 'string' && v.length === 36 && UUID.test(v.toLowerCase()) ? v.toLowerCase() : null; };
 
 /* The approval modes of a new window. The names are ours, the arguments are fixed (checked against `claude --help` and `codex --help`).
    Claude: normal, edits (acceptEdits), auto, free (bypassPermissions). Codex has no step that means "edits allowed" and none that is safe to offer for "free"
@@ -21,13 +22,13 @@ const modeKey = (kind, mode) => typeof mode === 'string' && MODES[kind] && Objec
 const modeArgs = (kind, mode) => [...(MODES[kind]?.[modeKey(kind, mode)] || [])];
 /* The arguments that start a session: continuing (only the program and the id, no mode) or a new one (mode from the list). */
 function launchArgs({ kind, mode, session }) {
-  if (kind !== 'claude' && kind !== 'codex') return [];
-  if (session !== undefined && !sessionId(session)) throw new Error('not a session id'); /* a bad id is an error, never a silent fall back to a mode */
-  const id = sessionId(session), args = id ? (kind === 'claude' ? ['--resume', id] : ['resume', id]) : modeArgs(kind, mode);
+  if (!KINDS.includes(kind)) return [];
+  if (session !== undefined && !sessionId(session, kind)) throw new Error('not a session id'); /* a bad id is an error, never a silent fall back to a mode */
+  const id = sessionId(session, kind), args = id ? (kind === 'claude' ? ['--resume', id] : kind === 'opencode' ? ['--session', id] : ['resume', id]) : modeArgs(kind, mode);
   for (const a of args) if (!SAFE_ARG.test(a)) throw new Error('unsafe argument');
   return args;
 }
-const SAFE_ARG = /^[A-Za-z0-9-]{1,40}$/;
+const SAFE_ARG = /^[A-Za-z0-9_-]{1,44}$/;
 
 /* The mode a running Claude reports in its hooks (field permission_mode). Only these words pass. */
 const REAL_MODES = ['default', 'plan', 'acceptEdits', 'auto', 'dontAsk', 'bypassPermissions'];
@@ -53,15 +54,16 @@ function codexHas(id, home, env) {
   };
   return walk(base, 0) || (full ? null : false);
 }
-const sessionExists = (kind, id, { home, env }) => !!sessionId(id) && (kind === 'claude' ? claudeHas(sessionId(id), home, env) : kind === 'codex' ? codexHas(sessionId(id), home, env) : false) !== false;
+/* OpenCode keeps its sessions in a database: not looked up. It says itself if one is gone. */
+const sessionExists = (kind, id, { home, env }) => kind === 'opencode' ? !!sessionId(id, kind) : !!sessionId(id, kind) && (kind === 'claude' ? claudeHas(sessionId(id), home, env) : kind === 'codex' ? codexHas(sessionId(id), home, env) : false) !== false;
 
 /* ---------- The memory: per window the last session ---------- */
 const PANE = /^w\d{1,6}$/, MAX_AGE = 30 * 86400000, MAX_ENTRIES = 60;
 /* Takes a saved entry only if every field is as expected. Nothing of a prompt is in it: kind, id, folder and time. */
 function checkEntry(e, now = Date.now()) {
   if (!e || typeof e !== 'object' || Array.isArray(e)) return null;
-  const session = sessionId(e.session), at = e.at;
-  if ((e.kind !== 'claude' && e.kind !== 'codex') || !session || typeof e.folder !== 'string' || !e.folder || e.folder.length > 1000 || /[\u0000-\u001f]/.test(e.folder)) return null;
+  const session = KINDS.includes(e.kind) ? sessionId(e.session, e.kind) : null, at = e.at;
+  if (!session || typeof e.folder !== 'string' || !e.folder || e.folder.length > 1000 || /[\u0000-\u001f]/.test(e.folder)) return null;
   if (!Number.isFinite(at) || !Number.isInteger(at) || at < 1e12 || at > now + 60000 || now - at > MAX_AGE) return null;
   return { kind: e.kind, session, folder: e.folder, at };
 }
@@ -82,7 +84,7 @@ class SessionMemory {
   get(id) { return this.panes.get(id) || null; }
   /* A window reported a session. The same session only refreshes the time (and the file is written later, at most every 5 s). */
   note(id, kind, session, folder) {
-    const sid = sessionId(session); if (!PANE.test(id) || (kind !== 'claude' && kind !== 'codex') || !sid || typeof folder !== 'string' || !folder) return;
+    const sid = KINDS.includes(kind) ? sessionId(session, kind) : null; if (!PANE.test(id) || !sid || typeof folder !== 'string' || !folder) return;
     const old = this.panes.get(id), next = checkEntry({ kind, session: sid, folder, at: this.now() }, this.now()); if (!next) return;
     this.panes.set(id, next); this.trim(); this.closed = this.closed.filter(e => e.session !== sid); /* open again, by whatever way */
     if (!old || old.session !== sid || old.folder !== folder || old.kind !== kind) this.flush(); else this.later();

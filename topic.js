@@ -9,7 +9,7 @@ const MAX_TOPIC = 80, MAX_LABEL = 60, MAX_PROMPT_TOPIC = 60, MAX_TITLE_IN = 400;
 const UNSAFE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\u2028\u2029\ufeff]/gu;
 /* Spinner and state marks Claude Code puts in front of the title: braille patterns, dingbats, geometric shapes, arrows, bullets, "*" and spaces */
 const LEADING = /^[\s\u2800-\u28ff\u2700-\u27bf\u25a0-\u25ff\u2190-\u21ff\u2300-\u23ff\u2022\u00b7*]+/u;
-const GENERIC = new Set(['claude', 'claude code', 'claude-code', 'terminal', 'shell', 'bash', 'zsh', 'sh', 'fish', 'cmd', 'cmd.exe', 'powershell', 'powershell.exe', 'pwsh', 'pwsh.exe', 'windows powershell', 'command prompt', 'git bash', 'mintty', 'node', 'node.exe', 'new session', 'untitled', 'new chat']);
+const GENERIC = new Set(['claude', 'claude code', 'claude-code', 'terminal', 'shell', 'bash', 'zsh', 'sh', 'fish', 'cmd', 'cmd.exe', 'powershell', 'powershell.exe', 'pwsh', 'pwsh.exe', 'windows powershell', 'command prompt', 'opencode', 'git bash', 'mintty', 'node', 'node.exe', 'new session', 'untitled', 'new chat']);
 const looksLikePath = t => /^(?:[A-Za-z]:[\\/]|\\\\|\/|~[\\/]?|\.{1,2}[\\/])/.test(t) || /\.exe(?:\s|$)/i.test(t) && /[\\/]/.test(t);
 
 /* Plain text with a length limit (in characters, not bytes; an ellipsis marks a cut) */
@@ -24,12 +24,12 @@ const cleanLabel = text => cleanText(text, MAX_LABEL);
 /* Topic from the window title. Null for a general title ("Claude Code", a path, the shell's name), for an empty one and for the project's own name. */
 function topicFromTitle(title, { project = '' } = {}) {
   if (typeof title !== 'string') return null;
-  const raw = title.slice(0, MAX_TITLE_IN).replace(UNSAFE, ' '), t = cleanText(raw.replace(LEADING, ''));
+  const raw = title.slice(0, MAX_TITLE_IN).replace(UNSAFE, ' '), t = cleanText(raw.replace(LEADING, '').replace(/^OC \| /, '')); /* OpenCode puts its short name in front */
   if (!t) return null;
   const low = t.toLowerCase();
   if (GENERIC.has(low) || looksLikePath(t)) return null;
   if (/^claude(?: code)?\b[\s\-:·|]*(?:v?\d[\w.\-]*)?$/i.test(t)) return null; /* "Claude Code", "Claude Code v2.1" */
-  if (/^(?:claude|codex)(?:\.exe|\.cmd)?\s+-/i.test(t)) return null; /* the shell shows the command line that started it */
+  if (/^(?:claude|codex|opencode)(?:\.exe|\.cmd)?\s+-/i.test(t)) return null; /* the shell shows the command line that started it */
   const name = String(project).replace(/[\\/]+$/, '').split(/[\\/]/).pop();
   if (name && low === name.toLowerCase()) return null;
   return t;

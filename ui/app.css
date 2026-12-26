@@ -268,7 +268,7 @@ dialog::backdrop { background: rgb(0 0 0 / .5); }
 .actions { display: flex; gap: var(--sp2); justify-content: flex-end; }
 #ask { width: min(24rem, calc(100vw - 2rem)); margin: auto; padding: var(--sp4); border-radius: 8px; }
 #ask h2 { font-size: var(--fs-title); font-weight: 600; margin-bottom: var(--sp2); }
-#ask p { color: var(--text-2); line-height: 1.5; margin-bottom: var(--sp4); }
+#ask p { color: var(--text-2); line-height: 1.5; overflow-wrap: anywhere; margin-bottom: var(--sp4); }
 #newDialog { width: min(30rem, calc(100vw - 2rem)); margin: 14vh auto 0; border-radius: 8px; box-shadow: 0 8px 24px rgb(0 0 0 / .45); }
 #newDialog header { display: flex; align-items: center; padding: var(--sp1) var(--sp1) var(--sp1) var(--sp2); }
 #newDialog header h2 { flex: 1; font-size: var(--fs-title); font-weight: 600; }

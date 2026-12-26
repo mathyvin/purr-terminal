@@ -8,6 +8,8 @@ function paneTexts(e) {
 }
 const pixelIcon = id => `<canvas class="pixel" width="12" height="12" data-icon="${id}" aria-hidden="true"></canvas>`;
 
+/* Codex and OpenCode have said nothing yet, so their state is not known. The main process starts with the same (hooks.js). */
+const firstState = kind => kind === 'codex' || kind === 'opencode' ? 'unknown' : 'ready';
 function buildPane(id) {
   const e = document.createElement('section'); e.className = 'pane'; e.dataset.id = id;
   e.innerHTML = `<header class="head"><button class="head-icon" data-cmd="pickIcon" aria-haspopup="dialog">${pixelIcon(id)}</button><h2></h2><span class="meta kind" hidden></span><span class="topic" hidden></span><span class="meta branch" hidden></span><span class="mode" hidden></span><div class="state"></div><button class="chip num" hidden></button>
@@ -29,7 +31,7 @@ function seen(id) { const f = panes[id]; if (!f?.unseen) return; f.unseen = fals
 function updatePane(id) {
   const e = el[id], f = panes[id]; if (!e || !f) return; const concealed = isHidden(id) || maximized && maximized !== id;
   e.className = `pane s-${f.state}${isFinished(f) && f.unseen ? ' finished' : ''}${id === active ? ' active' : ''}${maximized === id ? ' maximized' : ''}${concealed ? ' gone' : ''}${f.alive === false ? ' ended' : ''}`;
-  const kd = e.querySelector('.kind'); kd.hidden = !(f.kind === 'codex' || f.kind === 'claude' && order.some(o => panes[o]?.kind === 'codex')); /* only where it tells something apart: without a Codex window nothing is labelled */ kd.textContent = f.kind === 'codex' ? tx('kind.codex') : tx('kind.claude');
+  const kd = e.querySelector('.kind'); const other = k => k === 'codex' || k === 'opencode'; kd.hidden = !(other(f.kind) || f.kind === 'claude' && order.some(o => other(panes[o]?.kind))); /* only where it tells something apart: with Claude windows alone nothing is labelled */ kd.textContent = tx('kind.' + f.kind);
   const topic = topicOf(f); e.setAttribute('aria-label', `${f.name}${topic ? ', ' + topic : ''}, ${stateText(f)}`);
   const h2 = e.querySelector('h2'); h2.textContent = f.name; h2.dataset.tip = f.folder; paneTexts(e);
   const md = e.querySelector('.mode'), mt = modeText(f.mode); md.hidden = !mt; md.className = 'mode'; md.classList.toggle('free', f.mode === 'bypassPermissions'); md.innerHTML = mt ? (f.mode === 'bypassPermissions' ? ic('triangle-alert', 'sm') : '') + `<span>${esc(mt)}</span>` : ''; md.dataset.tip = f.mode === 'bypassPermissions' ? tx('mode.free.tip') : mt; if (mt) { md.setAttribute('role', 'img'); md.setAttribute('aria-label', mt); }
@@ -47,10 +49,10 @@ const modeText = m => m && m !== 'default' ? tx('mode.real.' + m) : '';
 /* After a restart: a calm card instead of a terminal. Nothing is started before a click, the keys of the card never reach a shell. */
 function renderOffer(e, f) {
   const box = e.querySelector('.offer'), o = f.offer; box.hidden = !o; e.querySelector('.term').hidden = !!o;
-  const when = o && o.at ? tx('resume.when', { time: pastText(o.at / 1000) }) : '', why = o?.error ? `<p class="offer-text" role="alert">${esc(o.error)}</p>` : '', sig = o ? JSON.stringify([when, why, !!o.gone, f.label, textLanguage()]) : ''; /* with the text of the time: after midnight it changes */ if (box._sig === sig) return; box._sig = sig;
+  const when = o && o.at ? tx('resume.when', { time: pastText(o.at / 1000) }) : '', why = o?.error ? `<p class="offer-text" role="alert">${esc(o.error)}</p>` : '', sig = o ? JSON.stringify([when, why, !!o.gone, !!o.script, f.label, textLanguage()]) : ''; /* with the text of the time: after midnight it changes */ if (box._sig === sig) return; box._sig = sig;
   if (!o) { box.innerHTML = ''; return; }
   box.innerHTML = o.gone
-    ? `<p class="offer-text">${esc(tx('resume.gone'))}</p>${why}<div class="actions"><button class="btn main" data-cmd="freshSession">${esc(tx('resume.fresh'))}</button></div>`
+    ? `<p class="offer-text">${esc(tx(o.script ? 'resume.script' : 'resume.gone'))}</p>${why}<div class="actions"><button class="btn main" data-cmd="freshSession">${esc(tx('resume.fresh'))}</button></div>`
     : `${f.label ? `<h3>${esc(f.label)}</h3>` : ''}${when ? `<p class="offer-text">${esc(when)}</p>` : ''}${why}<div class="actions"><button class="btn main" data-cmd="resumeSession">${ic('history', 'sm')}${esc(tx('resume.go'))}</button><button class="btn" data-cmd="freshSession">${esc(tx('resume.fresh'))}</button></div><p class="offer-note">${esc(tx('resume.note'))}</p>`;
 }
 const offerIds = () => order.filter(id => panes[id]?.offer);
@@ -144,7 +146,7 @@ function splitSpot(target, dir) {
 async function openPane(folder, kind, target = null, dir = null, id = 'w' + (counter + 1), before = false, mode = 'normal', signIn = '', closed = null, agent = null) { /* agent: opened by a program (agents.js), then the focus stays where it is */
   let spot = null; if (shows(tree)) { spot = splitSpot(target, dir); if (!spot) { toast(tx('pane.noRoom')); return null; } }
   counter++; if (!signIn) rememberFolder(folder); rememberLayout(); ensureIcon(folder);
-  panes[id] = { id, folder, project: folder, kind, name: projectName(folder), icon: iconOfProject(folder), label: closed?.label || agent?.label || '', topic: '', state: kind === 'codex' ? 'unknown' : 'ready', since: Date.now(), agents: 0, branch: '', model: '', context: null, changes: null, alive: true };
+  panes[id] = { id, folder, project: folder, kind, name: projectName(folder), icon: iconOfProject(folder), label: closed?.label || agent?.label || '', topic: '', state: firstState(kind), since: Date.now(), agents: 0, branch: '', model: '', context: null, changes: null, alive: true };
   order.push(id); if (!agent) maximized = null;
   if (!tree) tree = leaf(id); else if (!spot) tree = split('x', tree, leaf(id)); /* all others are hidden */ else tree = replaceNode(tree, spot.id, n => before ? split(spot.dir, leaf(id), n) : split(spot.dir, n, leaf(id)));
   layout = null; if (!agent || !active) active = id; buildPane(id); renderAll(); save(); await nextFrame(); arrange(true);
@@ -153,7 +155,7 @@ async function openPane(folder, kind, target = null, dir = null, id = 'w' + (cou
 const splitPane = (id, dir) => panes[id] && openPane(panes[id].folder, panes[id].kind, id, dir);
 async function closePane(id, force) {
   const f = panes[id]; if (!f) return;
-  if (!force && f.alive !== false && (await bridge.isRunning(id)) !== false) { if (!await ask({ title: tx('pane.close.title', { name: `${f.name}${topicOf(f) ? ` (${topicOf(f)})` : ''}` }), text: f.kind === 'claude' ? tx('pane.close.claude') : f.kind === 'codex' ? tx('codex.close') : tx('pane.close.shell'), yes: tx('common.close'), no: tx('common.cancel') })) return focusTerminal(id); }
+  if (!force && f.alive !== false && (await bridge.isRunning(id)) !== false) { if (!await ask({ title: tx('pane.close.title', { name: `${f.name}${topicOf(f) ? ` (${topicOf(f)})` : ''}` }), text: f.kind === 'claude' ? tx('pane.close.claude') : f.kind === 'codex' ? tx('codex.close') : f.kind === 'opencode' ? tx('opencode.close') : tx('pane.close.shell'), yes: tx('common.close'), no: tx('common.cancel') })) return focusTerminal(id); }
   rememberLayout(); bridge.end(id, { label: f.label, topic: f.topic }).then(refreshClosed, () => {}); TERM[id]?.term.dispose(); delete TERM[id];
   tree = replaceNode(tree, id, () => null); order = order.filter(x => x !== id); layout = null; if (maximized === id) maximized = null;
   el[id]?.remove(); delete el[id]; delete panes[id]; clearTimeout(animations[id]);

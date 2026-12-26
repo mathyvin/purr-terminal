@@ -113,8 +113,8 @@ class Advisor {
     this.timeoutMs = timeoutMs;
     this.folder = folder; this.cwd = path.join(folder, 'empty'); this.schemaFolder = path.join(folder, 'schemas'); this.overrides = overrides; this.execPath = execPath; this.searchPath = searchPath; this.job = null; this.probes = new Set();
   }
-  fileFor(provider) { if (provider in this.overrides) return this.overrides[provider] || null; return findProgram(provider === 'claude' ? 'claude' : 'codex', this.searchPath ?? process.env.PATH); }
-  available() { return { claude: !!this.fileFor('claude'), codex: !!this.fileFor('codex') }; }
+  fileFor(provider) { if (provider in this.overrides) return this.overrides[provider] || null; return findProgram(['claude', 'opencode'].includes(provider) ? provider : 'codex', this.searchPath ?? process.env.PATH); }
+  available() { return { claude: !!this.fileFor('claude'), codex: !!this.fileFor('codex'), opencode: !!this.fileFor('opencode') }; } /* OpenCode only runs in windows, it writes no tips */
   get running() { return !!this.job; }
   schemaFile(kind, schema) { fs.mkdirSync(this.schemaFolder, { recursive: true }); const f = path.join(this.schemaFolder, kind + '.json'); fs.writeFileSync(f, JSON.stringify(schema)); return f; }
   /* kind: 'advice' or 'draft'. Returns { ok: true, data } or { ok: false, error } with error one of notfound, busy, timeout, cancelled, limit, login, bad, error. */

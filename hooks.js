@@ -7,6 +7,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { findStatusLine, gitBash } = require('./statusline');
 const { sessionId, realMode } = require('./resume');
+const { openCodeConfig } = require('./opencode');
+const { cleanAnswer } = require('./teamwork');
 const { claudeConfig, codexArg, ALLOW } = require('./control');
 
 /* According to the docs SessionStart has no HTTP hooks, that is why it is missing here. */
@@ -17,8 +19,8 @@ const ACCEPTED = [...EVENTS, 'SessionStart'];
 const MAX_BODY = 1024 * 1024;
 const NOTIFY_CALLS = new Set(['permission_prompt', 'elicitation_dialog', 'elicitation_url_dialog']);
 
-/* A Codex window starts as 'unknown': until the first report arrives we cannot know (the user may not have trusted the hooks yet), and 'ready' would be a guess. */
-const initialState = (kind = 'claude') => ({ state: kind === 'codex' ? 'unknown' : 'ready', since: Date.now(), agents: [], pending: [], mode: null }); /* mode: the approval mode the program reported last (permission_mode), null as long as none was reported */
+/* A Codex or OpenCode window starts as 'unknown': until the first report arrives we cannot know (the user may not have trusted the hooks yet), and 'ready' would be a guess. */
+const initialState = (kind = 'claude') => ({ state: kind === 'codex' || kind === 'opencode' ? 'unknown' : 'ready', since: Date.now(), agents: [], pending: [], mode: null }); /* mode: the approval mode the program reported last (permission_mode), null as long as none was reported */
 const isText = v => typeof v === 'string' && v.length > 0 && v.length < 200;
 const agentOf = d => isText(d.agent_id) ? d.agent_id : '';
 /* PermissionRequest has no tool_use_id. Events that belong together are recognized by agent, tool and input. The whole input goes into the key (as a hash), not just its beginning. */
@@ -103,6 +105,7 @@ class HookServer {
     this.states = new Map(); this.tokens = new Map(); this.kinds = new Map(); this.port = 0;
     this.osc = new Map(); this.values = new Map(); this.extras = new Map(); /* per pane: cache, usage and session age for the diagnosis (not shown by the interface) */ this.limits = {}; this.onEvent = null; this.onValues = null; this.onLimits = null; this.limitsSentAt = 0; /* display data from the status line */
     this.control = null; /* the window control, set by the main process */ this.onSession = null; /* a window reported a session id (only a UUID gets here) */ this.nameOf = new Map(); this.onSessionName = null; /* per pane: the session name of the status line, handed on when it changes */ this.endedSessions = new Map(); this.sessionOf = new Map(); /* per pane: sessions that are over, and the one reported last */
+    this.program = new Map(); this.plugin = ''; /* per pane: what is known about the program in it (see present); folder of the OpenCode plugin, empty if OpenCode is missing or too old */
     fs.mkdirSync(folder, { recursive: true });
     this.server = http.createServer((q, a) => { try { this.handle(q, a); } catch { try { a.headersSent || (a.writeHead(500, { 'Content-Length': 0 }), a.end()); } catch {} } });
     this.server.requestTimeout = 5000; this.server.headersTimeout = 5000;
@@ -115,7 +118,24 @@ class HookServer {
   /* Window control (control.js): only for windows that start while it is switched on */
   controlFile(id) { return path.join(this.folder, id + '.control.json'); }
   controlArgs(id) { const on = this.control?.enabled && this.tokens.has(id), url = `${this.base}/m/${id}`; return on ? { claude: '--mcp-config=' + this.controlFile(id), codex: codexArg(url) } : { claude: '', codex: '' }; }
+  /* The settings OpenCode gets in this window: the plugin that reports, and the window control if it is on. Empty: nothing of ours. */
+  openCodeContent(id, own = process.env.OPENCODE_CONFIG_CONTENT) { return this.plugin && this.tokens.has(id) ? openCodeConfig({ plugin: this.plugin, control: this.control?.enabled ? `${this.base}/m/${id}` : '', own }) : null; }
   tokenOf(id) { return this.tokens.get(id); }
+  kindOf(id) { return this.kinds.get(id); }
+  /* Is a program there that reports? The shell names its folder at every prompt. So the program is there if it has reported after the last prompt; one that crashed is gone with the next prompt. */
+  about(id) { let p = this.program.get(id); if (!p) this.program.set(id, p = { reported: 0, prompt: 0, connected: 0, turn: 0, answer: '' }); return p; }
+  tick() { return this.lastTick = Math.max(Date.now(), (this.lastTick || 0) + .001); } /* two reports in the same millisecond still have an order */
+  sawPrompt(id) { if (this.states.has(id)) Object.assign(this.about(id), { prompt: this.tick(), connected: 0 }); }
+  /* Does it tell its state (hooks, status line)? Codex does so only once the user has allowed the hooks, whatever kind of window it runs in. */
+  reports(id) { const p = this.program.get(id); return !!p && p.reported > p.prompt; }
+  present(id) { return this.reports(id) || this.connectedAt(id) > 0; }
+  connectedAt(id) { return this.program.get(id)?.connected || 0; }
+  turnOf(id) { return this.program.get(id)?.turn || 0; }
+  answerOf(id) { return this.program.get(id)?.answer || ''; }
+  noteProgram(id, event, data) {
+    const p = this.about(id); if (event === 'SessionEnd') { p.reported = p.connected = 0; p.answer = ''; return; } p.reported = this.tick();
+    if (event === 'UserPromptSubmit') { p.turn++; p.answer = ''; } else if ((event === 'Stop' || event === 'StopFailure') && !agentOf(data)) p.answer = cleanAnswer(data.last_assistant_message);
+  }
   /* Creates state, token and settings file for a pane. The file holds no token, only the name of the environment variable. */
   register(id, folder, kind = 'claude') {
     this.osc.set(id, crypto.randomBytes(16).toString('hex')); this.states.set(id, initialState(kind)); this.kinds.set(id, kind); this.tokens.set(id, crypto.randomBytes(24).toString('hex'));
@@ -130,12 +150,12 @@ class HookServer {
   }
   oscOf(id) { return this.osc.get(id); }
   /* Each step is guarded on its own: an error in one must not keep the settings file from being removed */
-  remove(id) { for (const step of [() => fs.rmSync(this.fileFor(id), { force: true }), () => fs.rmSync(this.controlFile(id), { force: true }), () => this.clearValues(id), () => this.osc.delete(id), () => this.states.delete(id), () => this.tokens.delete(id), () => this.kinds.delete(id), () => this.endedSessions.delete(id), () => this.sessionOf.delete(id)]) { try { step(); } catch {} } }
+  remove(id) { for (const step of [() => fs.rmSync(this.fileFor(id), { force: true }), () => fs.rmSync(this.controlFile(id), { force: true }), () => this.clearValues(id), () => this.osc.delete(id), () => this.states.delete(id), () => this.tokens.delete(id), () => this.kinds.delete(id), () => this.endedSessions.delete(id), () => this.sessionOf.delete(id), () => this.program.delete(id)]) { try { step(); } catch {} } }
   clearValues(id) { this.nameOf.delete(id); this.extras.delete(id); if (this.values.delete(id)) this.onValues?.(id, null); }
   /* Take over a status line report. The context belongs to the pane, the limits to the account: the latest value wins, except one from an older period. */
   reportStatus(id, w, now = Date.now()) {
     if (!this.states.has(id)) return;
-    if (w.sessionId) { if (this.endedSessions.get(id)?.has(w.sessionId)) return; this.sessionOf.set(id, w.sessionId); this.noteSession(id, w.sessionId); } /* late report of a session that is over: set nothing any more */
+    if (w.sessionId) { if (this.endedSessions.get(id)?.has(w.sessionId)) return; this.sessionOf.set(id, w.sessionId); this.noteSession(id, w.sessionId); } this.about(id).reported = this.tick(); /* late report of a session that is over: set nothing any more */
     this.extras.set(id, { cache: w.cache || null, usage: w.usage || null, durationMs: w.durationMs ?? null, sessionId: w.sessionId || null, at: now });
     const nm = w.sessionName || null; if ((this.nameOf.get(id) ?? null) !== nm) { if (nm) this.nameOf.set(id, nm); else this.nameOf.delete(id); this.onSessionName?.(id, nm); }
     const prev = this.values.get(id), next = { model: w.model ?? prev?.model ?? null, context: w.context };
@@ -162,7 +182,7 @@ class HookServer {
   }
   /* Codex names its model in every event. Only the name is taken (cleaned like the one of the status line), the context stays as it is. */
   reportModel(id, d) {
-    if (this.kinds.get(id) !== 'codex' || typeof d.model !== 'string' || this.endedSessions.get(id)?.has(d.session_id)) return;
+    if (!['codex', 'opencode'].includes(this.kinds.get(id)) || typeof d.model !== 'string' || this.endedSessions.get(id)?.has(d.session_id)) return;
     const t = d.model.replace(/[\u0000-\u001f\u007f]/g, '').trim(); if (t.length < 1 || t.length > 40) return;
     const prev = this.values.get(id); if (prev?.model === t) return; const next = { model: t, context: prev?.context ?? null }; this.values.set(id, next); this.onValues?.(id, next);
   }
@@ -182,6 +202,7 @@ class HookServer {
     let total = 0; const parts = []; q.on('data', d => { total += d.length; if (total <= 65536) parts.push(d); }); q.on('error', () => answer(400));
     q.on('end', async () => {
       if (this.tokens.get(id) !== token) return answer(403); if (total > 65536) return answer(413); let m; try { m = JSON.parse(Buffer.concat(parts).toString('utf8')); } catch { return answer(400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }); }
+      if (m?.method === 'initialize' && this.states.has(id)) this.about(id).connected = this.tick(); /* a program in this window has started */
       try { const r = await this.control.message(id, m); answer(r ? 200 : 202, r); } catch { answer(500); }
     });
   }
@@ -209,7 +230,7 @@ class HookServer {
         if (m[2] === 'SessionEnd' && sid) { this.markSessionEnded(m[1], data); const current = this.sessionOf.get(m[1]); if (current && current !== sid) return reply(200); } /* end of a session other than the current one: values and state stay */
         else if (sid && !this.endedSessions.get(m[1])?.has(sid)) { this.sessionOf.set(m[1], sid); this.noteSession(m[1], sid); } /* every event names the current session */
         if (prev) {
-          this.reportModel(m[1], data);
+          this.noteProgram(m[1], m[2], data); this.reportModel(m[1], data);
           const next = transition(prev, m[2], data), calling = callsUser(m[2], data), mode = realMode(data.permission_mode); if (m[2] === 'SessionEnd') next.mode = null; else if (mode) next.mode = mode; this.states.set(m[1], next); if (m[2] === 'SessionEnd') { this.markSessionEnded(m[1], data); this.clearValues(m[1]); this.sessionOf.delete(m[1]); } this.onEvent?.(m[1], m[2], data);
           if (calling || next.state !== prev.state || next.agents.length !== prev.agents.length || next.pending.length !== prev.pending.length || next.mode !== prev.mode) this.onChange(m[1], next, { event: m[2], calling });
         }

@@ -7,6 +7,7 @@ const { execFile, execFileSync } = require('node:child_process');
 const { branchOf } = require('./git');
 const { configArgs, PLAIN_COMMANDS } = require('./codex-hook');
 const { SAFE_ARG } = require('./resume');
+const { OPENCODE_COMMANDS } = require('./opencode');
 const { textIn } = require('./ui/texts.js');
 
 const WIN = process.platform === 'win32';
@@ -39,6 +40,12 @@ const PS_FUNCTION = PS_CWD + `function claude { __tReport; $c = Get-Command clau
 const PS_CODEX = `function codex { __tReport; $c = Get-Command codex -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1; if (-not $c) { Write-Host '@@NOT_FOUND_codex@@'; return }; if ($args.Count -gt 0 -and @(${PLAIN_COMMANDS.map(x => `'${x}'`).join(',')}) -contains [string]$args[0]) { & $c.Source @args; return }; $h = @(${configArgs().map(a => `'-c', "${a}"`).join(', ')}); if ($env:TERMINAL_CONTROL_CODEX) { $h += $env:TERMINAL_CONTROL_CODEX }; $p = $env:PATH; $n = $env:NoDefaultCurrentDirectoryInExePath; $env:PATH = $env:TERMINAL_HOOK_BIN + ';' + $p; $env:NoDefaultCurrentDirectoryInExePath = '1'; try { & $c.Source @h @args } finally { $env:PATH = $p; $env:NoDefaultCurrentDirectoryInExePath = $n } }`;
 const SH_CODEX = `codex() { __t_report; case "$1" in ${PLAIN_COMMANDS.join('|')}) command codex "$@";; *) PATH="$TERMINAL_HOOK_BIN:$PATH" command codex ${configArgs().map(a => `-c "${a}"`).join(' ')} \${TERMINAL_CONTROL_CODEX:+"$TERMINAL_CONTROL_CODEX"} "$@";; esac; }`;
 
+/* opencode gets its settings through the environment of the window (opencode.js). With --standalone it runs its own server: the shared one in the background would not know the window. A subcommand stays as typed, without our settings.
+   __tOpenScript runs the start script the user has chosen in the settings, in the folder of the window. */
+const PS_OPENCODE = `function opencode { __tReport; $c = Get-Command opencode -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1; if (-not $c) { Write-Host '@@NOT_FOUND_opencode@@'; return }; if ($args.Count -gt 0 -and @(${OPENCODE_COMMANDS.map(x => `'${x}'`).join(',')}) -contains [string]$args[0]) { $o = $env:OPENCODE_CONFIG_CONTENT; $env:OPENCODE_CONFIG_CONTENT = $env:TERMINAL_OPENCODE_OWN; try { & $c.Source @args } finally { $env:OPENCODE_CONFIG_CONTENT = $o }; return }; $s = @(if (-not ($args -contains '--standalone' -or $args -match '^--server')) { '--standalone' }); & $c.Source @s @args }; function __tOpenScript { __tReport; $f = $env:TERMINAL_OPENCODE_SCRIPT; if ($f -match '\\.ps1$') { & powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File $f } else { & $f } }`;
+const SH_OPENCODE = `opencode() { __t_report; case "$1" in ${OPENCODE_COMMANDS.join('|')}) OPENCODE_CONFIG_CONTENT="$TERMINAL_OPENCODE_OWN" command opencode "$@";; *) case " $* " in *" --standalone "*|*" --server"*) command opencode "$@";; *) command opencode --standalone "$@";; esac;; esac; }
+__t_open_script() { __t_report; sh "$TERMINAL_OPENCODE_SCRIPT"; }`;
+
 class Sessions {
   constructor(shellDir, send, onEnd) {
     this.shellDir = shellDir; this.hookBin = path.join(shellDir, 'bin'); this.send = send; this.onEnd = onEnd; this.list = new Map(); this.onAnswer = null; this.alive = new Set(); this.ending = new Set();
@@ -54,9 +61,20 @@ class Sessions {
     if (!byUser && !TERMINAL_REPLY.test(d)) byUser = true; /* only what looks like a complete reply counts as one */
     if (e.guard && now - e.lastAttempt < GUARD_MS) { if (!byUser) { e.pty.write(d); return true; } if (d !== STASH) e.lastAttempt = now; this.hint(id, e, true); return false; }
     if (e.guard) this.setGuard(id, e, false);
-    if (byUser) { e.lastInput = now; if (/^(\r|[1-9]|\x1b)$/.test(d)) this.onAnswer?.(id); }
+    if (byUser) { e.lastInput = now; if (d.includes('\r')) e.lastEnter = now; this.noteDraft(e, d); if (/^(\r|[1-9]|\x1b)$/.test(d)) this.onAnswer?.(id); }
     e.pty.write(d); return true;
   }
+  /* Roughly how much the user has typed and not sent. Too much is harmless (a task is refused), too little would send the user's half sentence along. */
+  noteDraft(e, d) {
+    if (/^\x1b\[200~/.test(d)) { e.draft += d.length - 12; return; } if (d.startsWith('\x1b')) return; /* arrows, mouse, function keys */
+    for (const c of d) { if (c === '\r' || c === '\x03' || c === '\x15') e.draft = 0; else if (c === '\x7f' || c === '\b') e.draft = Math.max(0, e.draft - 1); else if (c >= ' ' || c === '\n') e.draft++; }
+  }
+  draftOf(id) { return this.list.get(id)?.draft || 0; }
+  lastEnterOf(id) { return this.list.get(id)?.lastEnter || 0; }
+  lastInputOf(id) { return this.list.get(id)?.lastInput || 0; }
+  guarded(id) { const e = this.list.get(id); return !!e?.guard && Date.now() - e.lastAttempt < GUARD_MS; }
+  /* A task from another window (teamwork.js has checked that the program is at rest). It does not count as typing of the user, and the typing guard stops it like any key. */
+  agentWrite(id, d) { const e = this.list.get(id); if (!e || this.guarded(id)) return false; e.pty.write(d); return true; }
   /* An approval or question has opened. Called before the HTTP answer goes out to Claude.
      For at least LOCK_MS no user input gets through, even if nothing was typed before. */
   approval(id) {
@@ -67,7 +85,8 @@ class Sessions {
   environment(id, hooks, settings) {
     const env = {}, control = hooks.controlArgs?.(id) || { claude: '', codex: '' }; /* one more argument for claude and codex, empty if the window control is off */
     for (const [k, v] of Object.entries(process.env)) if (!INHERITED.test(k) && v !== undefined) env[k] = v;
-    return Object.assign(env, updateSwitch(process.env), {
+    const own = process.env.OPENCODE_CONFIG_CONTENT || '', content = hooks.openCodeContent?.(id, own); if (content) env.OPENCODE_CONFIG_CONTENT = content;
+    return Object.assign(env, updateSwitch(process.env), { TERMINAL_OPENCODE_OWN: own,
       TERM: 'xterm-256color', COLORTERM: 'truecolor', TERM_PROGRAM: 'purr', TERM_PROGRAM_VERSION: require('./package.json').version,
       TERMINAL_PANE: id, TERMINAL_OSC: hooks.oscOf(id), TERMINAL_HOOK_TOKEN: hooks.tokenOf(id), TERMINAL_HOOK_URL: `${hooks.base}/h/${id}/`, TERMINAL_SETTINGS: settings || '', TERMINAL_CONTROL_CLAUDE: control.claude, TERMINAL_CONTROL_CODEX: control.codex, TERMINAL_HOOK_BIN: this.hookBin, TERMINAL_HOOK_APP: process.execPath, TERMINAL_HOOK_SCRIPT: path.join(__dirname, 'codex-hook.js')
     });
@@ -83,18 +102,18 @@ class Sessions {
   }
   /* Executable and arguments of the shell. Tried on macOS with test/smoke-mac.mjs, not on Linux.
      launch: the arguments the program is started with (continuing or approval mode). They come from resume.js and are checked again here: letters, digits and hyphens only, each one in single quotes. The start goes through the same functions claude and codex, so hooks and status line apply. */
-  shell(kind, launch = [], language = 'en', id = 'w0') {
+  shell(kind, launch = [], language = 'en', id = 'w0', script = '') {
     if (!Array.isArray(launch) || launch.length > 6 || !launch.every(a => typeof a === 'string' && SAFE_ARG.test(a))) throw new Error('unsafe launch arguments');
     const tail = launch.map(a => " '" + a + "'").join('');
     if (WIN) {
       /* the message "not found" is in the language of the window at its start (the text of the Codex hooks does not depend on it) */
       const notFound = name => textIn(language === 'de' ? 'de' : 'en', 'shell.notFound', { name }).replace(/'/g, "''");
-      const script = (PS_FUNCTION + PS_CODEX).replace('@@NOT_FOUND_claude@@', notFound('claude')).replace('@@NOT_FOUND_codex@@', notFound('codex')) + (kind === 'claude' ? '; claude' + tail : kind === 'codex' ? '; codex' + tail : '');
-      return { file: windowsShell(), args: ['-NoLogo', '-NoExit', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], env: {} };
+      const text = (PS_FUNCTION + PS_CODEX + '; ' + PS_OPENCODE).replace('@@NOT_FOUND_opencode@@', notFound('opencode')).replace('@@NOT_FOUND_claude@@', notFound('claude')).replace('@@NOT_FOUND_codex@@', notFound('codex')) + (kind === 'claude' ? '; claude' + tail : kind === 'codex' ? '; codex' + tail : kind === 'opencode' ? (script ? '; __tOpenScript' : '; opencode' + tail) : '');
+      return { file: windowsShell(), args: ['-NoLogo', '-NoExit', '-EncodedCommand', Buffer.from(text, 'utf16le').toString('base64')], env: {} };
     }
     const own = process.env.SHELL || '', sh = /\/(zsh|bash)$/.test(own) ? own : process.platform === 'darwin' ? '/bin/zsh' : '/bin/bash', cwdHook = '__t_key="$TERMINAL_OSC"; unset TERMINAL_OSC; __t_report() { printf \'\\033]7777;%s;%s\\007\' "$__t_key" "$(printf %s "$PWD" | base64 | tr -d \'\\n\')"; }; ' + (/zsh$/.test(sh) ? 'precmd_functions+=(__t_report); ' : 'PROMPT_COMMAND="__t_report${PROMPT_COMMAND:+;$PROMPT_COMMAND}"; '), /* macOS and Linux: untested */
       /* an alias with the same name (alias claude='claude ...') would break the definition of the function, so it goes first, on a line of its own */
-      fn = 'unalias claude codex 2>/dev/null\n' + cwdHook + '\nclaude() { __t_report; case "$1" in auth) command claude "$@";; *) command claude ${TERMINAL_CONTROL_CLAUDE:+"$TERMINAL_CONTROL_CLAUDE"} --settings "$TERMINAL_SETTINGS" "$@";; esac; }\n' + SH_CODEX, start = kind === 'claude' ? '\nclaude' + tail + '\n' : kind === 'codex' ? '\ncodex' + tail + '\n' : '\n';
+      fn = 'unalias claude codex opencode 2>/dev/null\n' + cwdHook + '\nclaude() { __t_report; case "$1" in auth) command claude "$@";; *) command claude ${TERMINAL_CONTROL_CLAUDE:+"$TERMINAL_CONTROL_CLAUDE"} --settings "$TERMINAL_SETTINGS" "$@";; esac; }\n' + SH_CODEX + '\n' + SH_OPENCODE, start = kind === 'claude' ? '\nclaude' + tail + '\n' : kind === 'codex' ? '\ncodex' + tail + '\n' : kind === 'opencode' ? (script ? '\n__t_open_script\n' : '\nopencode' + tail + '\n') : '\n';
     /* One folder per window: the start file names what this window starts (session, approval mode). Shared, two quick starts would get each other's. Other shells (fish) do not know these files, then zsh or bash is taken. */
     const dir = path.join(this.shellDir, 'start', String(id).replace(/[^a-z0-9]/gi, '')); fs.mkdirSync(dir, { recursive: true });
     if (/zsh$/.test(sh)) {
@@ -109,15 +128,15 @@ class Sessions {
       : '[ -f "$HOME/.bashrc" ] && source "$HOME/.bashrc"\n') + fn + start);
     return { file: sh, args: ['--rcfile', rc, '-i'], env: {} };
   }
-  start(id, { folder, kind, cols, rows, launch, language }, hooks, settings) {
+  start(id, { folder, kind, cols, rows, launch, language, script = '' }, hooks, settings) {
     let st; try { st = fs.statSync(folder); } catch {}
     if (!st || !st.isDirectory()) return { ok: false, error: 'folderGone' };
     try { this.writeHookLauncher(); } catch (e) { this.onProblem?.(e); } /* for every window: codex can be typed by hand anywhere */
-    let s; try { s = this.shell(kind, launch, language, id); } catch (e) { return { ok: false, error: 'invalid' }; }
+    let s; try { s = this.shell(kind, launch, language, id, script); } catch (e) { return { ok: false, error: 'invalid' }; }
     let p; try {
-      p = pty.spawn(s.file, s.args, { name: 'xterm-256color', cols: cols, rows: rows, cwd: folder, env: { ...this.environment(id, hooks, settings), ...s.env }, useConpty: true });
+      p = pty.spawn(s.file, s.args, { name: 'xterm-256color', cols: cols, rows: rows, cwd: folder, env: { ...this.environment(id, hooks, settings), ...s.env, ...(script ? { TERMINAL_OPENCODE_SCRIPT: script } : {}) }, useConpty: true });
     } catch (e) { return { ok: false, error: 'shell', detail: String(e.message).slice(0, 300) }; }
-    let markEnded; const e = { ended: new Promise(ok => { markEnded = ok; }), markEnded: () => markEnded(), done: false, pty: p, buffer: '', timer: null, closed: false, pending: 0, paused: false, lastInput: 0, lastAttempt: 0, guard: false, hint: false };
+    let markEnded; const e = { ended: new Promise(ok => { markEnded = ok; }), markEnded: () => markEnded(), done: false, pty: p, buffer: '', timer: null, closed: false, pending: 0, paused: false, lastInput: 0, lastEnter: 0, draft: 0, lastAttempt: 0, guard: false, hint: false };
     const flush = () => { e.timer = null; if (e.buffer) { const d = e.buffer; e.buffer = ''; e.pending += d.length; this.send('data', id, d); if (e.pending > HIGH_WATER && !e.paused) { e.paused = true; try { p.pause(); } catch {} } } };
     p.onData(d => { e.buffer += d; if (!e.timer) e.timer = setTimeout(flush, FLUSH_MS); });
     p.onExit(({ exitCode }) => { e.done = true; this.alive.delete(e); e.markEnded(); clearTimeout(e.timer); flush(); if (this.list.get(id) === e) { this.list.delete(id); this.onEnd(id, exitCode); } });
@@ -171,4 +190,4 @@ class Sessions {
   pids() { return [...this.list.values()].map(e => e.pty.pid); }
 }
 
-module.exports = { Sessions, branchOf, PS_CWD, PS_CODEX, SH_CODEX };
+module.exports = { Sessions, branchOf, PS_CWD, PS_CODEX, SH_CODEX, PS_OPENCODE, SH_OPENCODE };

@@ -93,7 +93,7 @@ await test('Hook script: a stopped server, a slow server and a broken answer nev
 await test('Hook script: never prints a decision, whatever the event, and only checked fields leave', async () => {
   for (const e of ['PermissionRequest', 'PreToolUse', 'UserPromptSubmit', 'Stop']) { const r = run('w1', e, { ...B('x'), prompt: 'p' }); equal([r.code, r.out], [0, ''], e); }
   const p = pickFields({ session_id: 's', tool_name: 'Bash', tool_input: { command: 'x' }, tool_response: 'secret', last_assistant_message: 'secret', prompt: 'q'.repeat(1000), transcript_path: 'C:/x', cwd: 'C:/y', model: 5 });
-  equal(Object.keys(p).filter(k => p[k] !== undefined).sort(), ['prompt', 'session_id', 'tool_input', 'tool_name'], 'fields'); equal(p.prompt.length, 300, 'prompt cut'); equal(pickFields({ tool_input: { a: 'x'.repeat(200000) } }).tool_input, undefined, 'large input dropped');
+  equal(Object.keys(p).filter(k => p[k] !== undefined).sort(), ['last_assistant_message', 'prompt', 'session_id', 'tool_input', 'tool_name'], 'fields'); check(!JSON.stringify(p).includes('tool_response'), 'the output of a tool'); equal(pickFields({ last_assistant_message: 'x'.repeat(50000) }).last_assistant_message.length, 30000, 'the answer (for a window the user allowed) is cut'); equal(p.prompt.length, 300, 'prompt cut'); equal(pickFields({ tool_input: { a: 'x'.repeat(200000) } }).tool_input, undefined, 'large input dropped');
 });
 await test('Hook server: wrong token and unknown events are refused for a Codex window too', async () => {
   const post = (id, e, t) => fetch(U[id] + e, { method: 'POST', headers: { 'X-Terminal-Token': t }, body: '{}' });
