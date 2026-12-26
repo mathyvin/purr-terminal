@@ -89,7 +89,7 @@ await test('The setting "For screen readers" is off at first, switches the scree
   equal(await a.js('settings.screenReader'), false, 'off at first'); equal(await a.js('Object.values(TERM).map(t => t.term.options.screenReaderMode)'), [false, false, false], 'terminals: off'); equal(await a.js('document.querySelectorAll(".xterm-accessibility").length'), 0, 'no reading layer');
   await a.click('#topbar [data-cmd="settings"]'); await a.wait(300); const item = '#settingsMenu [data-toggle="screenReader"]';
   equal(await a.js(`document.querySelector(${JSON.stringify(item)}).innerText.trim()`), say('set.reader'), 'the menu has the item'); equal(await a.js(`document.querySelector(${JSON.stringify(item)}).getAttribute('aria-checked')`), 'false', 'unchecked');
-  await a.click(item); await a.wait(400);
+  await a.js(`document.querySelector(${JSON.stringify(item)}).scrollIntoView({ block: 'center' })`); await a.wait(150); await a.click(item); await a.wait(400);
   equal(await a.js('settings.screenReader'), true, 'on'); equal(await a.js('Object.values(TERM).map(t => t.term.options.screenReaderMode)'), [true, true, true], 'terminals: on'); check((await a.js('document.querySelectorAll(".xterm-accessibility").length')) >= 3, 'every terminal has its reading layer');
   equal(await a.js(`document.querySelector(${JSON.stringify(item)}).getAttribute('aria-checked')`), 'true', 'checked'); await a.js('saveNow()'); equal((await a.js('bridge.loadState()')).settings.screenReader, true, 'saved');
   await a.click('#settingsMenu [data-toggle="screenReader"]'); await a.wait(400); equal(await a.js('Object.values(TERM).map(t => t.term.options.screenReaderMode)'), [false, false, false], 'off again'); await closeAll();

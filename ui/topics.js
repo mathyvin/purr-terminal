@@ -40,8 +40,9 @@ function openRename(id = active) {
 async function saveRename() {
   const id = renamePane, f = panes[id], i = $('#renameInput'); $('#renameDialog').close(); if (!f || !i) return;
   let t = null; try { t = await bridge.cleanLabel(i.value); } catch {}
-  if (!panes[id] || typeof t !== 'string') return; /* no answer: the name stays as it was */ panes[id].label = t; updatePane(id); renderSidebar(); if (observerOpen) renderObserver(); save();
+  if (!panes[id] || typeof t !== 'string') return; /* no answer: the name stays as it was */ setLabel(id, t);
 }
+function setLabel(id, t) { panes[id].label = t; updatePane(id); renderSidebar(); if (observerOpen) renderObserver(); save(); }
 $('#renameDialog').addEventListener('click', e => { const b = e.target.closest('[data-rename]')?.dataset.rename; if (b === 'save') saveRename(); else if (b === 'cancel' || e.target === $('#renameDialog')) $('#renameDialog').close(); });
 /* Enter belongs to the dialog only, it must never reach a terminal */
 $('#renameDialog').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches('#renameInput')) { e.preventDefault(); e.stopPropagation(); saveRename(); } });

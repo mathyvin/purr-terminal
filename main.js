@@ -25,6 +25,7 @@ const { PictureMaker, checkStored: checkOwnPictures } = require('./pictures');
 const { Rules } = require('./rules');
 const { SessionMemory, launchArgs, sessionExists } = require('./resume');
 const Setup = require('./setup');
+const { Control } = require('./control');
 const { configArgs } = require('./codex-hook');
 const { textIn } = require('./ui/texts.js');
 
@@ -45,7 +46,7 @@ const TEST_CLIPBOARD = process.env.TERMINAL_TEST_CLIPBOARD; /* 1: in memory, bro
 const BOARD = TEST_CLIPBOARD === '1' || TEST_CLIPBOARD === 'broken' ? { writeText: async t => { fakeClipboard = t; }, readText: async () => { if (TEST_CLIPBOARD === 'broken') throw new Error('broken'); return fakeClipboard; } } : clipboard;
 const copyText = t => BOARD.writeText(t), readClipboard = async () => String(await BOARD.readText() ?? '');
 const changes = new Changes(), folderOf = new Map(), kindOf = new Map(), changeTimers = new Map(); /* pane id -> folder, only the main process decides which folder is queried */
-let setupAsk = null, codexRead = null, win = null, hooks = null, sessions = null, quitting = false, tips = null, advisor = null, diagnosis = null, diagAdvisor = null, picAdvisor = null, pictureMaker = null;
+let setupAsk = null, codexRead = null, win = null, hooks = null, sessions = null, quitting = false, tips = null, advisor = null, diagnosis = null, diagAdvisor = null, picAdvisor = null, pictureMaker = null, control = null;
 /* The language of the interface ('en' or 'de'), told by the interface. It decides the language of the answers of the observer and of the texts the operating system needs. */
 let uiLanguage = 'en';
 const checkLanguage = l => l === 'de' ? 'de' : 'en';
@@ -156,6 +157,9 @@ function registerBridge() {
     if (!r.ok) hooks.remove(o.id); else { if (o.fresh === true && o.kind !== 'terminal') memory.forget(o.id); /* only now: a start that failed must not cost the old session */ if (o.closed !== undefined && o.kind !== 'terminal') memory.reopened(o.id, o.closed); r.folder = folder; folderOf.set(o.id, folder); kindOf.set(o.id, o.kind); cwds.set(o.id, folder); rules?.touch(); }
     return r;
   });
+  /* Window control: the switch of the settings, and the answers of the interface to a call */
+  handle('controlConfigure', on => { control.enabled = on === true; return control.enabled; });
+  handle('agentAnswer', (n, r) => { control.answered(n, r); });
   /* The interface tells its language at the start and whenever it changes */
   handle('setLanguage', l => { uiLanguage = checkLanguage(l); tips?.setLanguage(uiLanguage); diagnosis?.setLanguage(uiLanguage); return uiLanguage; });
   handle('write', (id, d, byUser) => { if (isId(id) && typeof d === 'string' && d.length <= 1 << 20 && typeof byUser === 'boolean') { if (byUser && tips?.enabled) typedAt.set(id, Date.now()); sessions.input(id, d, byUser); } });
@@ -355,6 +359,10 @@ else {
     /* Recount after tool runs and answers, bundled: several events in quick succession give one query */
     hooks.onEvent = (id, e, data) => { tips.hook(id, e, data); if (e === 'UserPromptSubmit') topicChanged(id, topics.prompt(id, data.prompt, topicContext(id), (() => { try { return os.userInfo().username; } catch { return ''; } })())); if (e === 'SessionEnd') topicChanged(id, topics.end(id)); if (e !== 'PostToolUse' && e !== 'Stop') return; clearTimeout(changeTimers.get(id)); changeTimers.set(id, setTimeout(async () => { changeTimers.delete(id); const o = folderOf.get(id), n = seqOf(id); if (!o) return; const r = await changes.get(o); if (!quitting && seqOf(id) === n) send('changes', id, changes.summary(r)); }, 500)); };
     hooks.onLimits = l => { send('limits', l); if (tips.enabled) tips.emit(); try { writeJson(limitsFile(), l); } catch {} };
+    control = hooks.control = new Control({
+      send: (n, op, args) => { if (op === 'focus' && isId(args.window)) sessions.approval(args.window); /* a short quiet period: a key on its way must not land in an approval there */ send('agent', n, op, args); },
+      folderOf: id => cwds.get(id) || folderOf.get(id) || '', installed: kind => advisor.available()[kind] === true, cleanName: cleanLabel, home: HOME, version: app.getVersion()
+    });
     await hooks.start();
     sessions = new Sessions(path.join(ud, 'shell'), send, (id, code) => { hooks.remove(id); forget(id); send('ended', id, code); }); sessions.onProblem = e => logError('Hook launcher', e);
     sessions.onAnswer = id => hooks.answer(id);

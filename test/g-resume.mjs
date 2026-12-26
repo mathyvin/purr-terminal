@@ -58,6 +58,14 @@ await test('Hook server: only a UUID is handed on as a session, only a known per
   await post('PreToolUse', { session_id: U[0], permission_mode: 'bypassPermissions' }); equal(hs.stateOf('w1').mode, 'bypassPermissions', 'bypass reported'); await post('PreToolUse', { session_id: U[0] }); equal(hs.stateOf('w1').mode, 'bypassPermissions', 'stays until a new report');
   await post('SessionEnd', { session_id: U[0], permission_mode: 'bypassPermissions' }); equal(hs.stateOf('w1').mode, null, 'SessionEnd clears'); hs.close();
 });
+await test('Updates of Claude Code: switched on for WinGet and Homebrew, the choice of the user counts, nothing else is inherited', () => {
+  const { Sessions } = rq('../sessions.js'), NAME = 'CLAUDE_CODE_PACKAGE_MANAGER_AUTO_UPDATE', names = [NAME, 'DISABLE_AUTOUPDATER', 'DISABLE_UPDATES', 'CLAUDE_CODE_SIMPLE'], before = names.map(n => process.env[n]);
+  const get = own => { for (const n of names) delete process.env[n]; Object.assign(process.env, own); return Sessions.prototype.environment.call({ hookBin: 'x' }, 'w1', { base: 'x', oscOf: () => 'x', tokenOf: () => 'x' }, ''); };
+  try {
+    equal(get({})[NAME], '1', 'on by default'); equal(get({ [NAME]: '0' })[NAME], '0', 'switched off by the user'); equal(get({ [NAME]: '1' })[NAME], '1', 'switched on by the user');
+    equal(get({ DISABLE_AUTOUPDATER: '1' })[NAME], undefined, 'no updates in the background'); equal(get({ DISABLE_UPDATES: '1' })[NAME], undefined, 'no updates at all'); equal(get({ CLAUDE_CODE_SIMPLE: '1' }).CLAUDE_CODE_SIMPLE, undefined, 'the rest of a surrounding session stays out');
+  } finally { names.forEach((n, i) => { if (before[i] === undefined) delete process.env[n]; else process.env[n] = before[i]; }); }
+});
 
 /* ---------- the app: first run, events, quit ---------- */
 const TREE = { dir: 'x', r: .2, a: { id: 'w1' }, b: { dir: 'x', r: .25, a: { id: 'w2' }, b: { dir: 'x', r: .33, a: { id: 'w3' }, b: { dir: 'x', r: .5, a: { id: 'w4' }, b: { id: 'w5' } } } } };
@@ -71,7 +79,7 @@ const head = (c, id) => c.js(`(()=>{const m=document.querySelector('.pane[data-i
 const grey = rgb => { const v = rgb.match(/\d+/g).slice(0, 3).map(Number); return Math.max(...v) - Math.min(...v) <= 24; };
 
 await test('New Claude and Codex windows start as before: no resume, no mode argument', () => {
-  const c = claudeCalls(), x = codexCalls().filter(k => k.argv.some(s => s.startsWith('hooks.'))); equal(c.length, 3, 'claude calls'); for (const k of c) { equal(k.argv.length, 2, 'only --settings'); equal(k.argv[0], '--settings', 'settings'); check(k.hasHookUrl, 'hook address in the environment'); }
+  const c = claudeCalls(), x = codexCalls().filter(k => k.argv.some(s => s.startsWith('hooks.'))); equal(c.length, 3, 'claude calls'); for (const k of c) { equal(k.argv.length, 2, 'only --settings'); equal(k.argv[0], '--settings', 'settings'); check(k.hasHookUrl, 'hook address in the environment'); equal(k.autoUpdate, '1', 'update switch reaches claude'); }
   equal(x.length, 2, 'codex calls'); for (const k of x) equal(k.argv, hooksFlat, 'codex gets only the hooks');
 });
 await test('The real mode follows the reports: bypass shows a calm sign in head and sidebar, no amber, and goes away again', async () => {

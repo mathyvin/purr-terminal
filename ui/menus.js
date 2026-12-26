@@ -183,7 +183,7 @@ const MENUS = {
     <div class="item"><span>${esc(tx('limits.setting'))}</span>${seg('limits', [['claude', tx('limits.claude')], ['codex', tx('limits.codex')], ['both', tx('limits.both')], ['off', tx('limits.off')]])}</div>
     <h3>${esc(tx('set.footer'))}</h3>${checkItem('showBranch', esc(tx('set.branch')))}${checkItem('showChanges', esc(tx('set.changes')))}${checkItem('showModel', esc(tx('set.model')))}${checkItem('showContext', esc(tx('set.context')))}<hr>
     <h3>${esc(tx('tips.heading'))}</h3><button class="item" data-tips-menu="toggle" role="menuitemcheckbox" aria-checked="${tipsOn()}"><span>${esc(tx('tips.name'))}</span>${tipsOn() ? ic('check') : ''}</button>${tipsOn() ? `<div class="item"><span>${esc(tx('tips.writer'))}</span><div class="seg" role="group">${Object.entries(TIPS_NAMES).map(([k, t]) => `<button data-tips-provider="${k}" aria-pressed="${tipsPrefs.provider === k}">${t}</button>`).join('')}</div></div>` : ''}<hr>
-    <h3>${esc(tx('rules.heading'))}</h3>${checkItem('rulesAuto', esc(tx('rules.auto')))}<hr>
+    <h3>${esc(tx('rules.heading'))}</h3>${checkItem('rulesAuto', esc(tx('rules.auto')))}${checkItem('agentControl', esc(tx('agent.setting')))}<hr>
     <h3>${esc(tx('set.pixel'))}</h3><div class="item">${seg('pixelIcons', [['mono', esc(tx('set.gray'))], ['muted', esc(tx('set.muted'))], ['color', esc(tx('set.color'))], ['off', esc(tx('set.off'))]])}</div><hr>
     ${avatarPicker()}<hr>${checkItem('dimIdle', esc(tx('set.dim')))}${checkItem('screenReader', esc(tx('set.reader')))}${commandItem('focusMode', null, focusMode)}${commandItem('palette')}${commandItem('setup')}`,
   layoutMenu: layoutMenu

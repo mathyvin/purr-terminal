@@ -30,6 +30,23 @@ const linkHandler = {
   leave() { hideTip(); }
 };
 
+/* Web addresses that stand in the text as plain words (a dev server, Codex, a shell; many programs mark no link with OSC 8). Same hint and same Ctrl+click as marked links.
+   An address that runs over several rows is read as one. Cut off with … it is no link: it would open the wrong page. */
+const WEB_ADDRESS = /\bhttps?:\/\/[^\s<>"'`{}|\\^\u0000-\u001f\u007f\u00ab\u00bb\u2018-\u201f\u2500-\u259f]+/gi;
+function trimAddress(u) {
+  for (;;) { const c = u.at(-1), open = { ')': '(', ']': '[' }[c]; if (/[.,;:!?*_~]/.test(c) || open && u.split(c).length > u.split(open).length) u = u.slice(0, -1); else return u; }
+}
+function webLinkProvider(id) {
+  return { provideLinks(y, done) {
+    const term = TERM[id]?.term, b = term?.buffer.active; if (!b?.getLine(y - 1)) return done(undefined);
+    let from = y - 1, to = y - 1; while (b.getLine(from).isWrapped && from > 0 && y - from < 30) from--; while (b.getLine(to + 1)?.isWrapped && to - y < 30) to++;
+    let s = ''; const at = []; for (let r = from; r <= to; r++) { const l = lineCells(b.getLine(r), term.cols); s += l.s; for (const x of l.at) at.push({ x: x + 1, y: r + 1 }); }
+    const links = [...s.matchAll(WEB_ADDRESS)].filter(m => !/\u2026|\.{3}$/.test(m[0])).map(m => ({ text: trimAddress(m[0]), start: m.index })).filter(l => shortLink(l.text)).map(({ text, start }) => ({
+      text, range: { start: at[start], end: at[start + text.length - 1] }, decorations: { underline: true, pointerCursor: true }, activate: linkHandler.activate, hover: linkHandler.hover, leave: linkHandler.leave })).filter(l => l.range.start.y <= y && l.range.end.y >= y);
+    done(links.length ? links : undefined);
+  } };
+}
+
 /* Key repeat and approvals (security relevant). A dialog or menu is often operated with Enter or Esc, the focus then goes into the terminal, and the repeat of the held key would confirm an approval there.
    1. After a key that operated a dialog or menu (open when the key was pressed, or opened right after), its repeats go nowhere until keyup.
    2. While an approval is pending in a pane, repeats of Enter, digits and Esc never reach the PTY there. Normal repeat (arrows, backspace, letters, Enter without an approval) stays. */
@@ -78,6 +95,7 @@ async function startTerm(id, opts = {}) {
   term.open(host); nameTerminalField(id);
   term.parser.registerOscHandler(7777, d => { t.extendedKeys = false; onFolderReport(id, d); return true; }); /* folder of the shell, checked in the main process */
   term.parser.registerOscHandler(52, d => { bridge.terminalCopy(id, d.slice(0, 1.4e6)).then(ok => { if (ok) toast(tx('term.copied')); }, () => {}); return true; }); /* a program copies (Claude Code after marking with the mouse); the main process checks */
+  term.registerLinkProvider(webLinkProvider(id));
   term.registerLinkProvider(fileLinkProvider(id)); /* names of Markdown files and pictures (viewer.js) */
   term.onTitleChange(title => onTitle(id, title)); /* the window title of Claude Code: the main process turns it into the topic of the window */
   try { const w = new WebglAddon.WebglAddon(); w.onContextLoss(() => w.dispose()); term.loadAddon(w); } catch {} /* falls back to the DOM renderer */
@@ -141,6 +159,27 @@ function pasteText(id, text) {
   text = text.replace(/\r\n?/g, '\n'); if (!text) return;
   if (!t.term.modes.bracketedPasteMode) text = text.replace(/\n+$/, '').replace(/\n/g, ' ');
   t.term.paste(text);
+}
+/* Files dragged into a terminal: their paths go into the input like a paste, nothing is sent. Quoted, because a file name can contain characters a shell would act on.
+   Windows: double quotes (Claude Code and Codex read those too), single ones if PowerShell would replace something inside double quotes. It also accepts typographic quotes as quotes. */
+function quotePath(p, win = platform === 'win32') {
+  if (!win) return p.replace(/[^\p{L}\p{M}\p{N}_@%+=:,./-]/gu, '\\$&');
+  if (/^[\p{L}\p{M}\p{N}_:\\/.-]+$/u.test(p)) return p;
+  return /[$`\u201c-\u201e]/.test(p) ? "'" + p.replace(/['\u2018-\u201b]/g, '$&$&') + "'" : '"' + p + '"';
+}
+function dropFiles(id, files) {
+  const f = panes[id]; if (!TERM[id]?.started || !f?.alive) return;
+  if (f.guard || f.state === 'waiting') return toast(tx('diag.all.wait', { name: f.name })); /* it would land in the approval */
+  const paths = [...files].map(x => bridge.filePath(x)).filter(p => p && !/[\u0000-\u001f\u007f-\u009f]/.test(p)); if (!paths.length) return toast(tx('term.dropFailed'));
+  focusPane(id); pasteText(id, paths.map(p => quotePath(p)).join(' '));
+}
+{
+  const target = e => { const p = e.target.closest?.('.term')?.closest('.pane'), id = p?.dataset.id; return id && TERM[id]?.started && panes[id]?.alive ? p : null; };
+  const mark = p => { for (const x of document.querySelectorAll('.pane.dropping')) if (x !== p) x.classList.remove('dropping'); p?.classList.add('dropping'); };
+  const withFiles = e => !!e.dataTransfer?.types.includes('Files');
+  for (const n of ['dragenter', 'dragover']) document.addEventListener(n, e => { if (!withFiles(e)) return; e.preventDefault(); const p = target(e); e.dataTransfer.dropEffect = p ? 'copy' : 'none'; mark(p); }, true);
+  document.addEventListener('dragleave', e => { if (!e.relatedTarget) mark(null); }, true);
+  document.addEventListener('drop', e => { mark(null); if (!withFiles(e)) return; e.preventDefault(); e.stopPropagation(); const p = target(e); if (p) dropFiles(p.dataset.id, e.dataTransfer.files); }, true);
 }
 /* The main process holds the typing guard. Here there is only the hint about it. */
 bridge.onGuard((id, on) => { if (panes[id]) { panes[id].guard = on; updatePane(id); } });

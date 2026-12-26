@@ -96,6 +96,8 @@ One click shows everything that is not committed yet, file by file, without leav
 - **One set of rules for both agents.** Purr notices when `CLAUDE.md` and `AGENTS.md` drift apart and offers to keep the shared part in one file. Every change is backed up, and you can take it back right after.
 - **Pictures per project.** Each project gets a small pixel icon. You can pick another one or have one drawn.
 - **Split, move, maximize.** Windows are split with a key, dragged to a new place and laid out as a grid, in columns, in rows, or with one large window.
+- **Ask for a window.** Tell Claude or Codex "open a terminal in the api folder next to this one" or "arrange the windows in columns", and they do it. They cannot type into other windows, and you can switch it off in the settings.
+- **Drag files in.** Drop a picture or any other file on a terminal, and its path is in the input. You send it yourself.
 - **Read Markdown and look at pictures.** When Claude or Codex names a file like `docs/plan.md` or `shot.png`, click it. Purr shows the Markdown formatted, or the picture, next to your terminals. It follows the file while Claude is still writing it.
 - **Hide and bring back.** A window can leave the stage while its agent keeps working. The list still shows it, it still calls when it needs you, and it comes back to the same place.
 - **English and German.** The language switches at once, running terminals stay untouched.

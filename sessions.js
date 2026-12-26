@@ -12,6 +12,9 @@ const { textIn } = require('./ui/texts.js');
 const WIN = process.platform === 'win32';
 /* inherited from a surrounding Claude session: must not reach the new shell */
 const INHERITED = /^(CLAUDECODE|CLAUDE_CODE_.*|CLAUDE_AGENT_SDK_.*|CLAUDE_PROJECT_DIR|CLAUDE_ENV_FILE|ELECTRON_RUN_AS_NODE|ELECTRON_NO_ATTACH_CONSOLE)$/i;
+/* Claude Code from WinGet or Homebrew updates itself only with this switch, otherwise it just names the command. INHERITED would drop the user's own value, so it is passed on here. Whoever has switched updates off keeps that. */
+const UPDATE_SWITCH = 'CLAUDE_CODE_PACKAGE_MANAGER_AUTO_UPDATE';
+const updateSwitch = env => env[UPDATE_SWITCH] !== undefined ? { [UPDATE_SWITCH]: env[UPDATE_SWITCH] } : env.DISABLE_AUTOUPDATER || env.DISABLE_UPDATES ? {} : { [UPDATE_SWITCH]: '1' };
 const FLUSH_MS = 8, HIGH_WATER = 256 * 1024, LOW_WATER = 64 * 1024; /* back pressure: from HIGH_WATER unacknowledged characters on, the PTY is paused */
 const GUARD_MS = 1200, LOCK_MS = 500;
 const STASH = '\x13'; /* Ctrl+S, puts the draft aside in Claude Code */
@@ -30,11 +33,11 @@ function windowsShell() {
    ?1049l also puts the cursor back where it was last saved, even if the second screen was not on. So ESC 7 saves it right before: each screen has its own saved place, a normal prompt stays where it is. */
 const LEFTOVER_MODES = ['[?9001l', '[?1000l', '[?1002l', '[?1003l', '[?1006l', '[?1004l', '[?2004l', '[?1l', '[?25h', '7', '[?1049l'];
 const PS_CWD = `function global:__tReset { try { [Console]::Out.Write("${LEFTOVER_MODES.map(m => '$([char]27)' + m).join('')}") } catch {} }; $global:__tk = $env:TERMINAL_OSC; Remove-Item Env:TERMINAL_OSC -ErrorAction SilentlyContinue; function global:__tReport { try { $p = $ExecutionContext.SessionState.Path.CurrentFileSystemLocation.ProviderPath; if ($p -and $global:__tk) { [Console]::Out.Write("$([char]27)]7777;$($global:__tk);$([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($p)))$([char]7)") } } catch {} }; $global:__tOrig = $function:prompt; function global:prompt { $r = & $global:__tOrig; __tReset; __tReport; $r }; `;
-const PS_FUNCTION = PS_CWD + `function claude { __tReport; $c = Get-Command claude -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1; if (-not $c) { Write-Host '@@NOT_FOUND_claude@@'; return }; if ($args.Count -gt 0 -and [string]$args[0] -eq 'auth') { & $c.Source @args; return }; & $c.Source --settings $env:TERMINAL_SETTINGS @args }`;
+const PS_FUNCTION = PS_CWD + `function claude { __tReport; $c = Get-Command claude -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1; if (-not $c) { Write-Host '@@NOT_FOUND_claude@@'; return }; if ($args.Count -gt 0 -and [string]$args[0] -eq 'auth') { & $c.Source @args; return }; $m = @(if ($env:TERMINAL_CONTROL_CLAUDE) { $env:TERMINAL_CONTROL_CLAUDE }); & $c.Source @m --settings $env:TERMINAL_SETTINGS @args }`;
 /* codex does the same with its hooks (-c, nothing is written to ~/.codex). Subcommands such as exec or login stay as typed. The folder with codex-hook is only on the PATH of this one call.
    NoDefaultCurrentDirectoryInExePath is a security matter: without it cmd.exe looks in the current folder first, and a foreign project with a file codex-hook.cmd in it would get it executed. */
-const PS_CODEX = `function codex { __tReport; $c = Get-Command codex -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1; if (-not $c) { Write-Host '@@NOT_FOUND_codex@@'; return }; if ($args.Count -gt 0 -and @(${PLAIN_COMMANDS.map(x => `'${x}'`).join(',')}) -contains [string]$args[0]) { & $c.Source @args; return }; $h = @(${configArgs().map(a => `'-c', "${a}"`).join(', ')}); $p = $env:PATH; $n = $env:NoDefaultCurrentDirectoryInExePath; $env:PATH = $env:TERMINAL_HOOK_BIN + ';' + $p; $env:NoDefaultCurrentDirectoryInExePath = '1'; try { & $c.Source @h @args } finally { $env:PATH = $p; $env:NoDefaultCurrentDirectoryInExePath = $n } }`;
-const SH_CODEX = `codex() { __t_report; case "$1" in ${PLAIN_COMMANDS.join('|')}) command codex "$@";; *) PATH="$TERMINAL_HOOK_BIN:$PATH" command codex ${configArgs().map(a => `-c "${a}"`).join(' ')} "$@";; esac; }`;
+const PS_CODEX = `function codex { __tReport; $c = Get-Command codex -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1; if (-not $c) { Write-Host '@@NOT_FOUND_codex@@'; return }; if ($args.Count -gt 0 -and @(${PLAIN_COMMANDS.map(x => `'${x}'`).join(',')}) -contains [string]$args[0]) { & $c.Source @args; return }; $h = @(${configArgs().map(a => `'-c', "${a}"`).join(', ')}); if ($env:TERMINAL_CONTROL_CODEX) { $h += $env:TERMINAL_CONTROL_CODEX }; $p = $env:PATH; $n = $env:NoDefaultCurrentDirectoryInExePath; $env:PATH = $env:TERMINAL_HOOK_BIN + ';' + $p; $env:NoDefaultCurrentDirectoryInExePath = '1'; try { & $c.Source @h @args } finally { $env:PATH = $p; $env:NoDefaultCurrentDirectoryInExePath = $n } }`;
+const SH_CODEX = `codex() { __t_report; case "$1" in ${PLAIN_COMMANDS.join('|')}) command codex "$@";; *) PATH="$TERMINAL_HOOK_BIN:$PATH" command codex ${configArgs().map(a => `-c "${a}"`).join(' ')} \${TERMINAL_CONTROL_CODEX:+"$TERMINAL_CONTROL_CODEX"} "$@";; esac; }`;
 
 class Sessions {
   constructor(shellDir, send, onEnd) {
@@ -62,11 +65,11 @@ class Sessions {
     if (now - e.lastInput < GUARD_MS) this.hint(id, e, true);
   }
   environment(id, hooks, settings) {
-    const env = {};
+    const env = {}, control = hooks.controlArgs?.(id) || { claude: '', codex: '' }; /* one more argument for claude and codex, empty if the window control is off */
     for (const [k, v] of Object.entries(process.env)) if (!INHERITED.test(k) && v !== undefined) env[k] = v;
-    return Object.assign(env, {
+    return Object.assign(env, updateSwitch(process.env), {
       TERM: 'xterm-256color', COLORTERM: 'truecolor', TERM_PROGRAM: 'purr', TERM_PROGRAM_VERSION: require('./package.json').version,
-      TERMINAL_PANE: id, TERMINAL_OSC: hooks.oscOf(id), TERMINAL_HOOK_TOKEN: hooks.tokenOf(id), TERMINAL_HOOK_URL: `${hooks.base}/h/${id}/`, TERMINAL_SETTINGS: settings || '', TERMINAL_HOOK_BIN: this.hookBin, TERMINAL_HOOK_APP: process.execPath, TERMINAL_HOOK_SCRIPT: path.join(__dirname, 'codex-hook.js')
+      TERMINAL_PANE: id, TERMINAL_OSC: hooks.oscOf(id), TERMINAL_HOOK_TOKEN: hooks.tokenOf(id), TERMINAL_HOOK_URL: `${hooks.base}/h/${id}/`, TERMINAL_SETTINGS: settings || '', TERMINAL_CONTROL_CLAUDE: control.claude, TERMINAL_CONTROL_CODEX: control.codex, TERMINAL_HOOK_BIN: this.hookBin, TERMINAL_HOOK_APP: process.execPath, TERMINAL_HOOK_SCRIPT: path.join(__dirname, 'codex-hook.js')
     });
   }
   /* The folder with the command codex-hook (named in the hooks of Codex). Its text is the same for every window.
@@ -91,7 +94,7 @@ class Sessions {
     }
     const own = process.env.SHELL || '', sh = /\/(zsh|bash)$/.test(own) ? own : process.platform === 'darwin' ? '/bin/zsh' : '/bin/bash', cwdHook = '__t_key="$TERMINAL_OSC"; unset TERMINAL_OSC; __t_report() { printf \'\\033]7777;%s;%s\\007\' "$__t_key" "$(printf %s "$PWD" | base64 | tr -d \'\\n\')"; }; ' + (/zsh$/.test(sh) ? 'precmd_functions+=(__t_report); ' : 'PROMPT_COMMAND="__t_report${PROMPT_COMMAND:+;$PROMPT_COMMAND}"; '), /* macOS and Linux: untested */
       /* an alias with the same name (alias claude='claude ...') would break the definition of the function, so it goes first, on a line of its own */
-      fn = 'unalias claude codex 2>/dev/null\n' + cwdHook + '\nclaude() { __t_report; case "$1" in auth) command claude "$@";; *) command claude --settings "$TERMINAL_SETTINGS" "$@";; esac; }\n' + SH_CODEX, start = kind === 'claude' ? '\nclaude' + tail + '\n' : kind === 'codex' ? '\ncodex' + tail + '\n' : '\n';
+      fn = 'unalias claude codex 2>/dev/null\n' + cwdHook + '\nclaude() { __t_report; case "$1" in auth) command claude "$@";; *) command claude ${TERMINAL_CONTROL_CLAUDE:+"$TERMINAL_CONTROL_CLAUDE"} --settings "$TERMINAL_SETTINGS" "$@";; esac; }\n' + SH_CODEX, start = kind === 'claude' ? '\nclaude' + tail + '\n' : kind === 'codex' ? '\ncodex' + tail + '\n' : '\n';
     /* One folder per window: the start file names what this window starts (session, approval mode). Shared, two quick starts would get each other's. Other shells (fish) do not know these files, then zsh or bash is taken. */
     const dir = path.join(this.shellDir, 'start', String(id).replace(/[^a-z0-9]/gi, '')); fs.mkdirSync(dir, { recursive: true });
     if (/zsh$/.test(sh)) {

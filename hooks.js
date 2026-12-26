@@ -7,6 +7,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { findStatusLine, gitBash } = require('./statusline');
 const { sessionId, realMode } = require('./resume');
+const { claudeConfig, codexArg, ALLOW } = require('./control');
 
 /* According to the docs SessionStart has no HTTP hooks, that is why it is missing here. */
 const EVENTS = ['UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'PermissionRequest', 'Notification',
@@ -101,7 +102,7 @@ class HookServer {
     this.folder = folder; this.onChange = onChange;
     this.states = new Map(); this.tokens = new Map(); this.kinds = new Map(); this.port = 0;
     this.osc = new Map(); this.values = new Map(); this.extras = new Map(); /* per pane: cache, usage and session age for the diagnosis (not shown by the interface) */ this.limits = {}; this.onEvent = null; this.onValues = null; this.onLimits = null; this.limitsSentAt = 0; /* display data from the status line */
-    this.onSession = null; /* a window reported a session id (only a UUID gets here) */ this.nameOf = new Map(); this.onSessionName = null; /* per pane: the session name of the status line, handed on when it changes */ this.endedSessions = new Map(); this.sessionOf = new Map(); /* per pane: sessions that are over, and the one reported last */
+    this.control = null; /* the window control, set by the main process */ this.onSession = null; /* a window reported a session id (only a UUID gets here) */ this.nameOf = new Map(); this.onSessionName = null; /* per pane: the session name of the status line, handed on when it changes */ this.endedSessions = new Map(); this.sessionOf = new Map(); /* per pane: sessions that are over, and the one reported last */
     fs.mkdirSync(folder, { recursive: true });
     this.server = http.createServer((q, a) => { try { this.handle(q, a); } catch { try { a.headersSent || (a.writeHead(500, { 'Content-Length': 0 }), a.end()); } catch {} } });
     this.server.requestTimeout = 5000; this.server.headersTimeout = 5000;
@@ -111,6 +112,9 @@ class HookServer {
   }
   get base() { return `http://127.0.0.1:${this.port}`; }
   fileFor(id) { return path.join(this.folder, id + '.json'); }
+  /* Window control (control.js): only for windows that start while it is switched on */
+  controlFile(id) { return path.join(this.folder, id + '.control.json'); }
+  controlArgs(id) { const on = this.control?.enabled && this.tokens.has(id), url = `${this.base}/m/${id}`; return on ? { claude: '--mcp-config=' + this.controlFile(id), codex: codexArg(url) } : { claude: '', codex: '' }; }
   tokenOf(id) { return this.tokens.get(id); }
   /* Creates state, token and settings file for a pane. The file holds no token, only the name of the environment variable. */
   register(id, folder, kind = 'claude') {
@@ -120,12 +124,13 @@ class HookServer {
     /* The status line calls our script, which then runs the user's own. The user's padding and refreshInterval are kept. */
     const own = findStatusLine(folder), statusLine = { type: 'command', command: statusLineCommand() };
     for (const k of ['padding', 'refreshInterval']) if (typeof own?.[k] === 'number') statusLine[k] = own[k];
-    fs.writeFileSync(this.fileFor(id), JSON.stringify({ hooks, statusLine }, null, 2));
+    const control = !!this.control?.enabled; if (control) fs.writeFileSync(this.controlFile(id), JSON.stringify(claudeConfig(`${this.base}/m/${id}`), null, 2));
+    fs.writeFileSync(this.fileFor(id), JSON.stringify({ hooks, statusLine, ...(control ? { permissions: { allow: [ALLOW] } } : {}) }, null, 2)); /* only the tools of Purr itself run without a question */
     return this.fileFor(id);
   }
   oscOf(id) { return this.osc.get(id); }
   /* Each step is guarded on its own: an error in one must not keep the settings file from being removed */
-  remove(id) { for (const step of [() => fs.rmSync(this.fileFor(id), { force: true }), () => this.clearValues(id), () => this.osc.delete(id), () => this.states.delete(id), () => this.tokens.delete(id), () => this.kinds.delete(id), () => this.endedSessions.delete(id), () => this.sessionOf.delete(id)]) { try { step(); } catch {} } }
+  remove(id) { for (const step of [() => fs.rmSync(this.fileFor(id), { force: true }), () => fs.rmSync(this.controlFile(id), { force: true }), () => this.clearValues(id), () => this.osc.delete(id), () => this.states.delete(id), () => this.tokens.delete(id), () => this.kinds.delete(id), () => this.endedSessions.delete(id), () => this.sessionOf.delete(id)]) { try { step(); } catch {} } }
   clearValues(id) { this.nameOf.delete(id); this.extras.delete(id); if (this.values.delete(id)) this.onValues?.(id, null); }
   /* Take over a status line report. The context belongs to the pane, the limits to the account: the latest value wins, except one from an older period. */
   reportStatus(id, w, now = Date.now()) {
@@ -171,12 +176,22 @@ class HookServer {
     const next = { ...prev, pending: prev.pending.slice(1) }; if (!next.pending.length && next.state === 'waiting') { next.state = 'working'; next.since = Date.now(); }
     this.states.set(id, next); this.onChange(id, next, { event: 'Answer', calling: false });
   }
+  /* A call of the window control. The token was checked; it is checked once more after the body, the window may be closed by then. */
+  receiveControl(id, q, a, token) {
+    const answer = (code, o) => { if (a.headersSent) return; const b = o ? Buffer.from(JSON.stringify(o)) : null; a.writeHead(code, { 'Content-Length': b ? b.length : 0, ...(b ? { 'Content-Type': 'application/json' } : {}), Connection: 'close' }); a.end(b || undefined); };
+    let total = 0; const parts = []; q.on('data', d => { total += d.length; if (total <= 65536) parts.push(d); }); q.on('error', () => answer(400));
+    q.on('end', async () => {
+      if (this.tokens.get(id) !== token) return answer(403); if (total > 65536) return answer(413); let m; try { m = JSON.parse(Buffer.concat(parts).toString('utf8')); } catch { return answer(400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }); }
+      try { const r = await this.control.message(id, m); answer(r ? 200 : 202, r); } catch { answer(500); }
+    });
+  }
   handle(q, a) {
     const reply = code => { if (!a.headersSent) { a.writeHead(code, { 'Content-Length': 0, Connection: 'close' }); a.end(); } };
-    const m = /^\/h\/(w\d{1,6})\/([A-Za-z]{3,30})$/.exec(q.url || '');
+    const c = this.control ? /^\/m\/(w\d{1,6})$/.exec(q.url || '') : null, m = c || /^\/h\/(w\d{1,6})\/([A-Za-z]{3,30})$/.exec(q.url || '');
     if (q.method !== 'POST') { q.resume(); return reply(405); }
     const expected = m && this.tokens.get(m[1]), given = Buffer.from(String(q.headers['x-terminal-token'] || ''));
     if (!expected || given.length !== expected.length || !crypto.timingSafeEqual(given, Buffer.from(expected))) { q.resume(); return reply(403); }
+    if (c) return this.receiveControl(c[1], q, a, expected);
     if (m[2] === 'StatusLine' && this.states.has(m[1])) return this.receiveStatus(m[1], q, reply, expected);
     if (!this.states.has(m[1]) || !ACCEPTED.includes(m[2])) { q.resume(); return reply(404); }
     let total = 0; const parts = [];
