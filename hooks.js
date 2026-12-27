@@ -105,7 +105,7 @@ class HookServer {
     this.states = new Map(); this.tokens = new Map(); this.kinds = new Map(); this.port = 0;
     this.osc = new Map(); this.values = new Map(); this.extras = new Map(); /* per pane: cache, usage and session age for the diagnosis (not shown by the interface) */ this.limits = {}; this.onEvent = null; this.onValues = null; this.onLimits = null; this.limitsSentAt = 0; /* display data from the status line */
     this.control = null; /* the window control, set by the main process */ this.onSession = null; /* a window reported a session id (only a UUID gets here) */ this.nameOf = new Map(); this.onSessionName = null; /* per pane: the session name of the status line, handed on when it changes */ this.endedSessions = new Map(); this.sessionOf = new Map(); /* per pane: sessions that are over, and the one reported last */
-    this.program = new Map(); this.plugin = ''; /* per pane: what is known about the program in it (see present); folder of the OpenCode plugin, empty if OpenCode is missing or too old */
+    this.onProgram = null; this.program = new Map(); this.plugin = ''; /* per pane: what is known about the program in it (see present); folder of the OpenCode plugin, empty if OpenCode is missing or too old */
     fs.mkdirSync(folder, { recursive: true });
     this.server = http.createServer((q, a) => { try { this.handle(q, a); } catch { try { a.headersSent || (a.writeHead(500, { 'Content-Length': 0 }), a.end()); } catch {} } });
     this.server.requestTimeout = 5000; this.server.headersTimeout = 5000;
@@ -125,7 +125,15 @@ class HookServer {
   /* Is a program there that reports? The shell names its folder at every prompt. So the program is there if it has reported after the last prompt; one that crashed is gone with the next prompt. */
   about(id) { let p = this.program.get(id); if (!p) this.program.set(id, p = { reported: 0, prompt: 0, connected: 0, turn: 0, answer: '' }); return p; }
   tick() { return this.lastTick = Math.max(Date.now(), (this.lastTick || 0) + .001); } /* two reports in the same millisecond still have an order */
-  sawPrompt(id) { if (this.states.has(id)) Object.assign(this.about(id), { prompt: this.tick(), connected: 0 }); }
+  sawPrompt(id) {
+    const prev = this.states.get(id); if (!prev) return; Object.assign(this.about(id), { prompt: this.tick(), connected: 0 }); this.setRunning(id, '');
+    /* The shell is back, so the program that failed is gone. It does not always say so itself, and its error would stay for whatever runs there next. */
+    if (prev.state !== 'error') return; const next = { ...prev, state: 'ready', since: Date.now(), agents: [], pending: [], mode: null };
+    this.clearValues(id); this.states.set(id, next); this.onChange(id, next, { event: 'Prompt', calling: false });
+  }
+  /* What really runs there, by the name it gives when it connects: Codex can be started by hand in a Claude window. Empty: not known, then the kind of the window counts. */
+  setRunning(id, name) { const n = String(name || ''), k = /codex/i.test(n) ? 'codex' : /opencode/i.test(n) ? 'opencode' : /claude/i.test(n) ? 'claude' : '', p = this.about(id); if ((p.running || '') === k) return; p.running = k; this.onProgram?.(id, k); }
+  runningIn(id) { return this.program.get(id)?.running || this.kinds.get(id); }
   /* Does it tell its state (hooks, status line)? Codex does so only once the user has allowed the hooks, whatever kind of window it runs in. */
   reports(id) { const p = this.program.get(id); return !!p && p.reported > p.prompt; }
   present(id) { return this.reports(id) || this.connectedAt(id) > 0; }
@@ -202,7 +210,7 @@ class HookServer {
     let total = 0; const parts = []; q.on('data', d => { total += d.length; if (total <= 65536) parts.push(d); }); q.on('error', () => answer(400));
     q.on('end', async () => {
       if (this.tokens.get(id) !== token) return answer(403); if (total > 65536) return answer(413); let m; try { m = JSON.parse(Buffer.concat(parts).toString('utf8')); } catch { return answer(400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }); }
-      if (m?.method === 'initialize' && this.states.has(id)) this.about(id).connected = this.tick(); /* a program in this window has started */
+      if (m?.method === 'initialize' && this.states.has(id)) { this.about(id).connected = this.tick(); this.setRunning(id, m.params?.clientInfo?.name); } /* a program in this window has started */
       try { const r = await this.control.message(id, m); answer(r ? 200 : 202, r); } catch { answer(500); }
     });
   }

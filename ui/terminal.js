@@ -186,7 +186,7 @@ bridge.onGuard((id, on) => { if (panes[id]) { panes[id].guard = on; updatePane(i
 
 bridge.onData((id, d) => { const t = TERM[id]; if (t) t.term.write(d, () => bridge.ack(id, d.length)); else bridge.ack(id, d.length); });
 const bumpSeq = f => { f.seq = (f.seq || 0) + 1; }; /* one number per pane: answers that started with an older one are dropped */
-bridge.onEnd(id => { const f = panes[id]; if (!f) return; bumpSeq(f); f.alive = false; f.state = 'ready'; f.agents = 0; f.mode = null; f.model = ''; f.context = null; f.changes = null; f.topic = ''; TERM[id]?.term.write(`\r\n\x1b[2m${tx('term.ended')}\x1b[0m\r\n`); if (panes[id]) panes[id].guard = false; updatePane(id); renderSidebar(); renderTopbar(); });
+bridge.onEnd(id => { const f = panes[id]; if (!f) return; bumpSeq(f); f.alive = false; f.state = 'ready'; f.agents = 0; f.mode = null; f.model = ''; f.context = null; f.changes = null; f.topic = ''; f.running = ''; TERM[id]?.term.write(`\r\n\x1b[2m${tx('term.ended')}\x1b[0m\r\n`); if (panes[id]) panes[id].guard = false; updatePane(id); renderSidebar(); renderTopbar(); });
 bridge.onState((id, st) => {
   const f = panes[id]; if (!f) return; const before = f.state, isNew = st.state !== before, wasFinished = isFinished(f);
   Object.assign(f, { state: st.state, since: st.since, agents: st.agents.length, mode: st.mode || null });
@@ -196,6 +196,8 @@ bridge.onState((id, st) => {
   updatePane(id); renderSidebar(); renderTopbar(); if (isNew) animate(id); if (observerOpen) renderObserver();
   if (isNew && st.state === 'done') loadBranch(id);
 });
+/* The program that really runs in the window, empty: the kind it was opened as */
+bridge.onProgram((id, kind) => { const f = panes[id]; if (!f) return; f.running = kind; order.forEach(updatePane); renderSidebar(); });
 /* Model and context come from the status line of Claude Code, null means: session over */
 bridge.onValues((id, w) => { const f = panes[id]; if (!f) return; const isNew = !f.model && !f.context; f.model = w?.model || ''; f.context = w?.context || null; if (!w) f.changes = null; updatePane(id); if (isNew && w) loadChanges(id); });
 /* Uncommitted changes: reported by the main process after tool runs, otherwise every 10 seconds, only for panes with Claude data */

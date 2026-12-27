@@ -363,6 +363,7 @@ else {
       busyOf: project => [...folderOf].some(([id, f]) => { const z = f === project && hooks?.stateOf(id); return !!z && (z.state === 'working' || z.state === 'waiting' || z.agents?.length > 0); })
     });
     hooks = new HookServer(path.join(ud, 'hooks'), (id, st, info) => { if (info.calling) sessions?.approval(id); send('state', id, st); rules?.touch(); });
+    hooks.onProgram = (id, kind) => send('program', id, kind);
     /* Remember the account limits across restarts, with their age. They are checked on load just like on receipt. */
     const stored = readJson(limitsFile(), {}); for (const kind of ['fiveHour', 'week']) { const l = stored?.[kind]; if (l && typeof l.pct === 'number' && l.pct >= 0 && l.pct <= 100 && Number.isInteger(l.resets) && l.resets > 1e9 && l.resets < 4e9 && Number.isFinite(l.at) && l.at > 1e12 && l.at <= Date.now() + 60000) hooks.limits[kind] = { pct: l.pct, resets: l.resets, at: l.at }; }
     memory = new SessionMemory({ load: () => readJson(resumeFile(), null), save: o => writeJson(resumeFile(), o) });

@@ -74,6 +74,25 @@ await test('Codex typed by hand into a plain terminal, without reports: after an
     await command(b, 'w2', 'codex', 2500); await command(b, 'w2', 'do it'); equal(await b.js('panes.w2.state'), 'ready', 'what Purr shows'); await b.wait(1000); equal((await call('send_task', { window: 'w2', task: 'x' })).error, ERRORS.silent, 'refused'); equal(got('w2'), ['do it'], 'only the user');
   } finally { await quitApp(b); }
 });
+/* One window that asks (w1) and an OpenCode (w2) that behaves in a certain way at its start */
+const withOpenCode = async (how, fn) => {
+  const S = makeState(['w1', 'w2'], { dir: 'x', r: .5, a: { id: 'w1' }, b: { id: 'w2' } }); S.panes.w2.kind = 'opencode'; writeFileSync(OUT, ''); const b = await launch({ dataDir: UD + '-' + how, state: S, env: { ...ENV, FAKE_OPENCODE: how, TERMINAL_TEST_TEAM: JSON.stringify({ typing: 800, ready: 2500, boot: 12000, arrive: 1500, again: 800, start: 4000, ask: 6000 }) } });
+  try {
+    await ready(b, 'w1'); await command(b, 'w1', '"U=[" + $env:TERMINAL_HOOK_URL + "] T=[" + $env:TERMINAL_HOOK_TOKEN + "]"'); const m = (await text(b, 'w1')).replace(/\n/g, '').match(/U=\[(http[^\]]+)\] *T=\[(\w+)\]/); BASE = m[1].replace(/\/h\/.*/, ''); TK.w1 = m[2]; check(await until(b, () => log().some(x => x.start)), 'started');
+    const p = call('send_task', { window: 'w2', task: 'first\ntask' }); check(await until(b, () => b.js('document.querySelector("#ask").open'), 15000), 'question'); await b.click('#ask [data-answer="yes"]'); await fn(await p, b);
+  } finally { await quitApp(b); }
+};
+await test('OpenCode that has connected but shows no input yet: the task waits for the input and arrives once', () => withOpenCode('slow', r => { equal(r, { started: true, window: 'w2' }, 'answer'); equal([log().filter(x => x.dropped !== undefined), got('w2').length], [[], 1], 'nothing lost, once'); }));
+await test('OpenCode that does not take the text: said as it is, and no Enter', () => withOpenCode('never', r => { equal(r, { error: ERRORS.lost }, 'answer'); check(!log().some(x => /^\r/.test(x.dropped || '')), 'Enter'); }));
+await test('OpenCode that ignores the first Enter: one more, because the text still stands there', () => withOpenCode('deaf', r => { equal(r, { started: true, window: 'w2' }, 'answer'); equal([log().filter(x => x.deaf).length, got('w2').length], [1, 1], 'once'); }));
+await test('A program that failed and is gone leaves no error behind, and the header names the program that really runs', async () => {
+  const S = makeState(['w1', 'w2'], { dir: 'x', r: .5, a: { id: 'w1' }, b: { id: 'w2' } }); S.panes.w2.kind = 'claude'; writeFileSync(OUT, ''); const b = await launch({ dataDir: UD + '-e', state: S, env: ENV }), st = () => b.js('panes.w2.state'), kind = () => b.js('(k => k.hidden ? "" : k.textContent)(el.w2.querySelector(".kind"))'), pic = () => b.js('el.w2.querySelector("canvas.pixel").toDataURL()');
+  try {
+    await ready(b, 'w1'); check(await until(b, () => log().some(x => x.start)), 'started'); await b.wait(800); const calm = await pic(); await focusPane(b, 'w2'); await b.type('ERROR'); await b.press('Enter'); check(await until(b, async () => await st() === 'error'), 'error'); await b.wait(900); check(await pic() !== calm, 'the picture shows the error');
+    await b.press('c', 'C'); check(await until(b, async () => await st() === 'ready'), 'state after the end: ' + await st()); await b.wait(900); equal(await pic(), calm, 'the picture is whole again');
+    await command(b, 'w2', 'codex', 1500); check(await until(b, async () => await kind() === 'Codex'), 'name: ' + await kind()); equal(await st(), 'ready', 'no old error in Codex'); await b.press('c', 'C'); check(await until(b, async () => await kind() === ''), 'back to the kind of the window: ' + await kind());
+  } finally { await quitApp(b); }
+});
 await test('A question at the start (trust, update) and a Codex that does not report get no Enter', async () => {
   const S = makeState(['w1', 'w2', 'w3'], { dir: 'x', r: .34, a: { id: 'w1' }, b: { dir: 'x', r: .5, a: { id: 'w2' }, b: { id: 'w3' } } }); S.panes.w2.kind = 'claude'; S.panes.w3.kind = 'codex'; writeFileSync(OUT, '');
   const b = await launch({ dataDir: UD + '-b', state: S, env: { ...ENV, FAKE_CLAUDE_START: 'question', FAKE_CODEX_SILENT: '1' } });
