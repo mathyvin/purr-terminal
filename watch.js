@@ -8,16 +8,16 @@ const path = require('node:path');
 const RECENT = 30, MAX_RUNNING = 50;
 const nameOf = t => typeof t === 'string' ? t.replace(/[^\w.:-]/g, '').slice(0, 80) : '', idOf = t => typeof t === 'string' && t.length < 200 ? t : '';
 const keyOf = d => { let s = ''; try { s = JSON.stringify(d.tool_input ?? null); } catch {} return nameOf(d.tool_name) + '|' + crypto.createHash('sha256').update(s).digest('hex').slice(0, 16); };
-const fresh = now => ({ since: now, last: now, calls: 0, failed: 0, row: 0, rowFrom: 0, recent: [], running: new Map(), tokens: null, fileAt: 0, lookedAt: 0, looking: false });
+const fresh = now => ({ since: now, last: now, calls: 0, failed: 0, row: 0, rowFrom: 0, recent: [], running: new Map(), hints: 0, tokens: null, fileAt: 0, lookedAt: 0, looking: false });
 const SKIP = new Set(['node_modules', '.git', '__pycache__', '.venv', 'venv']), MAX_FILES = 20000;
 /* The time of the newest file below a folder. Only names and times are read, links are not followed. Null: too many files or unreadable, then nothing is claimed. */
 async function newestFile(folder, max = MAX_FILES) {
   let best = 0, n = 0; const open = [folder];
   try {
     while (open.length) {
-      const dir = open.pop(); let list; try { list = await fs.promises.readdir(dir, { withFileTypes: true }); } catch (e) { if (dir === folder) throw e; continue; }
+      const dir = open.pop(); let list; try { list = await fs.promises.readdir(dir, { withFileTypes: true }); } catch (e) { if (dir === folder || e.code !== 'ENOENT') throw e; continue; } /* the result could be in a folder that cannot be read */
       if ((n += list.length) > max) return null; for (const e of list) if (e.isDirectory() && !SKIP.has(e.name)) open.push(path.join(dir, e.name));
-      const files = list.filter(e => e.isFile()); for (let i = 0; i < files.length; i += 64) for (const t of await Promise.all(files.slice(i, i + 64).map(e => fs.promises.stat(path.join(dir, e.name)).then(s => s.mtimeMs, () => 0)))) if (t > best) best = t;
+      const files = list.filter(e => e.isFile()); for (let i = 0; i < files.length; i += 64) for (const t of await Promise.all(files.slice(i, i + 64).map(e => fs.promises.stat(path.join(dir, e.name)).then(s => s.mtimeMs, () => 0)))) if (t > best && t < Date.now() + 60000) best = t; /* a file with a time in the future would hide every standstill */
     }
     return best;
   } catch { return null; }
@@ -32,15 +32,15 @@ class Watch {
     const now = this.now(); let w = this.all.get(id);
     if (event === 'SessionEnd') return this.forget(id); if (event === 'StatusLine') return; /* comes without any work too */
     if (event === 'UserPromptSubmit' && !working || !w) { if (event !== 'UserPromptSubmit' && !working) return; this.all.set(id, w = fresh(now)); }
-    w.last = now; if (event === 'UserPromptSubmit' || event === 'Inbox') { w.row = 0; w.recent = []; return; }
+    w.last = now; if (event === 'UserPromptSubmit' || event === 'Inbox') { w.row = 0; w.recent = []; w.hints++; return; }
     if (event === 'Alive') { if (Number.isInteger(d.tokens) && d.tokens >= 0 && d.tokens < 1e9) w.tokens = d.tokens; return; }
     if ((event === 'Stop' || event === 'StopFailure' || event === 'Interrupt') && !d.agent_id) { w.running.clear(); return; }
     /* OpenCode: the plugin names the phase and sends a hash. Claude Code and Codex: the hooks before and after a tool. */
     const phase = event === 'Tool' ? d.phase : { PreToolUse: 'called', PostToolUse: 'done', PostToolUseFailure: 'failed' }[event], name = nameOf(d.tool_name); if (!phase || !name) return;
     const k = event === 'Tool' ? name + '|' + nameOf(d.key) : keyOf(d), call = idOf(d.call_id || d.tool_use_id) || k;
-    if (phase === 'called') { w.calls++; const c = { k, name, since: now, failed: false }; w.recent.push(c); if (w.recent.length > RECENT) w.recent.shift(); w.running.set(call, c); if (w.running.size > MAX_RUNNING) w.running.delete(w.running.keys().next().value); return; }
+    if (phase === 'called') { w.calls++; const c = { k, name, since: now, failed: false, hints: w.hints }; w.recent.push(c); if (w.recent.length > RECENT) w.recent.shift(); w.running.set(call, c); if (w.running.size > MAX_RUNNING) w.running.delete(w.running.keys().next().value); return; }
     const c = w.running.get(call); if (!c) return; w.running.delete(call); /* an approval also ends with PostToolUse, without a call */
-    if (phase === 'failed') { c.failed = true; w.failed++; if (!w.row++) w.rowFrom = w.calls; } else if (phase === 'done') w.row = 0;
+    if (phase === 'failed') { c.failed = true; w.failed++; if (c.hints === w.hints && !w.row++) w.rowFrom = w.calls; } else if (phase === 'done' && c.hints === w.hints) w.row = 0; /* a call from before the hint says nothing about what came after it */
   }
   /* When the last result was there: the newest file, or the start of the task */
   async lookForFiles(id, folder) { const w = this.of(id); if (!w || w.looking || !folder) return; w.looking = true; const t = await newestFile(folder); w.looking = false; w.lookedAt = this.now(); w.fileAt = t; }

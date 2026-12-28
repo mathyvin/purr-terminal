@@ -31,6 +31,36 @@ await test('No result: busy, but no file changes; a new file ends it, and too ma
   const { newestFile } = rq('../watch.js'), dir = T + '/watch-files', w = new Watch(), told = new Set(), o = { idle: 900, failures: 9, repeats: 30, checkIn: 0, result: 1 }; mkdirSync(dir + '/sub/node_modules', { recursive: true }); writeFileSync(dir + '/a.txt', 'x'); utimesSync(dir + '/a.txt', 1e9, 1e9);
   w.note('w1', 'UserPromptSubmit'); w.of('w1').since -= 5000; const look = async () => { await w.lookForFiles('w1', dir); const r = w.trouble('w1', o, told, 1000); if (r) told.add(r.key); return r?.event || null; }; equal([await look(), await look()], ['no_result', null], 'told once'); writeFileSync(dir + '/sub/node_modules/b.txt', 'x'); await new Promise(r => setTimeout(r, 1100)); equal(await look(), 'no_result', 'again later, and a package does not count'); writeFileSync(dir + '/sub/c.png', 'x'); equal(await look(), null, 'a new file'); check(w.status('w1').seconds_since_file_change <= 1, 'status'); equal([await newestFile(dir, 1), await newestFile(dir + '/none')], [null, null], 'nothing claimed');
 });
+/* What can happen between two looks. Found in a review by another model. */
+const { Teamwork } = rq('../teamwork.js'), sleep = ms => new Promise(r => setTimeout(r, ms)), mk = () => { const x = { on: true, token: 't', s: { state: 'done', since: 1, agents: [], pending: [] }, screen: '', wrote: [], ask: async () => ({ answer: 'yes' }), field: null, input: 0, turn: 1 }; x.team = new Teamwork({ on: () => x.on, fail: c => new Error(c), folderOf: () => '', times: { settle: 300, minute: 1000, paste: 10, again: 200, typing: 50, start: 100, arrive: 100 }, sessions: () => ({ has: () => true, guarded: () => false, draftOf: () => 0, lastInputOf: () => x.input, lastEnterOf: () => 0, isRunning: async () => true, agentWrite: (_i, d) => { x.wrote.push(d); return true; } }),
+  hooks: { stateOf: () => x.s, tokenOf: () => x.token, present: () => true, reports: () => true, connectedAt: () => 1, turnOf: () => x.turn, inboxOf: () => 0, runningIn: () => x.kind || 'claude', kindOf: () => 'claude', answerOf: () => 'old answer', values: new Map(), watch: new Watch() }, ui: async op => op === 'consent' ? x.ask() : x.field ? x.field() : { text: x.screen, takes: true } }); return x; };
+await test('Between two looks: a subagent still at work is not done', async () => {
+  const x = mk(); x.s.agents = ['sub']; const r = await x.team.supervise('a', 'b', { minutes: 1 }); equal([r.event, r.finished, 'answer' in r], ['nothing_new', false, false], 'done, but a subagent works');
+});
+await test('Between two looks: an open question is reported again', async () => {
+  const x = mk(); x.s.state = 'waiting'; equal((await x.team.supervise('a', 'b', { minutes: 1 })).event, 'question', 'question'); equal((await x.team.supervise('a', 'b', { minutes: 1 })).event, 'question', 'still open at the end of the next call');
+});
+await test('Between two looks: a yes to a question from before switching off', async () => {
+  const x = mk(); let yes; x.ask = () => new Promise(o => yes = o); let p = x.team.allow('a', 'b'); await sleep(20); x.team.clear(); yes({ answer: 'yes' }); equal([await p.catch(e => e.message), x.team.pairs.size], ['off', 0], 'a yes to an old question');
+});
+await test('Between two looks: another run in the same window', async () => {
+  const x = mk(); x.s.state = 'working'; const p = x.team.supervise('a', 'b', { minutes: 5 }); await sleep(250); x.token = 'new'; equal(await p.catch(e => e.message), 'closed', 'another run in the same window');
+});
+await test('Between two looks: work between two moments of rest', async () => {
+  const x = mk(); x.team.hinted.add('b'); const t = Date.now(); const p = x.team.waitFor('a', 'b', 5); setTimeout(() => { x.s = { ...x.s, state: 'working' }; }, 150); setTimeout(() => { x.s = { ...x.s, state: 'done' }; }, 900); await p; check(Date.now() - t >= 1150, 'the time at work counted as rest: ' + (Date.now() - t));
+});
+await test('Between two looks: an unreadable screen', async () => {
+  const x = mk(); x.team.hinted.add('b'); x.field = async () => { throw new Error('x'); }; equal((await x.team.waitFor('a', 'b', 1)).finished, false, 'an unreadable screen is no rest');
+});
+await test('Between two looks: an approval while the screen is read', async () => {
+  const x = mk(); x.kind = 'opencode'; x.s.state = 'working'; let looks = 0; x.field = async () => { const late = x.wrote.includes('\r'); if (late) x.s = { ...x.s, state: 'waiting', pending: [{}] }; return { takes: true, text: late || ++looks > 5 ? '[Hint from the window' : '' }; }; await x.team.hint('a', 'b', 'x', 'n').catch(() => {}); equal(x.wrote.filter(d => d === '\r').length, 1, 'a second Enter into an approval');
+});
+await test('Between two looks: calls from before a hint', async () => {
+  const w = new Watch(), call = (id, ph) => w.note('w1', 'Tool', { phase: ph, tool_name: 'x', key: id, call_id: id }, true); w.note('w1', 'UserPromptSubmit'); for (const i of ['1', '2', '3']) call(i, 'called'); w.note('w1', 'Inbox', {}, true); for (const i of ['1', '2', '3']) call(i, 'failed'); equal([w.status('w1').failures_in_a_row, w.status('w1').failed_calls], [0, 3], 'calls from before the hint');
+});
+await test('Between two looks: a file from the future', async () => {
+  const dir = T + '/watch-future'; mkdirSync(dir, { recursive: true }); writeFileSync(dir + '/a', 'x'); utimesSync(dir + '/a', 1e9, 1e9); writeFileSync(dir + '/b', 'x'); utimesSync(dir + '/b', 4e9, 4e9); equal(await rq('../watch.js').newestFile(dir), 1e12, 'a file from the future');
+});
 await test('Watching needs the yes of the user', async () => { const p = watch('w5'); check(await question(), 'question'); await answer(false); equal((await p).error, ERRORS.denied, 'no'); const q = call('window_status', { window: 'w4' }); check(await question(), 'status'); await answer(false); equal((await q).error, ERRORS.denied, 'status'); await a.wait(3100); });
 for (const [id, who] of [['w2', 'Claude Code'], ['w4', 'Codex'], ['w5', 'OpenCode']]) {
   await test(`${who}: done comes back at once with the answer, no activity and a loop while it works, each told once`, async () => {
