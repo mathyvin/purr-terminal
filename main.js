@@ -377,7 +377,7 @@ else {
       send: (n, op, args) => { if (op === 'focus' && isId(args.window)) sessions.approval(args.window); /* a short quiet period: a key on its way must not land in an approval there */ send('agent', n, op, args); },
       folderOf: id => cwds.get(id) || folderOf.get(id) || '', installed: kind => advisor.available()[kind] === true, cleanName: cleanLabel, home: HOME, version: app.getVersion()
     });
-    team = control.team = new Teamwork({ hooks, sessions: () => sessions, ui: (op, args, ms) => control.ui(op, args, ms), fail: code => new Refused(code), on: () => control.enabled, times: (() => { try { return JSON.parse(process.env.TERMINAL_TEST_TEAM || '{}'); } catch { return {}; } })() /* shorter times, test runs only */ });
+    team = control.team = new Teamwork({ hooks, sessions: () => sessions, ui: (op, args, ms) => control.ui(op, args, ms), fail: code => new Refused(code), on: () => control.enabled, folderOf: id => folderOf.get(id) || '', times: (() => { try { return JSON.parse(process.env.TERMINAL_TEST_TEAM || '{}'); } catch { return {}; } })() /* shorter times, test runs only */ });
     openReady = openCodeWorks(advisor.fileFor('opencode')).then(ok => { if (ok) hooks.plugin = writePlugin(path.join(ud, 'shell')); return ok; }).catch(e => { logError('OpenCode', e); return false; });
     await hooks.start();
     sessions = new Sessions(path.join(ud, 'shell'), send, (id, code) => { hooks.remove(id); forget(id); send('ended', id, code); }); sessions.onProblem = e => logError('Hook launcher', e);

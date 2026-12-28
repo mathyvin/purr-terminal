@@ -17,7 +17,7 @@ const TEAM_ERRORS = {
 };
 const SIGNS = {
   failures: 'Several tool calls failed in a row. Look with read_window whether it finds a way out.', repeating: 'It makes the same tool call again and again. That can be a loop, or it waits for something on purpose. Look with read_window.',
-  no_activity: 'No sign of activity for a while. A long tool may be running (running_tools), or it hangs.', check_in: 'The time you asked for has passed. Check whether the result is getting better.'
+  no_activity: 'No sign of activity for a while. A long tool may be running (running_tools), or it hangs.', no_result: 'It is busy, but no file in its folder has changed for a while. It may be trying ever new things without getting further. Look with read_window at what it is trying, and decide: a hint, a stop, or go on. For work without files this is normal.', check_in: 'The time you asked for has passed. Check whether the result is getting better.'
 };
 const wait = ms => new Promise(ok => setTimeout(ok, ms));
 /* Plain text only: an escape sequence in it could press keys */
@@ -31,7 +31,7 @@ const taskText = (name, text, kind = 'Task') => `[${kind} from the window "${Str
 
 class Teamwork {
   /* hooks, sessions: the real ones. ui(op, args, ms): asks the interface. on(): is the control switched on (it can be switched off in the middle). fail(code): makes the error of a call. */
-  constructor({ hooks, sessions, ui, fail, on = () => true, times = {} }) { Object.assign(this, { hooks, sessions, ui, fail, on }); this.t = { ask: ASK_MS, no: NO_MS, paste: PASTE_MS, start: START_MS, typing: TYPING_MS, ready: READY_MS, boot: BOOT_MS, arrive: ARRIVE_MS, again: AGAIN_MS, stop: STOP_MS, settle: SETTLE_MS, minute: 60000, ...times }; this.pairs = new Set(); this.denied = new Map(); this.asking = new Map(); this.line = Promise.resolve(); this.sending = new Set(); this.silent = new Set(); this.hinted = new Set(); this.given = new Map(); this.told = new Map(); /* windows that got a hint in this turn; the turn that came from here */ }
+  constructor({ hooks, sessions, ui, fail, on = () => true, folderOf = () => '', times = {} }) { Object.assign(this, { hooks, sessions, ui, fail, on, folderOf }); this.t = { ask: ASK_MS, no: NO_MS, paste: PASTE_MS, start: START_MS, typing: TYPING_MS, ready: READY_MS, boot: BOOT_MS, arrive: ARRIVE_MS, again: AGAIN_MS, stop: STOP_MS, settle: SETTLE_MS, minute: 60000, ...times }; this.pairs = new Set(); this.denied = new Map(); this.asking = new Map(); this.line = Promise.resolve(); this.sending = new Set(); this.silent = new Set(); this.hinted = new Set(); this.given = new Map(); this.told = new Map(); /* windows that got a hint in this turn; the turn that came from here */ }
   forget(id) { this.hinted.delete(id); this.given.delete(id); for (const k of [...this.pairs]) if (k.split('>').includes(id)) this.pairs.delete(k); for (const k of [...this.denied.keys()]) if (k.split('>').includes(id)) this.denied.delete(k); for (const k of [...this.told.keys()]) if (k.split('>').includes(id)) this.told.delete(k); this.silent.delete(id); this.sending.delete(id); }
   clear() { this.pairs.clear(); this.denied.clear(); }
   open(id) { return this.sessions().has(id); }
@@ -133,18 +133,20 @@ class Teamwork {
       if (r.finished || ['limit', 'unknown'].includes(r.state) || Date.now() >= end) return r.finished ? r : { ...r, note: r.state === 'unknown' ? TEAM_ERRORS.silent : 'Not finished yet.' }; await wait(200); }
   }
   /* Longer than waitFor, and it comes back when the user is asked something there or the work seems to go nowhere (watch.js). It only tells: what to do about it is up to the program that asked. */
-  async supervise(from, to, { minutes = 30, idle_minutes: idle = 15, max_failures: failures = 4, max_repeats: repeats = 6, check_in_minutes: checkIn = 0 } = {}, signal = null) {
+  async supervise(from, to, { minutes = 30, idle_minutes: idle = 15, max_failures: failures = 4, max_repeats: repeats = 6, no_result_minutes: result = 60, check_in_minutes: checkIn = 0 } = {}, signal = null) {
     await this.allow(from, to); const pair = from + '>' + to, told = this.told.get(pair) || this.told.set(pair, new Set()).get(pair), min = this.t.minute; if (told.size > 500) told.clear();
     const look = () => {
       const s = this.hooks.stateOf(to); if (!s) return null;
       if (s.state === 'waiting') { const k = 'q' + s.since; if (told.has(k)) return null; told.add(k); return { event: 'question', note: 'Only the user can answer it. Tell them.' }; }
-      if (s.state !== 'working' && !s.agents.length && !this.hinted.has(to)) return null; const x = this.hooks.watch.trouble(to, { idle, failures, repeats, checkIn }, told, min); if (!x) return null; told.add(x.key); return { event: x.event, note: SIGNS[x.event] };
+      if (s.state !== 'working' && !s.agents.length && !this.hinted.has(to)) return null;
+      const w = this.hooks.watch.of(to), now = Date.now(); if (w && now - this.hooks.watch.quietSince(w) >= result * min && now - w.lookedAt >= min) this.hooks.watch.lookForFiles(to, this.folderOf(to)); /* only when it matters, at most once a minute */
+      const x = this.hooks.watch.trouble(to, { idle, failures, repeats, checkIn, result }, told, min); if (!x) return null; told.add(x.key); return { event: x.event, note: SIGNS[x.event] };
     };
     const r = await this.follow(to, Date.now() + Math.min(MAX_MINUTES, minutes) * min, look, signal), event = r.event || ({ done: 'done', error: 'failed', ready: 'stopped', limit: 'limit', unknown: 'unknown' }[r.state]) || 'nothing_new';
     return { ...r, event, ...(event === 'nothing_new' ? { note: 'It is still working. Call supervise_window again.' } : {}), activity: this.hooks.watch.status(to) };
   }
   async status(from, to) {
-    await this.allow(from, to); const r = this.result(to), v = this.hooks.values?.get(to); if (r.finished && this.hinted.has(to) && await this.working(to)) Object.assign(r, { finished: false, state: 'working' }); delete r.answer;
+    await this.allow(from, to); await this.hooks.watch.lookForFiles(to, this.folderOf(to)); const r = this.result(to), v = this.hooks.values?.get(to); if (r.finished && this.hinted.has(to) && await this.working(to)) Object.assign(r, { finished: false, state: 'working' }); delete r.answer;
     return { ...r, program: this.hooks.runningIn(to), ...(v?.model ? { model: v.model } : {}), ...(v?.context ? { context_percent: v.context.pct } : {}), activity: this.hooks.watch.status(to) };
   }
   /* The last answer if the program reported one, and what is on the screen */

@@ -27,7 +27,7 @@ function setup(ctx) {
       case 'session.text.ended': if (typeof d.text === 'string' && d.text.trim()) answers.set(id, d.text.slice(0, MAX_ANSWER)); break;
       case 'session.step.ended': { const t = d.tokens, n = t ? t.input + t.output + (t.reasoning || 0) + (t.cache?.read || 0) + (t.cache?.write || 0) : NaN; if (!children.has(id) && n > 0 && Number.isInteger(n)) alive(n); break; }
       case 'session.tool.input.started': if (tools.size > 200) tools.clear(); tools.set(d.id, { name: String(d.name).slice(0, 80), key: '' }); break;
-      case 'session.tool.success': toolStep(d, 'done'); break;
+      case 'session.tool.success': toolStep(d, d.metadata?.exit ? 'failed' : 'done'); break;
       case 'session.tool.failed': toolStep(d, 'failed'); break;
       case 'session.tool.called': { const t = tools.get(d.id); if (t) t.key = hash(d.input); } if (!children.has(id)) report('PreToolUse', base(id)); toolStep(d, 'called'); break;
       case 'permission.asked': report('PermissionRequest', { ...base(id), tool_name: 'permission', tool_input: { id: d.id } }); break;
