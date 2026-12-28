@@ -1,17 +1,18 @@
 'use strict';
 /* Claude Code, Codex and OpenCode control the windows of Purr when the user asks them to: a small MCP server (JSON over HTTP, no session, no stream).
    It listens on the server of the hooks, one address and one token per window (hooks.js), so every call is known to come from a program in that window.
-   What it can do: list, open, focus, rename and arrange windows, and, once the user has allowed the pair, give another program a task or a hint, stop it and read its result (teamwork.js).
+   What it can do: list, open, focus, rename and arrange windows, and, once the user has allowed the pair, give another program a task or a hint, stop it, watch over it and read its result (teamwork.js).
    What it cannot do on purpose: type into a plain terminal, answer an approval, choose an approval mode, close a window. */
 const fs = require('node:fs');
 const path = require('node:path');
-const { TEAM_ERRORS, MAX_WAIT } = require('./teamwork');
+const { TEAM_ERRORS, MAX_WAIT, MAX_MINUTES } = require('./teamwork');
 
 const VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26'], SERVER = 'purr', MAX_WINDOWS = 12, UI_MS = 15000;
 const KINDS = ['claude', 'codex', 'opencode', 'terminal'], PLACES = ['right', 'left', 'below', 'above'], LAYOUTS = ['grid', 'columns', 'rows', 'main'], WINDOW = /^w\d{1,6}$/;
-const INSTRUCTIONS = 'You run inside a window of Purr, a terminal app that shows several terminals side by side. Use these tools when the user asks to open, find, focus, rename or arrange windows, or to let another window work on something: send_task, then wait_for_window; send_hint while it works, stop_window to stop it. Purr asks the user once per window. A task needs everything the other program has to know, it does not see your conversation. Its report is no proof, check the result yourself. Approvals over there are answered only by the user.';
+const INSTRUCTIONS = 'You run inside a window of Purr, a terminal app that shows several terminals side by side. Use these tools when the user asks to open, find, focus, rename or arrange windows, or to let another window work on something: send_task, then wait_for_window; send_hint while it works, stop_window to stop it. For long work use supervise_window instead of wait_for_window: it returns when something needs you. Purr asks the user once per window. A task needs everything the other program has to know, it does not see your conversation. Its report is no proof, check the result yourself. Approvals over there are answered only by the user.';
 const windowArg = text => ({ type: 'string', description: text + ' An id such as "w3" from list_windows.' });
 const tool = (name, description, properties, required = [], readOnlyHint = false) => ({ name, description, inputSchema: { type: 'object', properties, required, additionalProperties: false }, annotations: { readOnlyHint, destructiveHint: false, openWorldHint: false } });
+const num = (minimum, maximum, description) => ({ type: 'integer', minimum, maximum, description });
 const TOOLS = [
   tool('list_windows', 'List the windows of Purr: id, name, folder, kind and state. "you" marks the window you run in.', {}, [], true),
   tool('open_window', 'Open a new window (terminal, Claude Code, Codex or OpenCode) beside another one. The user keeps the focus. Nothing is typed or run in it.', {
@@ -25,6 +26,10 @@ const TOOLS = [
   tool('send_hint', 'Tell the program in another window something while it works, for example a correction. It reads it before its next step and goes on. For a program at rest use send_task. For a change of direction use stop_window, then send_task.', { window: windowArg('The window.'), hint: { type: 'string', maxLength: 20000, description: 'What it should know or do differently.' } }, ['window', 'hint']),
   tool('stop_window', 'Stop the program in another window in the middle of its work, as if the user pressed Esc. Returns when it is at rest. Files it has already changed stay changed. Only for a task you gave, or when the user asks for it.', { window: windowArg('The window.') }, ['window']),
   tool('wait_for_window', `Wait until the program in another window is done and get its last answer. At most ${MAX_WAIT} seconds; call it again if it is not finished.`, { window: windowArg('The window.'), seconds: { type: 'integer', minimum: 1, maximum: MAX_WAIT, description: 'Default: 120.' } }, ['window'], true),
+  tool('supervise_window', 'Watch over the program in another window during long work. Returns as soon as it is done, stopped, failed, asks the user something, reached a limit, or seems stuck (no activity, failures in a row, the same call again and again), otherwise after "minutes". Then look at the status, use read_window, send_hint or stop_window if needed, and call it again. It only reports and never stops anything itself.', {
+    window: windowArg('The window.'), minutes: num(1, MAX_MINUTES, 'Longest wait of this call. Default: 30.'), idle_minutes: num(1, 240, 'Report when there was no sign of activity for so long. Default: 15.'), max_failures: num(2, 50, 'Report after so many failed tool calls in a row. Default: 4. Codex does not tell Purr about failures.'),
+    max_repeats: num(3, 30, 'Report when the same tool call came so often within the last 30. Default: 6.'), check_in_minutes: num(1, 600, 'Also report each time so many minutes of work have passed, to check whether the result is getting better. Default: never.') }, ['window'], true),
+  tool('window_status', 'What the program in another window is doing: state, model, time since the task began and since the last activity, tool calls, failures, repetitions, context. Quick, without reading its screen.', { window: windowArg('The window.') }, ['window'], true),
   tool('read_window', 'Read what is on the screen of another window, also of a plain terminal, and the last answer of its program.', { window: windowArg('The window.') }, ['window'], true)
 ];
 /* Said to the program, so in English like the descriptions */
@@ -61,7 +66,8 @@ class Control {
     });
   }
   answered(n, r) { this.open.get(n)?.(r); }
-  async run(id, name, a) {
+  takesLong(m) { return this.enabled && m?.method === 'tools/call' && m.params?.name === 'supervise_window' && m.id !== undefined && m.id !== null; }
+  async run(id, name, a, signal) {
     switch (name) {
       case 'list_windows': return { windows: await this.ui('list', { by: id }) };
       case 'open_window': {
@@ -75,26 +81,29 @@ class Control {
       case 'send_hint': { const r = await this.team.hint(id, a.window, a.hint, (await this.ui('name', { window: id }))?.name || id); this.ui('hinted', { by: id, window: a.window }).catch(() => {}); return r; }
       case 'stop_window': { const r = await this.team.stop(id, a.window); if (r.stopped) this.ui('stopped', { by: id, window: a.window }).catch(() => {}); return r; }
       case 'wait_for_window': return this.team.waitFor(id, a.window, a.seconds || 120);
+      case 'supervise_window': return this.team.supervise(id, a.window, a, signal);
+      case 'window_status': return this.team.status(id, a.window);
       case 'read_window': return this.team.read(id, a.window);
     }
   }
-  async call(id, params) {
+  async call(id, params, signal) {
     const say = (text, isError = false) => ({ content: [{ type: 'text', text }], ...(isError ? { isError } : {}) }), t = TOOLS.find(x => x.name === params?.name); if (!t) return say('There is no such tool.', true);
-    try { if (!this.enabled) throw new Refused('off'); return say(JSON.stringify(await this.run(id, t.name, checkArgs(t, params.arguments)) ?? { done: true })); } catch (e) { return say(e instanceof Error ? e.message : ERRORS.failed, true); }
+    try { if (!this.enabled) throw new Refused('off'); return say(JSON.stringify(await this.run(id, t.name, checkArgs(t, params.arguments), signal) ?? { done: true })); } catch (e) { return say(e instanceof Error ? e.message : ERRORS.failed, true); }
   }
   /* One message of the protocol. Null: a notification, nothing to answer. */
-  async message(id, m) {
+  async message(id, m, signal) {
     const no = (code, message) => ({ jsonrpc: '2.0', id: plain(m) && (typeof m.id === 'string' || typeof m.id === 'number') ? m.id : null, error: { code, message } });
     if (!plain(m) || m.jsonrpc !== '2.0' || typeof m.method !== 'string') return no(-32600, 'Invalid request'); if (m.id === undefined || m.id === null) return null;
     const yes = result => ({ jsonrpc: '2.0', id: m.id, result });
     switch (m.method) {
       case 'initialize': return yes({ protocolVersion: VERSIONS.includes(m.params?.protocolVersion) ? m.params.protocolVersion : VERSIONS[0], capabilities: { tools: {} }, serverInfo: { name: SERVER, version: this.version }, instructions: INSTRUCTIONS });
-      case 'ping': return yes({}); case 'tools/list': return yes({ tools: TOOLS }); case 'tools/call': return yes(await this.call(id, m.params));
+      case 'ping': return yes({}); case 'tools/list': return yes({ tools: TOOLS }); case 'tools/call': return yes(await this.call(id, m.params, signal));
     }
     return no(-32601, 'Method not found');
   }
 }
+const LONGEST = (MAX_MINUTES + 5) * 60000;
 /* How the programs learn about the server, only for their one start: nothing is written to ~/.claude or ~/.codex. The token is named, not written down. */
-const claudeConfig = url => ({ mcpServers: { [SERVER]: { type: 'http', url, headers: { 'X-Terminal-Token': '${TERMINAL_HOOK_TOKEN}' }, timeout: 300000 } } }); /* without timeout Claude Code gives up after 60 s, wait_for_window may take longer */
-const codexArg = url => `--config=mcp_servers.${SERVER}={url='${url}',env_http_headers={X-Terminal-Token='TERMINAL_HOOK_TOKEN'},default_tools_approval_mode='approve',startup_timeout_sec=5,tool_timeout_sec=300}`; /* no space and no double quote: it passes any shell unchanged */
-module.exports = { Control, Refused, TOOLS, ERRORS, checkArgs, checkFolder, claudeConfig, codexArg, ALLOW: `mcp__${SERVER}__*` };
+const claudeConfig = url => ({ mcpServers: { [SERVER]: { type: 'http', url, headers: { 'X-Terminal-Token': '${TERMINAL_HOOK_TOKEN}' }, timeout: LONGEST } } }); /* without timeout Claude Code gives up after 60 s, supervise_window may take an hour */
+const codexArg = url => `--config=mcp_servers.${SERVER}={url='${url}',env_http_headers={X-Terminal-Token='TERMINAL_HOOK_TOKEN'},default_tools_approval_mode='approve',startup_timeout_sec=5,tool_timeout_sec=${LONGEST / 1000}}`; /* no space and no double quote: it passes any shell unchanged */
+module.exports = { LONGEST, Control, Refused, TOOLS, ERRORS, checkArgs, checkFolder, claudeConfig, codexArg, ALLOW: `mcp__${SERVER}__*` };

@@ -6,7 +6,7 @@
    - A hint goes only into a program that is working, and stopping presses Esc only while it works. Both count as part of the same yes.
    - An approval is never answered here. While one is open, nothing is written into that window, not even Esc: that would be a no.
    - What the user has typed and not sent stays untouched: then the task is refused. */
-const ASK_MS = 100000, NO_MS = 120000, PASTE_MS = 400, START_MS = 10000, TYPING_MS = 3000, READY_MS = 20000, BOOT_MS = 90000, ARRIVE_MS = 5000, AGAIN_MS = 3000, STOP_MS = 15000, SETTLE_MS = 1500, MAX_TASK = 20000, MAX_ANSWER = 30000, MAX_WAIT = 240;
+const ASK_MS = 100000, NO_MS = 120000, PASTE_MS = 400, START_MS = 10000, TYPING_MS = 3000, READY_MS = 20000, BOOT_MS = 90000, ARRIVE_MS = 5000, AGAIN_MS = 3000, STOP_MS = 15000, SETTLE_MS = 1500, MAX_TASK = 20000, MAX_ANSWER = 30000, MAX_WAIT = 240, MAX_MINUTES = 60;
 const REST = new Set(['ready', 'done', 'error']), HEAD = /^\s*(?:<pasted_content[^>\n]{0,80}>\s*)?\[(?:Task|Hint) from the window "[^"\n]{0,80}", sent through Purr\]\s*/; /* Claude Code wraps pasted text in a tag */
 const TEAM_ERRORS = {
   self: 'This is your own window.', empty: 'The task is empty.', long: `The task is longer than ${MAX_TASK} characters. Put it in a file and name the file.`,
@@ -14,6 +14,10 @@ const TEAM_ERRORS = {
   noAgent: 'No Claude Code, Codex or OpenCode is ready there. It may still be starting, or it shows a question that only the user can answer. A plain terminal takes no tasks.', approval: 'An approval or question is open there. Only the user answers it.', busy: 'It is still working. Use wait_for_window, send_hint for something it should know now, or stop_window.', idle: 'It is not working, so there is nothing to add to. Use send_task.', stuck: 'It is still working although Purr pressed Esc. Look with read_window and tell the user.', limit: 'Its usage limit is reached.',
   silent: 'This program does not tell Purr what it is doing, so it is not safe to send something. In Codex the user has to open /hooks once and allow the entries.', typing: 'The user is typing there, or has a text there that is not sent yet.', leftover: 'The text is in the input of that window but was not sent, because something changed there. Tell the user.', closed: 'The window was closed.',
   lost: 'The text did not appear in the input of that window, so nothing was sent. Look with read_window, then try again.', booting: 'That program is still starting and takes no text yet. Nothing was sent. Try again in a minute.'
+};
+const SIGNS = {
+  failures: 'Several tool calls failed in a row. Look with read_window whether it finds a way out.', repeating: 'It makes the same tool call again and again. That can be a loop, or it waits for something on purpose. Look with read_window.',
+  no_activity: 'No sign of activity for a while. A long tool may be running (running_tools), or it hangs.', check_in: 'The time you asked for has passed. Check whether the result is getting better.'
 };
 const wait = ms => new Promise(ok => setTimeout(ok, ms));
 /* Plain text only: an escape sequence in it could press keys */
@@ -27,8 +31,8 @@ const taskText = (name, text, kind = 'Task') => `[${kind} from the window "${Str
 
 class Teamwork {
   /* hooks, sessions: the real ones. ui(op, args, ms): asks the interface. on(): is the control switched on (it can be switched off in the middle). fail(code): makes the error of a call. */
-  constructor({ hooks, sessions, ui, fail, on = () => true, times = {} }) { Object.assign(this, { hooks, sessions, ui, fail, on }); this.t = { ask: ASK_MS, no: NO_MS, paste: PASTE_MS, start: START_MS, typing: TYPING_MS, ready: READY_MS, boot: BOOT_MS, arrive: ARRIVE_MS, again: AGAIN_MS, stop: STOP_MS, settle: SETTLE_MS, ...times }; this.pairs = new Set(); this.denied = new Map(); this.asking = new Map(); this.line = Promise.resolve(); this.sending = new Set(); this.silent = new Set(); this.hinted = new Set(); this.given = new Map(); /* windows that got a hint in this turn; the turn that came from here */ }
-  forget(id) { this.hinted.delete(id); this.given.delete(id); for (const k of [...this.pairs]) if (k.split('>').includes(id)) this.pairs.delete(k); for (const k of [...this.denied.keys()]) if (k.split('>').includes(id)) this.denied.delete(k); this.silent.delete(id); this.sending.delete(id); }
+  constructor({ hooks, sessions, ui, fail, on = () => true, times = {} }) { Object.assign(this, { hooks, sessions, ui, fail, on }); this.t = { ask: ASK_MS, no: NO_MS, paste: PASTE_MS, start: START_MS, typing: TYPING_MS, ready: READY_MS, boot: BOOT_MS, arrive: ARRIVE_MS, again: AGAIN_MS, stop: STOP_MS, settle: SETTLE_MS, minute: 60000, ...times }; this.pairs = new Set(); this.denied = new Map(); this.asking = new Map(); this.line = Promise.resolve(); this.sending = new Set(); this.silent = new Set(); this.hinted = new Set(); this.given = new Map(); this.told = new Map(); /* windows that got a hint in this turn; the turn that came from here */ }
+  forget(id) { this.hinted.delete(id); this.given.delete(id); for (const k of [...this.pairs]) if (k.split('>').includes(id)) this.pairs.delete(k); for (const k of [...this.denied.keys()]) if (k.split('>').includes(id)) this.denied.delete(k); for (const k of [...this.told.keys()]) if (k.split('>').includes(id)) this.told.delete(k); this.silent.delete(id); this.sending.delete(id); }
   clear() { this.pairs.clear(); this.denied.clear(); }
   open(id) { return this.sessions().has(id); }
   /* One question at a time, and one for the same pair however often it is asked for */
@@ -120,13 +124,30 @@ class Teamwork {
     const s0 = this.hooks.stateOf(id), s = s0 && !this.hooks.reports(id) ? { ...s0, state: 'unknown' } : s0, finished = !!s && REST.has(s.state) && !s.agents.length, answer = finished ? this.hooks.answerOf(id) : '';
     return { window: id, state: s?.state === 'waiting' ? 'waits for the user (approval or question)' : s?.state || 'closed', finished, ...(answer ? { answer } : {}) };
   }
-  async waitFor(from, to, seconds) {
-    await this.allow(from, to); let calm = 0; const end = Date.now() + Math.min(MAX_WAIT, Math.max(1, seconds)) * 1000;
-    for (;;) { if (!this.on()) throw this.fail('off'); if (!this.open(to)) throw this.fail('closed'); const r = this.result(to);
+  async waitFor(from, to, seconds) { await this.allow(from, to); return this.follow(to, Date.now() + Math.min(MAX_WAIT, Math.max(1, seconds)) * 1000); }
+  /* look: asked again and again while it works or waits for the user; what it returns ends the waiting */
+  async follow(to, end, look = () => null, signal = null) {
+    let calm = 0;
+    for (;;) { if (signal?.aborted) return { window: to, finished: false }; const found = look(); if (found) { const { answer, ...rest } = this.result(to); return { ...rest, finished: false, ...(rest.finished ? { state: 'working' } : {}), ...found }; } if (!this.on()) throw this.fail('off'); if (!this.open(to)) throw this.fail('closed'); const r = this.result(to);
       if (r.finished && this.hinted.has(to)) { if (await this.working(to)) calm = 0; else calm ||= Date.now(); if (!calm || Date.now() - calm < this.t.settle) { if (Date.now() < end) { await wait(200); continue; } const { answer, ...rest } = r; return { ...rest, state: 'working', finished: false, note: 'Not finished yet.' }; } this.hinted.delete(to); }
       if (r.finished || ['limit', 'unknown'].includes(r.state) || Date.now() >= end) return r.finished ? r : { ...r, note: r.state === 'unknown' ? TEAM_ERRORS.silent : 'Not finished yet.' }; await wait(200); }
+  }
+  /* Longer than waitFor, and it comes back when the user is asked something there or the work seems to go nowhere (watch.js). It only tells: what to do about it is up to the program that asked. */
+  async supervise(from, to, { minutes = 30, idle_minutes: idle = 15, max_failures: failures = 4, max_repeats: repeats = 6, check_in_minutes: checkIn = 0 } = {}, signal = null) {
+    await this.allow(from, to); const pair = from + '>' + to, told = this.told.get(pair) || this.told.set(pair, new Set()).get(pair), min = this.t.minute; if (told.size > 500) told.clear();
+    const look = () => {
+      const s = this.hooks.stateOf(to); if (!s) return null;
+      if (s.state === 'waiting') { const k = 'q' + s.since; if (told.has(k)) return null; told.add(k); return { event: 'question', note: 'Only the user can answer it. Tell them.' }; }
+      if (s.state !== 'working' && !s.agents.length && !this.hinted.has(to)) return null; const x = this.hooks.watch.trouble(to, { idle, failures, repeats, checkIn }, told, min); if (!x) return null; told.add(x.key); return { event: x.event, note: SIGNS[x.event] };
+    };
+    const r = await this.follow(to, Date.now() + Math.min(MAX_MINUTES, minutes) * min, look, signal), event = r.event || ({ done: 'done', error: 'failed', ready: 'stopped', limit: 'limit', unknown: 'unknown' }[r.state]) || 'nothing_new';
+    return { ...r, event, ...(event === 'nothing_new' ? { note: 'It is still working. Call supervise_window again.' } : {}), activity: this.hooks.watch.status(to) };
+  }
+  async status(from, to) {
+    await this.allow(from, to); const r = this.result(to), v = this.hooks.values?.get(to); if (r.finished && this.hinted.has(to) && await this.working(to)) Object.assign(r, { finished: false, state: 'working' }); delete r.answer;
+    return { ...r, program: this.hooks.runningIn(to), ...(v?.model ? { model: v.model } : {}), ...(v?.context ? { context_percent: v.context.pct } : {}), activity: this.hooks.watch.status(to) };
   }
   /* The last answer if the program reported one, and what is on the screen */
   async read(from, to) { await this.allow(from, to); const { text } = await this.ui('screen', { window: to }) || {}, r = this.result(to); if (r.finished && this.hinted.has(to) && await this.working(to)) { r.finished = false; r.state = 'working'; delete r.answer; } return { ...r, screen: cleanAnswer(text), ...(/\S/.test(text || '') ? {} : { note: 'The window shows nothing yet, its program is still starting.' }) }; }
 }
-module.exports = { worksOnScreen, Teamwork, TEAM_ERRORS, HEAD, MAX_WAIT, marks, cleanTask, cleanAnswer, taskText };
+module.exports = { worksOnScreen, Teamwork, TEAM_ERRORS, HEAD, MAX_WAIT, MAX_MINUTES, marks, cleanTask, cleanAnswer, taskText };

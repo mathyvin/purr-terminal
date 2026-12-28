@@ -23,7 +23,7 @@ function openCodeConfig({ plugin, control, own }) {
   let o = {}; if (own) { try { o = JSON.parse(own); } catch { return null; } if (!plain(o)) return null; }
   const url = pathToFileURL(plugin).href, plugins = list(o.plugins).filter(p => !(typeof p === 'string' && /\/opencode\/purr\/?$/.test(p))); /* one of an outer Purr */
   const r = { ...o, plugins: [...plugins, url] }; if (!control) return JSON.stringify(r);
-  r.mcp = { ...(plain(o.mcp) ? o.mcp : {}), servers: { ...(plain(o.mcp?.servers) ? o.mcp.servers : {}), purr: { type: 'remote', url: control, oauth: false, codemode: false, headers: { 'X-Terminal-Token': '{env:TERMINAL_HOOK_TOKEN}' }, timeout: { startup: 10000, execution: 300000 } } } };
+  r.mcp = { ...(plain(o.mcp) ? o.mcp : {}), servers: { ...(plain(o.mcp?.servers) ? o.mcp.servers : {}), purr: { type: 'remote', url: control, oauth: false, codemode: false, headers: { 'X-Terminal-Token': '{env:TERMINAL_HOOK_TOKEN}' }, timeout: { startup: 10000, execution: 3900000 /* control.js, LONGEST */ } } } };
   r.permissions = [...list(o.permissions), { action: 'purr_*', resource: '*', effect: 'allow' }]; /* only the tools of Purr itself */
   return JSON.stringify(r);
 }

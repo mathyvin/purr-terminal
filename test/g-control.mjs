@@ -15,14 +15,14 @@ const call = async (name, args = {}, id = 'w1') => { const r = (await rpc('tools
 const order = () => a.js('order'), pause = () => a.wait(3200); /* longer than the 3 s after a key */
 
 await test('The programs get the server for their one start: address of the window in a file, the token only by its name', async () => {
-  const c = calls(COUT)[0]; equal(c.control.length, 1, 'one argument'); const file = c.control[0].slice('--mcp-config='.length), j = JSON.parse(readFileSync(file, 'utf8')); equal(j.mcpServers.purr.url, BASE + '/m/w1', 'address'); equal(j.mcpServers.purr.timeout, 300000, 'time to wait for another window'); check(!readFileSync(file, 'utf8').includes(TK.w1), 'token in the file');
+  const c = calls(COUT)[0]; equal(c.control.length, 1, 'one argument'); const file = c.control[0].slice('--mcp-config='.length), j = JSON.parse(readFileSync(file, 'utf8')); equal(j.mcpServers.purr.url, BASE + '/m/w1', 'address'); equal(j.mcpServers.purr.timeout, 3900000, 'time to wait for another window'); check(!readFileSync(file, 'utf8').includes(TK.w1), 'token in the file');
   equal(JSON.parse(readFileSync(file.replace('.control', ''), 'utf8')).permissions, { allow: ['mcp__purr__*'] }, 'only the tools of Purr are allowed');
   await command(a, 'w2', 'codex', 1500); const x = calls(XOUT).at(-1); equal(x.control.length, 1, 'codex'); check(x.control[0].includes(BASE + '/m/w2') && !x.control[0].includes(TK.w2), 'codex: ' + x.control[0]);
   await command(a, 'w2', 'codex exec hi', 1500); equal(calls(XOUT).at(-1).control, [], 'a subcommand stays as typed'); await command(a, 'w2', 'claude auth status', 1500); equal(calls(COUT).at(-1).control, [], 'the sign-in too');
 });
 await test('Protocol: handshake, notification, list of tools, unknown method, broken text', async () => {
   const i = (await rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } })).result; equal([i.protocolVersion, i.serverInfo.name], ['2025-06-18', 'purr'], 'handshake'); equal((await rpc('initialize', { protocolVersion: '1999-01-01' })).result.protocolVersion, '2025-11-25', 'unknown version');
-  const r = await http('w1', { jsonrpc: '2.0', method: 'notifications/initialized' }); equal([r.status, await r.text()], [202, ''], 'notification'); equal((await rpc('tools/list')).result.tools.map(t => t.name), ['list_windows', 'open_window', 'focus_window', 'rename_window', 'arrange_windows', 'send_task', 'send_hint', 'stop_window', 'wait_for_window', 'read_window'], 'tools');
+  const r = await http('w1', { jsonrpc: '2.0', method: 'notifications/initialized' }); equal([r.status, await r.text()], [202, ''], 'notification'); equal((await rpc('tools/list')).result.tools.map(t => t.name), ['list_windows', 'open_window', 'focus_window', 'rename_window', 'arrange_windows', 'send_task', 'send_hint', 'stop_window', 'wait_for_window', 'supervise_window', 'window_status', 'read_window'], 'tools');
   equal((await rpc('nope')).error.code, -32601, 'method'); equal((await http('w1', '{')).status, 400, 'broken'); equal((await http('w1', '', { method: 'GET' })).status, 405, 'no stream');
 });
 await test('Without the token, or with the one of another window, nothing gets in', async () => {

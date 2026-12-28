@@ -9,13 +9,14 @@ const { findStatusLine, gitBash } = require('./statusline');
 const { sessionId, realMode } = require('./resume');
 const { openCodeConfig } = require('./opencode');
 const { cleanAnswer } = require('./teamwork');
+const { Watch } = require('./watch');
 const { claudeConfig, codexArg, ALLOW } = require('./control');
 
 /* According to the docs SessionStart has no HTTP hooks, that is why it is missing here. */
 const EVENTS = ['UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'PermissionRequest', 'Notification',
   'Stop', 'StopFailure', 'Interrupt', 'SubagentStart', 'SubagentStop', 'SessionEnd'];
 /* Codex also reports SessionStart (only through codex-hook.js; Claude Code has no such hook for us) */
-const ACCEPTED = [...EVENTS, 'SessionStart', 'Inbox']; /* Inbox: OpenCode has taken a text, also while it works (only our plugin says so) */
+const ACCEPTED = [...EVENTS, 'SessionStart', 'Inbox', 'Tool', 'Alive']; /* only from our OpenCode plugin. Inbox: it has taken a text, also while it works. Tool, Alive: for watch.js, they change no state */
 const MAX_BODY = 1024 * 1024;
 const NOTIFY_CALLS = new Set(['permission_prompt', 'elicitation_dialog', 'elicitation_url_dialog']);
 
@@ -54,6 +55,7 @@ function transition(prev, event, data = {}, now = Date.now()) {
       break; }
     case 'SessionEnd': f.pending = []; f.agents = []; setState('ready'); break;
     case 'SessionStart': break;
+    case 'Tool': case 'Alive': return f;
   }
   if (f.state === 'unknown') setState('ready'); /* any report proves that the hooks arrive */
   return f;
@@ -105,7 +107,7 @@ class HookServer {
     this.states = new Map(); this.tokens = new Map(); this.kinds = new Map(); this.port = 0;
     this.osc = new Map(); this.values = new Map(); this.extras = new Map(); /* per pane: cache, usage and session age for the diagnosis (not shown by the interface) */ this.limits = {}; this.onEvent = null; this.onValues = null; this.onLimits = null; this.limitsSentAt = 0; /* display data from the status line */
     this.control = null; /* the window control, set by the main process */ this.onSession = null; /* a window reported a session id (only a UUID gets here) */ this.nameOf = new Map(); this.onSessionName = null; /* per pane: the session name of the status line, handed on when it changes */ this.endedSessions = new Map(); this.sessionOf = new Map(); /* per pane: sessions that are over, and the one reported last */
-    this.onProgram = null; this.program = new Map(); this.plugin = ''; /* per pane: what is known about the program in it (see present); folder of the OpenCode plugin, empty if OpenCode is missing or too old */
+    this.onProgram = null; this.program = new Map(); this.watch = new Watch(); this.plugin = ''; /* per pane: what is known about the program in it (see present); folder of the OpenCode plugin, empty if OpenCode is missing or too old */
     fs.mkdirSync(folder, { recursive: true });
     this.server = http.createServer((q, a) => { try { this.handle(q, a); } catch { try { a.headersSent || (a.writeHead(500, { 'Content-Length': 0 }), a.end()); } catch {} } });
     this.server.requestTimeout = 5000; this.server.headersTimeout = 5000;
@@ -159,7 +161,7 @@ class HookServer {
   }
   oscOf(id) { return this.osc.get(id); }
   /* Each step is guarded on its own: an error in one must not keep the settings file from being removed */
-  remove(id) { for (const step of [() => fs.rmSync(this.fileFor(id), { force: true }), () => fs.rmSync(this.controlFile(id), { force: true }), () => this.clearValues(id), () => this.osc.delete(id), () => this.states.delete(id), () => this.tokens.delete(id), () => this.kinds.delete(id), () => this.endedSessions.delete(id), () => this.sessionOf.delete(id), () => this.program.delete(id)]) { try { step(); } catch {} } }
+  remove(id) { for (const step of [() => fs.rmSync(this.fileFor(id), { force: true }), () => fs.rmSync(this.controlFile(id), { force: true }), () => this.clearValues(id), () => this.osc.delete(id), () => this.states.delete(id), () => this.tokens.delete(id), () => this.kinds.delete(id), () => this.endedSessions.delete(id), () => this.sessionOf.delete(id), () => this.program.delete(id), () => this.watch.forget(id)]) { try { step(); } catch {} } }
   clearValues(id) { this.nameOf.delete(id); this.extras.delete(id); if (this.values.delete(id)) this.onValues?.(id, null); }
   /* Take over a status line report. The context belongs to the pane, the limits to the account: the latest value wins, except one from an older period. */
   reportStatus(id, w, now = Date.now()) {
@@ -208,10 +210,15 @@ class HookServer {
   /* A call of the window control. The token was checked; it is checked once more after the body, the window may be closed by then. */
   receiveControl(id, q, a, token) {
     const answer = (code, o) => { if (a.headersSent) return; const b = o ? Buffer.from(JSON.stringify(o)) : null; a.writeHead(code, { 'Content-Length': b ? b.length : 0, ...(b ? { 'Content-Type': 'application/json' } : {}), Connection: 'close' }); a.end(b || undefined); };
-    let total = 0; const parts = []; q.on('data', d => { total += d.length; if (total <= 65536) parts.push(d); }); q.on('error', () => answer(400));
+    let total = 0; const parts = [], gone = new AbortController(); q.on('data', d => { total += d.length; if (total <= 65536) parts.push(d); }); q.on('error', () => answer(400)); a.on('close', () => gone.abort()); /* the caller has given up */
     q.on('end', async () => {
       if (this.tokens.get(id) !== token) return answer(403); if (total > 65536) return answer(413); let m; try { m = JSON.parse(Buffer.concat(parts).toString('utf8')); } catch { return answer(400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }); }
       if (m?.method === 'initialize' && this.states.has(id)) { this.about(id).connected = this.tick(); this.setRunning(id, m.params?.clientInfo?.name); } /* a program in this window has started */
+      /* A call that may take long: the answer begins at once with blanks, which JSON allows. Otherwise the HTTP client of the program gives up after some minutes of silence. */
+      if (this.control.takesLong(m)) {
+        a.writeHead(200, { 'Content-Type': 'application/json', Connection: 'close' }); a.write(' '); const beat = setInterval(() => a.write(' '), this.beatMs || 15000);
+        try { a.end(JSON.stringify(await this.control.message(id, m, gone.signal))); } catch { a.end(JSON.stringify({ jsonrpc: '2.0', id: m.id ?? null, error: { code: -32603, message: 'Internal error' } })); } finally { clearInterval(beat); } return;
+      }
       try { const r = await this.control.message(id, m); answer(r ? 200 : 202, r); } catch { answer(500); }
     });
   }
@@ -239,7 +246,7 @@ class HookServer {
         if (m[2] === 'SessionEnd' && sid) { this.markSessionEnded(m[1], data); const current = this.sessionOf.get(m[1]); if (current && current !== sid) return reply(200); } /* end of a session other than the current one: values and state stay */
         else if (sid && !this.endedSessions.get(m[1])?.has(sid)) { this.sessionOf.set(m[1], sid); this.noteSession(m[1], sid); } /* every event names the current session */
         if (prev) {
-          this.noteProgram(m[1], m[2], data); this.reportModel(m[1], data);
+          this.watch.note(m[1], m[2], data, prev.state === 'working' || prev.state === 'waiting'); this.noteProgram(m[1], m[2], data); this.reportModel(m[1], data);
           const next = transition(prev, m[2], data), calling = callsUser(m[2], data), mode = realMode(data.permission_mode); if (m[2] === 'SessionEnd') next.mode = null; else if (mode) next.mode = mode; this.states.set(m[1], next); if (m[2] === 'SessionEnd') { this.markSessionEnded(m[1], data); this.clearValues(m[1]); this.sessionOf.delete(m[1]); } this.onEvent?.(m[1], m[2], data);
           if (calling || next.state !== prev.state || next.agents.length !== prev.agents.length || next.pending.length !== prev.pending.length || next.mode !== prev.mode) this.onChange(m[1], next, { event: m[2], calling });
         }
