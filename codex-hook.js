@@ -22,7 +22,7 @@ function pickFields(j) {
 function send(url, token, event, body) {
   return new Promise(ok => {
     try {
-      const data = JSON.stringify(body), q = http.request(url + event, { method: 'POST', timeout: SEND_MS, headers: { 'X-Terminal-Token': token, 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data) } }, r => { r.resume(); r.on('end', ok); r.on('error', ok); });
+      const data = JSON.stringify(body), q = http.request(url + event, { method: 'POST', timeout: SEND_MS, headers: { 'X-Terminal-Token': token, 'X-Terminal-Program': 'codex', 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data) } }, r => { r.resume(); r.on('end', ok); r.on('error', ok); });
       q.on('error', () => ok()); q.on('timeout', () => { q.destroy(); ok(); }); q.end(data);
     } catch { ok(); }
   });

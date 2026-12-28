@@ -5,10 +5,10 @@
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
-const RECENT = 30, MAX_RUNNING = 50;
+const RECENT = 30, MODEL_WAIT = 30 /* minutes: reading a long prompt is no standstill */, MAX_RUNNING = 50;
 const nameOf = t => typeof t === 'string' ? t.replace(/[^\w.:-]/g, '').slice(0, 80) : '', idOf = t => typeof t === 'string' && t.length < 200 ? t : '';
 const keyOf = d => { let s = ''; try { s = JSON.stringify(d.tool_input ?? null); } catch {} return nameOf(d.tool_name) + '|' + crypto.createHash('sha256').update(s).digest('hex').slice(0, 16); };
-const fresh = now => ({ since: now, last: now, calls: 0, failed: 0, row: 0, rowFrom: 0, recent: [], running: new Map(), hints: 0, tokens: null, fileAt: 0, lookedAt: 0, looking: false });
+const fresh = now => ({ since: now, last: now, calls: 0, failed: 0, row: 0, rowFrom: 0, recent: [], running: new Map(), hints: 0, waiting: 0, modelErrors: 0, modelRow: 0, modelError: '', brokeAt: 0, tokens: null, fileAt: 0, lookedAt: 0, looking: false });
 const SKIP = new Set(['node_modules', '.git', '__pycache__', '.venv', 'venv']), MAX_FILES = 20000;
 /* The time of the newest file below a folder. Only names and times are read, links are not followed. Null: too many files or unreadable, then nothing is claimed. */
 async function newestFile(folder, max = MAX_FILES) {
@@ -31,10 +31,11 @@ class Watch {
   note(id, event, d = {}, working = false) {
     const now = this.now(); let w = this.all.get(id);
     if (event === 'SessionEnd') return this.forget(id); if (event === 'StatusLine') return; /* comes without any work too */
-    if (event === 'UserPromptSubmit' && !working || !w) { if (event !== 'UserPromptSubmit' && !working) return; this.all.set(id, w = fresh(now)); }
+    if (event === 'UserPromptSubmit' && !working || !w) { if (event !== 'UserPromptSubmit' && !working) return; const old = w; this.all.set(id, w = fresh(now)); if (old?.brokeAt && now - old.brokeAt < 120000) Object.assign(w, { modelErrors: old.modelErrors, modelError: old.modelError, brokeAt: old.brokeAt }); /* OpenCode can go on by itself at once after an error (a background command that ended), then nobody would hear of it */ }
     w.last = now; if (event === 'UserPromptSubmit' || event === 'Inbox') { w.row = 0; w.recent = []; w.hints++; return; }
-    if (event === 'Alive') { if (Number.isInteger(d.tokens) && d.tokens >= 0 && d.tokens < 1e9) w.tokens = d.tokens; return; }
-    if ((event === 'Stop' || event === 'StopFailure' || event === 'Interrupt') && !d.agent_id) { w.running.clear(); return; }
+    if (event === 'Alive') { if (d.call === 'waiting') w.waiting = now; else if (d.call === 'answering') w.waiting = 0; if (Number.isInteger(d.tokens) && d.tokens >= 0 && d.tokens < 1e9) { w.tokens = d.tokens; w.modelRow = 0; } return; }
+    if (event === 'ModelError') { w.modelErrors++; w.modelRow++; w.modelError = nameOf(d.kind) || 'unknown'; return; }
+    if ((event === 'Stop' || event === 'StopFailure' || event === 'Interrupt') && !d.agent_id) { w.running.clear(); w.waiting = 0; if (event === 'StopFailure' && w.modelRow) w.brokeAt = now; return; }
     /* OpenCode: the plugin names the phase and sends a hash. Claude Code and Codex: the hooks before and after a tool. */
     const phase = event === 'Tool' ? d.phase : { PreToolUse: 'called', PostToolUse: 'done', PostToolUseFailure: 'failed' }[event], name = nameOf(d.tool_name); if (!phase || !name) return;
     const k = event === 'Tool' ? name + '|' + nameOf(d.key) : keyOf(d), call = idOf(d.call_id || d.tool_use_id) || k;
@@ -50,14 +51,15 @@ class Watch {
   /* In whole seconds, for the program that asks */
   status(id) {
     const w = this.of(id); if (!w) return null; const now = this.now(), s = t => Math.max(0, Math.round((now - t) / 1000)), r = this.repeated(w), run = [...w.running.values()].map(c => ({ tool: c.name, seconds: s(c.since) }));
-    return { seconds_since_task: s(w.since), seconds_since_last_activity: s(w.last), tool_calls: w.calls, failed_calls: w.failed, failures_in_a_row: w.row, last_tools: w.recent.slice(-5).map(c => c.name + (c.failed ? ' (failed)' : '')), ...(run.length ? { running_tools: run.slice(0, 5) } : {}), ...(r ? { most_repeated_call: { tool: r.name, times: r.times, of_last: w.recent.length } } : {}), ...(w.fileAt ? { seconds_since_file_change: s(Math.min(w.fileAt, now)) } : {}), ...(w.tokens !== null ? { context_tokens: w.tokens } : {}) };
+    return { seconds_since_task: s(w.since), seconds_since_last_activity: s(w.last), tool_calls: w.calls, failed_calls: w.failed, failures_in_a_row: w.row, ...(w.modelErrors ? { model_errors: w.modelErrors, last_model_error: w.modelError } : {}), ...(w.waiting ? { waiting_for_model_seconds: s(w.waiting) } : {}), last_tools: w.recent.slice(-5).map(c => c.name + (c.failed ? ' (failed)' : '')), ...(run.length ? { running_tools: run.slice(0, 5) } : {}), ...(r ? { most_repeated_call: { tool: r.name, times: r.times, of_last: w.recent.length } } : {}), ...(w.fileAt ? { seconds_since_file_change: s(Math.min(w.fileAt, now)) } : {}), ...(w.tokens !== null ? { context_tokens: w.tokens } : {}) };
   }
   /* What is worth a look, or null. key: the same thing is told once, not at every call. minute: shorter in tests. */
   trouble(id, { idle, failures, repeats, checkIn, result = 0 }, told, minute = 60000) {
     const w = this.of(id); if (!w) return null; const now = this.now(), r = this.repeated(w), list = [];
     if (w.row >= failures) list.push({ event: 'failures', key: `f${w.rowFrom}:${Math.floor(w.row / failures)}` });
     if (r && r.times >= repeats) list.push({ event: 'repeating', key: `r${r.k}:${Math.floor(w.calls / RECENT)}` });
-    if (now - w.last >= idle * minute) list.push({ event: 'no_activity', key: `i${w.last}` });
+    if (w.brokeAt || w.modelRow >= 3) list.push({ event: 'model_error', key: w.brokeAt ? `m${w.brokeAt}` : `m${w.modelErrors - w.modelRow}:${Math.floor(w.modelRow / 3)}` });
+    if (now - w.last >= (w.waiting ? Math.max(idle, MODEL_WAIT) : idle) * minute) list.push({ event: 'no_activity', key: `i${w.last}` });
     if (result && w.fileAt !== null) { const q = this.quietSince(w), n = Math.floor((w.lookedAt - q) / (result * minute)); if (n >= 1) list.push({ event: 'no_result', key: `n${q}:${n}` }); }
     if (checkIn && now - w.since >= checkIn * minute) list.push({ event: 'check_in', key: `c${Math.floor((now - w.since) / (checkIn * minute))}` });
     return list.find(x => !told.has(w.since + x.key)) ? (x => ({ event: x.event, key: w.since + x.key }))(list.find(x => !told.has(w.since + x.key))) : null;

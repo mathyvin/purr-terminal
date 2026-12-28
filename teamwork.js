@@ -17,6 +17,7 @@ const TEAM_ERRORS = {
 };
 const SIGNS = {
   failures: 'Several tool calls failed in a row. Look with read_window whether it finds a way out.', repeating: 'It makes the same tool call again and again. That can be a loop, or it waits for something on purpose. Look with read_window.',
+  model_error: 'The model behind it failed (last_model_error), for example a timeout or a server that is gone. It may have gone on by itself. Look with read_window and check whether the model server is running.',
   no_activity: 'No sign of activity for a while. A long tool may be running (running_tools), or it hangs.', no_result: 'It is busy, but no file in its folder has changed for a while. It may be trying ever new things without getting further. Look with read_window at what it is trying, and decide: a hint, a stop, or go on. For work without files this is normal.', check_in: 'The time you asked for has passed. Check whether the result is getting better.'
 };
 const wait = ms => new Promise(ok => setTimeout(ok, ms));

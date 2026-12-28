@@ -23,7 +23,7 @@ const { findLibrary } = require('./library');
 const { Diagnosis, IDS: DIAGNOSIS_IDS } = require('./diagnosis');
 const { PictureMaker, checkStored: checkOwnPictures } = require('./pictures');
 const { Rules } = require('./rules');
-const { SessionMemory, launchArgs, sessionExists } = require('./resume');
+const { SessionMemory, launchArgs, sessionExists, trueKind } = require('./resume');
 const Setup = require('./setup');
 const { Control, Refused } = require('./control');
 const { configArgs } = require('./codex-hook');
@@ -174,7 +174,7 @@ function registerBridge() {
   /* The windows closed last, newest first, only those whose session is still there. Never the id. */
   handle('closedList', () => memory.closed.filter(e => resumable(e) && !(e.kind === 'opencode' && openScript())).map(({ key, kind, folder, at, label, topic }) => ({ key, kind, folder, at, label, topic })));
   /* After a restart: is there a session to continue for this window? Only the time and whether it is still there go back, never the id. */
-  handle('resumeOffer', (id, kind) => { if (!isId(id) || !['claude', 'codex', 'opencode'].includes(kind) || sessions.has(id)) return null; if (kind === 'opencode' && openScript()) return { at: 0, gone: true, script: true }; const e = memory.get(id); return e && e.kind === kind ? { at: e.at, gone: !resumable(e) } : null; });
+  handle('resumeOffer', (id, kind) => { if (!isId(id) || !['claude', 'codex', 'opencode'].includes(kind) || sessions.has(id)) return null; const e = memory.get(id), last = e?.kind || kind; /* the program that ran there last, whatever the window was opened with */ if (last === 'opencode' && openScript()) return { at: 0, gone: true, script: true, kind: last }; return e ? { at: e.at, gone: !resumable(e), kind: last } : null; });
   /* The folder the shell reports, after checking the key. Answer: { folder, project } or null (invalid or outdated). A folder other than the last one raises the pane's number. */
   handle('reportFolder', async (id, d) => {
     if (!isId(id) || !folderOf.has(id) || typeof d !== 'string') return null; const o = checkCwd(hooks.oscOf(id), d); if (!o) return null; hooks.sawPrompt(id);
@@ -366,8 +366,8 @@ else {
     hooks.onProgram = (id, kind) => send('program', id, kind);
     /* Remember the account limits across restarts, with their age. They are checked on load just like on receipt. */
     const stored = readJson(limitsFile(), {}); for (const kind of ['fiveHour', 'week']) { const l = stored?.[kind]; if (l && typeof l.pct === 'number' && l.pct >= 0 && l.pct <= 100 && Number.isInteger(l.resets) && l.resets > 1e9 && l.resets < 4e9 && Number.isFinite(l.at) && l.at > 1e12 && l.at <= Date.now() + 60000) hooks.limits[kind] = { pct: l.pct, resets: l.resets, at: l.at }; }
-    memory = new SessionMemory({ load: () => readJson(resumeFile(), null), save: o => writeJson(resumeFile(), o) });
-    hooks.onSession = (id, sid) => { const kind = kindOf.get(id); if (kind && kind !== 'terminal' && !scripted.has(id) && sessions?.has(id)) memory.note(id, kind, sid, cwds.get(id) || folderOf.get(id)); };
+    memory = new SessionMemory({ load: () => readJson(resumeFile(), null), save: o => writeJson(resumeFile(), o) }); memory.repair(e => trueKind(e, { home: HOME, env: LOOKUP_ENV }));
+    hooks.onSession = (id, sid, program) => { const kind = kindOf.get(id); if (kind && kind !== 'terminal' && !scripted.has(id) && sessions?.has(id)) memory.note(id, program || kind, sid, cwds.get(id) || folderOf.get(id)); };
     hooks.onSessionName = (id, name) => topicChanged(id, topics.sessionName(id, name, topicContext(id)));
     hooks.onValues = (id, w) => { send('values', id, w); tips.values(id, w); topicChanged(id, w ? topics.refresh(id, topicContext(id)) : topics.end(id)); };
     /* Recount after tool runs and answers, bundled: several events in quick succession give one query */

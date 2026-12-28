@@ -39,7 +39,7 @@ bridge.onCloseRequest(async () => {
 
 async function startOrOffer(id) {
   const f = panes[id]; if (f.kind !== 'terminal') { let o = null; try { o = await bridge.resumeOffer(id, f.kind); } catch { o = { at: 0 }; } /* no answer is not "nothing to continue": wait for a click */
-    if (o && typeof o.at === 'number' && Number.isFinite(o.at) && panes[id]) { f.offer = { at: o.at, gone: o.gone === true, script: o.script === true }; updatePane(id); renderSidebar(); renderTopbar(); return false; } }
+    if (o && typeof o.at === 'number' && Number.isFinite(o.at) && panes[id]) { if (['claude', 'codex', 'opencode'].includes(o.kind) && o.kind !== f.kind) { f.kind = o.kind; f.state = firstState(o.kind); save(); } f.offer = { at: o.at, gone: o.gone === true, script: o.script === true }; updatePane(id); renderSidebar(); renderTopbar(); return false; } }
   return startTerm(id);
 }
 async function start() {

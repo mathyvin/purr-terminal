@@ -16,7 +16,7 @@ const { claudeConfig, codexArg, ALLOW } = require('./control');
 const EVENTS = ['UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'PermissionRequest', 'Notification',
   'Stop', 'StopFailure', 'Interrupt', 'SubagentStart', 'SubagentStop', 'SessionEnd'];
 /* Codex also reports SessionStart (only through codex-hook.js; Claude Code has no such hook for us) */
-const ACCEPTED = [...EVENTS, 'SessionStart', 'Inbox', 'Tool', 'Alive']; /* only from our OpenCode plugin. Inbox: it has taken a text, also while it works. Tool, Alive: for watch.js, they change no state */
+const ACCEPTED = [...EVENTS, 'SessionStart', 'Inbox', 'Tool', 'Alive', 'ModelError']; /* only from our OpenCode plugin. Inbox: it has taken a text, also while it works. Tool, Alive, ModelError: for watch.js, they change no state */
 const MAX_BODY = 1024 * 1024;
 const NOTIFY_CALLS = new Set(['permission_prompt', 'elicitation_dialog', 'elicitation_url_dialog']);
 
@@ -55,7 +55,7 @@ function transition(prev, event, data = {}, now = Date.now()) {
       break; }
     case 'SessionEnd': f.pending = []; f.agents = []; setState('ready'); break;
     case 'SessionStart': break;
-    case 'Tool': case 'Alive': return f;
+    case 'Tool': case 'Alive': case 'ModelError': return f;
   }
   if (f.state === 'unknown') setState('ready'); /* any report proves that the hooks arrive */
   return f;
@@ -151,7 +151,7 @@ class HookServer {
   register(id, folder, kind = 'claude') {
     this.osc.set(id, crypto.randomBytes(16).toString('hex')); this.states.set(id, initialState(kind)); this.kinds.set(id, kind); this.tokens.set(id, crypto.randomBytes(24).toString('hex'));
     const hooks = Object.fromEntries(EVENTS.map(e => [e, [{ hooks: [{ type: 'http', url: `${this.base}/h/${id}/${e}`, timeout: 5,
-      headers: { 'X-Terminal-Token': '$TERMINAL_HOOK_TOKEN' }, allowedEnvVars: ['TERMINAL_HOOK_TOKEN'] }] }]]));
+      headers: { 'X-Terminal-Token': '$TERMINAL_HOOK_TOKEN', 'X-Terminal-Program': 'claude' }, allowedEnvVars: ['TERMINAL_HOOK_TOKEN'] }] }]]));
     /* The status line calls our script, which then runs the user's own. The user's padding and refreshInterval are kept. */
     const own = findStatusLine(folder), statusLine = { type: 'command', command: statusLineCommand() };
     for (const k of ['padding', 'refreshInterval']) if (typeof own?.[k] === 'number') statusLine[k] = own[k];
@@ -166,7 +166,7 @@ class HookServer {
   /* Take over a status line report. The context belongs to the pane, the limits to the account: the latest value wins, except one from an older period. */
   reportStatus(id, w, now = Date.now()) {
     if (!this.states.has(id)) return;
-    if (w.sessionId) { if (this.endedSessions.get(id)?.has(w.sessionId)) return; this.sessionOf.set(id, w.sessionId); this.noteSession(id, w.sessionId); } this.about(id).reported = this.tick(); /* late report of a session that is over: set nothing any more */
+    if (w.sessionId) { if (this.endedSessions.get(id)?.has(w.sessionId)) return; this.sessionOf.set(id, w.sessionId); this.noteSession(id, w.sessionId, 'claude'); } this.about(id).reported = this.tick(); /* late report of a session that is over: set nothing any more */
     this.extras.set(id, { cache: w.cache || null, usage: w.usage || null, durationMs: w.durationMs ?? null, sessionId: w.sessionId || null, at: now });
     const nm = w.sessionName || null; if ((this.nameOf.get(id) ?? null) !== nm) { if (nm) this.nameOf.set(id, nm); else this.nameOf.delete(id); this.onSessionName?.(id, nm); }
     const prev = this.values.get(id), next = { model: w.model ?? prev?.model ?? null, context: w.context };
@@ -198,7 +198,7 @@ class HookServer {
     const prev = this.values.get(id); if (prev?.model === t) return; const next = { model: t, context: prev?.context ?? null }; this.values.set(id, next); this.onValues?.(id, next);
   }
   /* Only a real UUID of a session that is not over is handed on: the main process remembers it for continuing */
-  noteSession(id, sid) { const s = sessionId(sid); if (s && !this.endedSessions.get(id)?.has(sid)) { try { this.onSession?.(id, s); } catch {} } }
+  noteSession(id, sid, program) { const s = sessionId(sid); if (s && !this.endedSessions.get(id)?.has(sid)) { try { this.onSession?.(id, s, program || this.runningIn(id)); } catch {} } } /* program: who reported it. Codex can be started by hand in a Claude window, and an id alone does not tell whose it is. */
   stateOf(id) { return this.states.get(id); }
   extrasOf(id) { return this.extras.get(id) || null; }
   /* The user answered with Enter, a digit or Esc: the oldest pending approval counts as answered. Later hooks correct this. */
@@ -228,6 +228,7 @@ class HookServer {
     if (q.method !== 'POST') { q.resume(); return reply(405); }
     const expected = m && this.tokens.get(m[1]), given = Buffer.from(String(q.headers['x-terminal-token'] || ''));
     if (!expected || given.length !== expected.length || !crypto.timingSafeEqual(given, Buffer.from(expected))) { q.resume(); return reply(403); }
+    const said = q.headers['x-terminal-program'], program = ['claude', 'codex', 'opencode'].includes(said) ? said : '';
     if (c) return this.receiveControl(c[1], q, a, expected);
     if (m[2] === 'StatusLine' && this.states.has(m[1])) return this.receiveStatus(m[1], q, reply, expected);
     if (!this.states.has(m[1]) || !ACCEPTED.includes(m[2])) { q.resume(); return reply(404); }
@@ -244,7 +245,7 @@ class HookServer {
         const prev = this.states.get(m[1]), sid = isText(data.session_id) ? data.session_id : null;
         if (sid && (m[2] === 'SessionStart' || m[2] === 'UserPromptSubmit')) this.endedSessions.get(m[1])?.delete(sid); /* an ended session that was continued in the same window counts again */
         if (m[2] === 'SessionEnd' && sid) { this.markSessionEnded(m[1], data); const current = this.sessionOf.get(m[1]); if (current && current !== sid) return reply(200); } /* end of a session other than the current one: values and state stay */
-        else if (sid && !this.endedSessions.get(m[1])?.has(sid)) { this.sessionOf.set(m[1], sid); this.noteSession(m[1], sid); } /* every event names the current session */
+        else if (sid && !this.endedSessions.get(m[1])?.has(sid)) { this.sessionOf.set(m[1], sid); this.noteSession(m[1], sid, program); } /* every event names the current session */
         if (prev) {
           this.watch.note(m[1], m[2], data, prev.state === 'working' || prev.state === 'waiting'); this.noteProgram(m[1], m[2], data); this.reportModel(m[1], data);
           const next = transition(prev, m[2], data), calling = callsUser(m[2], data), mode = realMode(data.permission_mode); if (m[2] === 'SessionEnd') next.mode = null; else if (mode) next.mode = mode; this.states.set(m[1], next); if (m[2] === 'SessionEnd') { this.markSessionEnded(m[1], data); this.clearValues(m[1]); this.sessionOf.delete(m[1]); } this.onEvent?.(m[1], m[2], data);

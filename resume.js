@@ -57,6 +57,9 @@ function codexHas(id, home, env) {
 /* OpenCode keeps its sessions in a database: not looked up. It says itself if one is gone. */
 const sessionExists = (kind, id, { home, env }) => kind === 'opencode' ? !!sessionId(id, kind) : !!sessionId(id, kind) && (kind === 'claude' ? claudeHas(sessionId(id), home, env) : kind === 'codex' ? codexHas(sessionId(id), home, env) : false) !== false;
 
+/* Up to 0.5.14 a session was saved under the kind of its window, also if the other program ran there. Its file shows whose it is. The kind changes only if it is surely not there and surely here. */
+function trueKind(e, { home, env }) { const id = sessionId(e.session); if (!id || !['claude', 'codex'].includes(e.kind)) return e.kind; const c = () => claudeHas(id, home, env), x = () => codexHas(id, home, env); return e.kind === 'claude' ? c() === false && x() === true ? 'codex' : 'claude' : x() === false && c() === true ? 'claude' : 'codex'; }
+
 /* ---------- The memory: per window the last session ---------- */
 const PANE = /^w\d{1,6}$/, MAX_AGE = 30 * 86400000, MAX_ENTRIES = 60;
 /* Takes a saved entry only if every field is as expected. Nothing of a prompt is in it: kind, id, folder and time. */
@@ -81,6 +84,8 @@ class SessionMemory {
     if (raw && typeof raw === 'object' && raw.v === 1 && Array.isArray(raw.closed)) for (const e of raw.closed.slice(0, MAX_CLOSED)) { const c = checkEntry(e, now()); if (c && !this.closed.some(x => x.session === c.session)) this.closed.push({ ...c, label: checkName(e.label), topic: '', key: ++this.lastKey }); }
     this.trim();
   }
+  /* Once at the start: put wrong kinds right (kindOf looks into the files) */
+  repair(kindOf) { let n = 0; for (const e of [...this.panes.values(), ...this.closed]) { let k = e.kind; try { k = kindOf(e); } catch {} if (k !== e.kind && KINDS.includes(k) && sessionId(e.session, k)) { e.kind = k; n++; } } if (n) this.flush(); return n; }
   get(id) { return this.panes.get(id) || null; }
   /* A window reported a session. The same session only refreshes the time (and the file is written later, at most every 5 s). */
   note(id, kind, session, folder) {
@@ -104,4 +109,4 @@ class SessionMemory {
   flush() { clearTimeout(this.timer); this.timer = null; this.dirty = false; try { this.saveTo({ v: 1, panes: Object.fromEntries(this.panes), closed: this.closed.map(({ kind, session, folder, at, label }) => ({ kind, session, folder, at, ...(label ? { label } : {}) })) }); } catch {} }
 }
 
-module.exports = { sessionId, MODES, modeNames, modeKey, modeArgs, launchArgs, REAL_MODES, realMode, sessionExists, checkEntry, SessionMemory, SAFE_ARG };
+module.exports = { sessionId, MODES, modeNames, modeKey, modeArgs, launchArgs, REAL_MODES, realMode, sessionExists, trueKind, checkEntry, SessionMemory, SAFE_ARG };

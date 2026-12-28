@@ -7,12 +7,16 @@ const inPurr = !!token && /^http:\/\/127\.0\.0\.1:\d+\/h\/w\d+\/$/.test(url), MA
 const hash = v => { let s = ''; try { s = JSON.stringify(v ?? null); } catch {} return createHash('sha256').update(s).digest('hex').slice(0, 16); };
 let queue = Promise.resolve();
 /* One after the other, in the order of the events. A report that fails or takes too long is dropped, OpenCode never waits for it. */
-const report = (event, data) => { queue = queue.then(() => fetch(url + event, { method: 'POST', headers: { 'X-Terminal-Token': token, 'Content-Type': 'application/json' }, body: JSON.stringify(data), signal: AbortSignal.timeout(1500) }).then(r => r.arrayBuffer())).catch(() => {}); };
+const report = (event, data) => { queue = queue.then(() => fetch(url + event, { method: 'POST', headers: { 'X-Terminal-Token': token, 'X-Terminal-Program': 'opencode', 'Content-Type': 'application/json' }, body: JSON.stringify(data), signal: AbortSignal.timeout(1500) }).then(r => r.arrayBuffer())).catch(() => {}); };
 
 function setup(ctx) {
   if (!inPurr) return; const stop = new AbortController(), children = new Set(), answers = new Map(), tools = new Map(); let model, aliveAt = 0;
   /* For the watch over long work: that something is happening, at most every 10 s, and the name of a tool with a hash of what it was given. Never the content. */
   const alive = tokens => { if (tokens === undefined && Date.now() - aliveAt < 10000) return; aliveAt = Date.now(); report('Alive', tokens === undefined ? {} : { tokens }); };
+  /* What the model is doing. 'waiting': it has the request and has sent nothing yet, a local model may read a long prompt for minutes. OpenCode itself says nothing in that time (measured with 2.6.7). */
+  const phase = call => { aliveAt = Date.now(); report('Alive', { call }); }; /* not "model": that is the name shown in the header */
+  /* A failed call of the model: only its kind. A lost connection comes as step.failed and as retry.scheduled, that is one error. Stopped by the user is none. */
+  let failedStep = ''; const modelError = (d, final) => { const kind = String(d.error?.type || 'unknown').slice(0, 60); if (kind === 'aborted' || !final && failedStep === d.assistantMessageID) return; if (final) failedStep = d.assistantMessageID; report('ModelError', { kind }); };
   const toolStep = (d, phase) => { const t = tools.get(d.id); if (!t) return; if (phase !== 'called') tools.delete(d.id); report('Tool', { phase, tool_name: t.name, key: t.key, call_id: d.id }); };
   const base = id => children.has(id) ? { agent_id: id, model } : { session_id: id, model };
   const ends = { 'session.execution.succeeded': 'Stop', 'session.execution.failed': 'StopFailure', 'session.execution.interrupted': 'Interrupt' };
@@ -23,9 +27,12 @@ function setup(ctx) {
       case 'session.created': if (d.parentID) children.add(id); break;
       case 'session.step.started': if (typeof d.model?.id === 'string') model = d.model.id; break;
       case 'session.inbox.enqueued': if (!children.has(id)) report('Inbox', base(id)); break; /* that a text has arrived, not what it says */
-      case 'session.execution.started': answers.delete(id); report(children.has(id) ? 'SubagentStart' : 'UserPromptSubmit', base(id)); break;
+      case 'session.execution.started': answers.delete(id); report(children.has(id) ? 'SubagentStart' : 'UserPromptSubmit', base(id)); if (!children.has(id)) phase('waiting'); break;
+      case 'session.step.first-token': if (!children.has(id)) phase('answering'); break;
+      case 'session.step.failed': modelError(d, true); break;
+      case 'session.retry.scheduled': modelError(d, false); if (!children.has(id)) phase('waiting'); break;
       case 'session.text.ended': if (typeof d.text === 'string' && d.text.trim()) answers.set(id, d.text.slice(0, MAX_ANSWER)); break;
-      case 'session.step.ended': { const t = d.tokens, n = t ? t.input + t.output + (t.reasoning || 0) + (t.cache?.read || 0) + (t.cache?.write || 0) : NaN; if (!children.has(id) && n > 0 && Number.isInteger(n)) alive(n); break; }
+      case 'session.step.ended': { const t = d.tokens, n = t ? t.input + t.output + (t.reasoning || 0) + (t.cache?.read || 0) + (t.cache?.write || 0) : NaN; if (!children.has(id)) { if (n > 0 && Number.isInteger(n)) alive(n); phase('waiting'); } break; }
       case 'session.tool.input.started': if (tools.size > 200) tools.delete(tools.keys().next().value); tools.set(d.id, { name: String(d.name).slice(0, 80), key: '' }); break;
       case 'session.tool.success': toolStep(d, d.metadata?.exit ? 'failed' : 'done'); break;
       case 'session.tool.failed': toolStep(d, 'failed'); break;
