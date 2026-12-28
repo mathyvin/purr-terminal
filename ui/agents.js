@@ -20,6 +20,8 @@ const AGENT_OPS = {
   arrange({ by, layout: kind }) { if (!visibleIds().length) return refuse('none'); setLayout(kind); toast(tx('agent.arranged', { name: agentName(by) })); return done(); },
   name: ({ window: id }) => panes[id] ? done({ name: agentName(id) }) : refuse('window'),
   tasked({ by, window: id }) { if (panes[by] && panes[id]) toast(tx('agent.tasked', { name: agentName(by), other: agentName(id) })); return done(); },
+  hinted({ by, window: id }) { if (panes[by] && panes[id]) toast(tx('agent.hinted', { name: agentName(by), other: agentName(id) })); return done(); },
+  stopped({ by, window: id }) { if (panes[by] && panes[id]) toast(tx('agent.stopped', { name: agentName(by), other: agentName(id) })); return done(); },
   /* The end of what the terminal shows */
   screen({ window: id }) {
     const b = TERM[id]?.term.buffer.active; if (!b) return refuse('window'); const l = []; for (let i = Math.max(0, b.length - 200); i < b.length; i++) { const z = b.getLine(i); if (!z) continue; const s = z.translateToString(true); if (z.isWrapped && l.length) l[l.length - 1] += s; else l.push(s); }

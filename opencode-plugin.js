@@ -16,6 +16,7 @@ function setup(ctx) {
     switch (e.type) {
       case 'session.created': if (d.parentID) children.add(id); break;
       case 'session.step.started': if (typeof d.model?.id === 'string') model = d.model.id; break;
+      case 'session.inbox.enqueued': if (!children.has(id)) report('Inbox', base(id)); break; /* that a text has arrived, not what it says */
       case 'session.execution.started': answers.delete(id); report(children.has(id) ? 'SubagentStart' : 'UserPromptSubmit', base(id)); break;
       case 'session.text.ended': if (typeof d.text === 'string' && d.text.trim()) answers.set(id, d.text.slice(0, MAX_ANSWER)); break;
       case 'session.tool.called': if (!children.has(id)) report('PreToolUse', base(id)); break;

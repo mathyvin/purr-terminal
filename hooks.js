@@ -15,7 +15,7 @@ const { claudeConfig, codexArg, ALLOW } = require('./control');
 const EVENTS = ['UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'PermissionRequest', 'Notification',
   'Stop', 'StopFailure', 'Interrupt', 'SubagentStart', 'SubagentStop', 'SessionEnd'];
 /* Codex also reports SessionStart (only through codex-hook.js; Claude Code has no such hook for us) */
-const ACCEPTED = [...EVENTS, 'SessionStart'];
+const ACCEPTED = [...EVENTS, 'SessionStart', 'Inbox']; /* Inbox: OpenCode has taken a text, also while it works (only our plugin says so) */
 const MAX_BODY = 1024 * 1024;
 const NOTIFY_CALLS = new Set(['permission_prompt', 'elicitation_dialog', 'elicitation_url_dialog']);
 
@@ -139,9 +139,10 @@ class HookServer {
   present(id) { return this.reports(id) || this.connectedAt(id) > 0; }
   connectedAt(id) { return this.program.get(id)?.connected || 0; }
   turnOf(id) { return this.program.get(id)?.turn || 0; }
+  inboxOf(id) { return this.program.get(id)?.inbox || 0; }
   answerOf(id) { return this.program.get(id)?.answer || ''; }
   noteProgram(id, event, data) {
-    const p = this.about(id); if (event === 'SessionEnd') { p.reported = p.connected = 0; p.answer = ''; return; } p.reported = this.tick();
+    const p = this.about(id); if (event === 'SessionEnd') { p.reported = p.connected = 0; p.answer = ''; return; } p.reported = this.tick(); if (event === 'Inbox') p.inbox = (p.inbox || 0) + 1;
     if (event === 'UserPromptSubmit') { p.turn++; p.answer = ''; } else if ((event === 'Stop' || event === 'StopFailure') && !agentOf(data)) p.answer = cleanAnswer(data.last_assistant_message);
   }
   /* Creates state, token and settings file for a pane. The file holds no token, only the name of the environment variable. */

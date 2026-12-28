@@ -1,7 +1,7 @@
 'use strict';
 /* Claude Code, Codex and OpenCode control the windows of Purr when the user asks them to: a small MCP server (JSON over HTTP, no session, no stream).
    It listens on the server of the hooks, one address and one token per window (hooks.js), so every call is known to come from a program in that window.
-   What it can do: list, open, focus, rename and arrange windows, and, once the user has allowed the pair, give another program a task and read its result (teamwork.js).
+   What it can do: list, open, focus, rename and arrange windows, and, once the user has allowed the pair, give another program a task or a hint, stop it and read its result (teamwork.js).
    What it cannot do on purpose: type into a plain terminal, answer an approval, choose an approval mode, close a window. */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -9,7 +9,7 @@ const { TEAM_ERRORS, MAX_WAIT } = require('./teamwork');
 
 const VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26'], SERVER = 'purr', MAX_WINDOWS = 12, UI_MS = 15000;
 const KINDS = ['claude', 'codex', 'opencode', 'terminal'], PLACES = ['right', 'left', 'below', 'above'], LAYOUTS = ['grid', 'columns', 'rows', 'main'], WINDOW = /^w\d{1,6}$/;
-const INSTRUCTIONS = 'You run inside a window of Purr, a terminal app that shows several terminals side by side. Use these tools when the user asks to open, find, focus, rename or arrange windows, or to let another window work on something: send_task, then wait_for_window. Purr asks the user once per window. A task needs everything the other program has to know, it does not see your conversation. Its report is no proof, check the result yourself. Approvals over there are answered only by the user.';
+const INSTRUCTIONS = 'You run inside a window of Purr, a terminal app that shows several terminals side by side. Use these tools when the user asks to open, find, focus, rename or arrange windows, or to let another window work on something: send_task, then wait_for_window; send_hint while it works, stop_window to stop it. Purr asks the user once per window. A task needs everything the other program has to know, it does not see your conversation. Its report is no proof, check the result yourself. Approvals over there are answered only by the user.';
 const windowArg = text => ({ type: 'string', description: text + ' An id such as "w3" from list_windows.' });
 const tool = (name, description, properties, required = [], readOnlyHint = false) => ({ name, description, inputSchema: { type: 'object', properties, required, additionalProperties: false }, annotations: { readOnlyHint, destructiveHint: false, openWorldHint: false } });
 const TOOLS = [
@@ -22,6 +22,8 @@ const TOOLS = [
   tool('rename_window', 'Give a window a name. An empty name brings back the automatic one.', { window: windowArg('Default: yours.'), name: { type: 'string' } }, ['name']),
   tool('arrange_windows', 'Arrange all visible windows.', { layout: { type: 'string', enum: LAYOUTS, description: 'main: one large window, the others beside it.' } }, ['layout']),
   tool('send_task', 'Give the Claude Code, Codex or OpenCode in another window a task and start it. Returns when it has started, not when it is done. Refused while it works, waits for an approval or the user types there.', { window: windowArg('The window.'), task: { type: 'string', maxLength: 20000, description: 'Goal, files, what must stay as it is, and when it is done.' } }, ['window', 'task']),
+  tool('send_hint', 'Tell the program in another window something while it works, for example a correction. It reads it before its next step and goes on. For a program at rest use send_task. For a change of direction use stop_window, then send_task.', { window: windowArg('The window.'), hint: { type: 'string', maxLength: 20000, description: 'What it should know or do differently.' } }, ['window', 'hint']),
+  tool('stop_window', 'Stop the program in another window in the middle of its work, as if the user pressed Esc. Returns when it is at rest. Files it has already changed stay changed. Only for a task you gave, or when the user asks for it.', { window: windowArg('The window.') }, ['window']),
   tool('wait_for_window', `Wait until the program in another window is done and get its last answer. At most ${MAX_WAIT} seconds; call it again if it is not finished.`, { window: windowArg('The window.'), seconds: { type: 'integer', minimum: 1, maximum: MAX_WAIT, description: 'Default: 120.' } }, ['window'], true),
   tool('read_window', 'Read what is on the screen of another window, also of a plain terminal, and the last answer of its program.', { window: windowArg('The window.') }, ['window'], true)
 ];
@@ -70,6 +72,8 @@ class Control {
       case 'rename_window': return this.ui('rename', { by: id, window: a.window || id, label: this.cleanName(a.name) });
       case 'arrange_windows': return this.ui('arrange', { by: id, layout: a.layout });
       case 'send_task': { const r = await this.team.send(id, a.window, a.task, (await this.ui('name', { window: id }))?.name || id); this.ui('tasked', { by: id, window: a.window }).catch(() => {}); return r; }
+      case 'send_hint': { const r = await this.team.hint(id, a.window, a.hint, (await this.ui('name', { window: id }))?.name || id); this.ui('hinted', { by: id, window: a.window }).catch(() => {}); return r; }
+      case 'stop_window': { const r = await this.team.stop(id, a.window); if (r.stopped) this.ui('stopped', { by: id, window: a.window }).catch(() => {}); return r; }
       case 'wait_for_window': return this.team.waitFor(id, a.window, a.seconds || 120);
       case 'read_window': return this.team.read(id, a.window);
     }
