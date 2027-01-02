@@ -62,6 +62,7 @@ const DEMO = (extra = '') => `(() => {
   recent = [shown.w1, shown.w3, shown.w4]; profiles = [];
   rulesData = { auto: true, hints: [] }; tipsPrefs = { on: true, provider: 'claude' };
   tipsData = { enabled: true, provider: 'claude', busy: false, usage: { claude: 2 }, pausedUntil: 0, tips: [
+    { id: 't0', paneId: 'w1', kind: 'workers', art: 'workers', title: '', sentence: '', params: { n: 2 }, text: 'Split this task.', workers: { parts: [{ name: 'Forecast data', does: 'Loads the hourly values and tests them.', area: 'src/forecast' }, { name: 'Chart', does: 'Draws 24 points instead of 7.', area: 'src/dashboard' }], reviewer: 'Runs npm test and compares both parts.' }, read: false, stale: false, at: now + 1 },
     { id: 't1', paneId: 'w1', kind: 'prompt', art: 'prompt', title: 'Say when it is done', sentence: 'The task names no check, so Claude has to guess when to stop.', text: 'Add an hourly forecast to the dashboard chart in src/dashboard/chart.ts.\\nDone when npm test passes and the chart shows 24 points for [which station].', read: false, stale: false, at: now },
     { id: 't2', paneId: 'w2', kind: 'skill', art: 'skill', skill: { id: 'sensor-check' }, params: {}, sentence: 'You have a skill for exactly this kind of parser bug.', read: false, stale: false, at: now - 1, text: '/sensor-check' } ] };
   diagPrefs = { checked: ['context', 'usage', 'instructions', 'skills'] }; diagOpen.clear(); diagOpen.add('context:0');

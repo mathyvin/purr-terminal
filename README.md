@@ -5,9 +5,10 @@
 </h1>
 
 <p align="center">
-  <b>A quiet terminal for Claude Code and Codex that calls you when it needs you.</b>
+  <b>A quiet terminal for Claude Code, Codex, OpenCode and Grok that calls you when it needs you.</b>
   <br>
   <a href="#what-it-does">What it does</a> ·
+  <a href="#which-programs">Programs</a> ·
   <a href="#meet-sumi-and-friends">Sumi and friends</a> ·
   <a href="#install">Install</a> ·
   <a href="#shortcuts">Shortcuts</a> ·
@@ -31,7 +32,7 @@ Running three or four coding agents side by side is fast, until you notice that 
 
 Purr turns that around. While the agents work, the whole window stays almost black and nothing asks for your attention. The moment one of them needs you, that window turns amber and your eye lands on it. Amber means exactly one thing in Purr: **you are needed**.
 
-It is a real terminal, not a wrapper around a chat. Claude Code and Codex run in it as they do anywhere else. Purr only listens to what they report.
+It is a real terminal, not a wrapper around a chat. Claude Code, Codex, OpenCode and Grok run in it as they do anywhere else, next to plain shells. Purr listens to what they report, and it can let them work together if you want that.
 
 ## What it does
 
@@ -45,19 +46,31 @@ The topic of each window ("Fix the sensor parser") comes from the session itself
 
 ### Approvals stay yours
 
-Purr never approves anything and never presses Enter for you. It goes one step further: when an approval question appears while you are typing, your keys are held back for a moment, so a stray Enter cannot answer a question you have not read.
+Purr never answers an approval for you. The only text it ever sends to an agent is a task or a hint from one window to another, and only after you have said yes to that pair. It goes one step further: when an approval question appears while you are typing, your keys are held back for a moment, so a stray Enter cannot answer a question you have not read.
 
-When you open a window you choose how much the agent may do, and the window says so the whole time if it runs without questions.
+When you open a window you choose how much the agent may do (OpenCode keeps its own settings), and the window says so the whole time if it runs without questions.
 
-<p align="center"><img src="docs/images/new-terminal.png" alt="The dialog for a new terminal: Claude, Codex or a plain terminal, and four approval modes with a sentence about each" width="520"></p>
+<p align="center"><img src="docs/images/new-terminal.png" alt="The dialog for a new terminal: Claude, Codex, OpenCode, Grok or a plain terminal, and four approval modes with a sentence about each" width="520"></p>
+
+### Let windows work together
+
+Tell one window, in plain words, what another one should do: "give the OpenCode next door the tests, watch it and check the result". Then the program in your window can
+
+- **hand over a task** and read the answer when it is done,
+- **give a hint** while the other one is still working, or **stop** it,
+- **watch over long work.** It is told when the other window is done or has a question for you, and also when it seems stuck, repeats the same step, fails several times in a row, changes no file for a long time, or when its model fails.
+
+Purr asks you once per pair of windows, and the yes ends when one of them closes. Approvals are always answered by you. No task or hint is written while you type there or while a question is open. Purr itself stops nothing, it only reports.
+
+They can also open and arrange windows: "open a terminal in the api folder next to this one". All of this can be switched off in the settings.
 
 ### An observer that keeps out of the way
 
-The observer is a small panel with a pixel animal in it. It tells you in one sentence what is going on, and if you switch the tips on, it reads the tasks you write and suggests a skill that fits: one you already have, or one from the official directories of Anthropic and OpenAI. Purr shows the command, you decide whether to install it. If a task holds several big jobs that do not depend on each other, it says which worker could do what, with a text to copy. A better wording comes when you ask for it, or after you had to correct several times.
+The observer is a small panel with a pixel animal in it. It tells you in one sentence what is going on, and if you switch the tips on, it reads the tasks you write and suggests a skill that fits: one you already have, or one from the official directories of Anthropic and OpenAI. Purr shows the command, you decide whether to install it. If a task holds several big jobs that do not depend on each other, a small sketch shows which worker could do what, which files each one may change and who checks the result, with a request to copy. A better wording comes when you ask for it, or after you had to correct several times.
 
-![The observer panel next to the terminals: Sumi says one window is waiting, below it a tip with a better task and a skill that fits](docs/images/observer.png)
+![The observer panel next to the terminals: Sumi says one window is waiting, below it a tip that splits a task between two workers and a reviewer, and two more tips as lines](docs/images/observer.png)
 
-Tips are off until you choose who writes them, Claude or Codex, and they use your own limit. Suggested tasks are always in English, and parts in [square brackets] are questions back to you.
+Tips are off until you choose who writes them, Claude or Codex, and they use your own limit. They look at tasks in Claude Code and Codex windows. Suggested tasks are always in English, and parts in [square brackets] are questions back to you.
 
 ### A diagnosis you start yourself
 
@@ -71,7 +84,7 @@ Pick a window, tick what you want to know, press Start. Five checks run only on 
 | Skills | Duplicate names, descriptions that are missing or too long |
 | Models in the code | Older Claude models in your project, with a ready `/claude-api migrate` request |
 
-Four more ask a model once each and say beforehand exactly what is sent: the last task, the instructions in detail, one skill in detail, and whether a job is better split between several agents.
+The first two read what Claude Code reports, so they say nothing about the other programs. Four more ask a model once each and say beforehand exactly what is sent: the last task, the instructions in detail, one skill in detail, and whether a job is better split between several agents.
 
 Everything that was found can be copied at once or put into the input of the window. You send it yourself.
 
@@ -79,7 +92,7 @@ Everything that was found can be copied at once or put into the input of the win
 
 ### Pick up where you left off
 
-After a restart nothing starts by itself. Each window offers to continue its last session or to start fresh.
+After a restart nothing starts by itself. Each window comes back with the program that ran in it last and offers to continue that session or to start fresh.
 
 Closed a window too early? `Ctrl` `Shift` `T` brings the chat back, like a tab in a browser. The last ones are also listed when you open a new terminal.
 
@@ -93,17 +106,29 @@ One click shows everything that is not committed yet, file by file, without leav
 
 ### And a few more things
 
-- **One set of rules for both agents.** Purr notices when `CLAUDE.md` and `AGENTS.md` drift apart and offers to keep the shared part in one file. Every change is backed up, and you can take it back right after.
+- **One set of rules for Claude and Codex.** Purr notices when `CLAUDE.md` and `AGENTS.md` drift apart and offers to keep the shared part in one file. Every change is backed up, and you can take it back right after.
 - **Pictures per project.** Each project gets a small pixel icon. You can pick another one or have one drawn.
 - **Split, move, maximize.** Windows are split with a key, dragged to a new place and laid out as a grid, in columns, in rows, or with one large window.
-- **Ask for a window.** Tell Claude or Codex "open a terminal in the api folder next to this one" or "arrange the windows in columns", and they do it. You can switch it off in the settings.
-- **Let windows work together.** Tell one of them "give the Claude next door the tests, wait for it and check the result". Claude Code, Codex and OpenCode can lead or do the work, and you watch both. Purr asks you once per pair of windows. Approvals are always answered by you, and nothing is sent while you type there or while a question is open.
-- **OpenCode.** It gets its own kind of window with states and typing guard. If you start it with your own script, for example with a local model, choose that script once.
 - **Drag files in.** Drop a picture or any other file on a terminal, and its path is in the input. You send it yourself.
-- **Read Markdown and look at pictures.** When Claude or Codex names a file like `docs/plan.md` or `shot.png`, click it. Purr shows the Markdown formatted, or the picture, next to your terminals. It follows the file while Claude is still writing it.
+- **Read Markdown and look at pictures.** When an agent names a file like `docs/plan.md` or `shot.png`, click it. Purr shows the Markdown formatted, or the picture, next to your terminals. It follows the file while it is still being written.
 - **Hide and bring back.** A window can leave the stage while its agent keeps working. The list still shows it, it still calls when it needs you, and it comes back to the same place.
 - **English and German.** The language switches at once, running terminals stay untouched.
 - **Usable by more people.** Measured contrast, every function by keyboard, an option for screen readers, and Windows high contrast.
+
+## Which programs
+
+| | Claude Code | Codex | OpenCode | Grok |
+| --- | --- | --- | --- | --- |
+| State and typing guard | yes | yes | yes | yes |
+| Approval modes to choose from | four | two | as set in OpenCode | four |
+| Continue the last session | yes | yes | yes | yes |
+| Take tasks and hints, be stopped and watched | yes | yes | yes | yes |
+| Direct other windows | yes | yes | yes | no |
+| Tips and usage limits | yes | yes | no | no |
+
+- **Codex:** open `/hooks` in a Codex window once and allow the ten entries. Until then Purr cannot see what Codex is doing and says "State unknown". Codex does not report failed tool calls, so Purr cannot count them.
+- **OpenCode:** version 2. If you start it with your own script, for example with a local model, choose that script once. Purr sees nothing of a script that you type by hand.
+- **Grok:** it asks once per folder whether you trust it, and at each start it mentions that only the hooks of Purr are loaded. Both are expected.
 
 ## Meet Sumi and friends
 
@@ -136,7 +161,7 @@ The installers are not signed yet, so both systems warn once:
 - **Windows:** "More info", then "Run anyway".
 - **macOS:** open System Settings, Privacy & Security, and allow Purr there.
 
-You need [Claude Code](https://code.claude.com/docs/en/quickstart) or [Codex](https://developers.openai.com/codex/cli), installed and signed in as usual. Purr does not install them and does not sign in for you.
+You need at least one of [Claude Code](https://code.claude.com/docs/en/quickstart), [Codex](https://developers.openai.com/codex/cli), OpenCode or Grok, installed and signed in as usual. Purr does not install them and does not sign in for you.
 
 ### First start
 
@@ -144,7 +169,7 @@ A short setup comes once: language, whether Claude Code and Codex are found and 
 
 <p align="center"><img src="docs/images/setup.png" alt="Step two of the setup: Claude is ready, Codex is installed but not signed in, with a button to sign in" width="520"></p>
 
-For Codex there is one thing to do by hand: open `/hooks` in a Codex window once and allow the ten entries. Until then Purr cannot see what Codex is doing and says "State unknown".
+For Codex there is one thing to do by hand: allow the hooks, see [Which programs](#which-programs). OpenCode and Grok are not part of the setup, you pick them when you open a new terminal.
 
 ## Shortcuts
 
@@ -169,10 +194,11 @@ On macOS use Cmd in place of Ctrl.
 
 ## What Purr reads and sends
 
-- **States** come from the hooks of Claude Code and Codex. They report to a small server inside Purr that only listens on your own computer, with a secret per window.
-- **Your settings stay yours.** Purr writes nothing into `~/.claude` or `~/.codex`. The hooks are passed along per window when the program starts.
+- **States** come from the hooks of Claude Code, Codex and Grok, and from a small plugin for OpenCode. They report to a small server inside Purr that only listens on your own computer, with a secret per window.
+- **Your settings stay yours.** The hooks are passed along per window when a program starts, nothing is written into the settings of Claude Code, Codex, OpenCode or Grok. The only files of yours that Purr can change are `CLAUDE.md` and `AGENTS.md`, if you let it keep them in step.
 - **Purr itself makes no network requests.** There is no telemetry and no update check.
 - **Tips and the checks with a call** are off until you switch them on. They go through your own `claude` or `codex`, with your account and your limit. Before a text is sent, keys and passwords that are recognized are removed. The output of the agents and your code are never sent. A check that sends a file (your `CLAUDE.md` or one skill) says so before you start it.
+- **Windows that work together** see of each other what you allowed: the task, the last answer and what is on the screen. The program that asked sends it to its own model, like everything else it reads. To notice a standstill, Purr looks at names and times of files in the folder, not at what is in them.
 - **Your tasks are not written to disk.** Purr remembers which session a window had, not what you wrote.
 
 ## Status
@@ -181,12 +207,13 @@ Purr is young. It is built and tested on Windows first. Where it stands:
 
 | | |
 | --- | --- |
-| Windows 11 | Tested, about 500 automatic tests, installer tried |
+| Windows 11 | Tested, more than 600 automatic tests, installer tried |
 | macOS, Apple silicon | A smoke test of the packaged app passes. Not yet used day to day |
 | macOS, Intel | Built, not tried |
 | Linux | Not tested |
-| OpenCode | Version 2. States, typing guard, continuing, working with other windows. New, tried on Windows only |
-| Codex | States, typing guard and continuing work. Less tried than Claude Code |
+| Codex | Tried with the real program, also directing Claude Code. Less used than Claude Code |
+| OpenCode | Version 2, tried on Windows only |
+| Grok | New in 0.5.16, tried with Grok Build 2.0.31 on Windows only |
 | Signed installers | Not yet |
 | Screen readers | Names and announcements are there, a real screen reader has not been used |
 
@@ -208,4 +235,4 @@ Built with [Electron](https://www.electronjs.org/), [xterm.js](https://xtermjs.o
 
 Purr is free software under the [GNU General Public License, version 3 or later](LICENSE).
 
-Purr is an independent project. It is not made or endorsed by Anthropic or OpenAI. Claude and Codex are names of their owners.
+Purr is an independent project. It is not made or endorsed by Anthropic, OpenAI, xAI or the makers of OpenCode. The names belong to their owners.
