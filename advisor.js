@@ -19,20 +19,45 @@ const PAID = /^(ANTHROPIC_.*|OPENAI_.*|CODEX_API_KEY)$/i;
 const cleanEnv = (base = process.env) => { const env = {}; for (const [k, v] of Object.entries(base)) if (!INHERITED.test(k) && !PAID.test(k) && v !== undefined) env[k] = v; return env; };
 
 /* ---------- The answer: schemas and strict checks ---------- */
-const LIMITS = { title: 80, why: 300, better: 6000, skillName: 90, name: 40, description: 300, body: 6000 };
+const LIMITS = { title: 80, why: 300, better: 6000, skillName: 90, name: 40, description: 300, body: 6000, partName: 60, partDoes: 220, partArea: 120, partTask: 800, reviewer: 220, reviewerTask: 500 };
 const ADVICE_SCHEMA = { type: 'object', additionalProperties: false, required: ['verdict', 'problem', 'title', 'why', 'better', 'skill', 'skillWhy'],
-  properties: { verdict: { type: 'string', enum: ['fine', 'improve'] }, problem: { type: 'integer', minimum: 0, maximum: 7 }, title: { type: 'string' }, why: { type: 'string' }, better: { type: 'string' }, skill: { type: 'string' }, skillWhy: { type: 'string' } } };
+  properties: { verdict: { type: 'string', enum: ['fine', 'improve'] }, problem: { type: 'integer', minimum: 0, maximum: 6 }, title: { type: 'string' }, why: { type: 'string' }, better: { type: 'string' }, skill: { type: 'string' }, skillWhy: { type: 'string' } } };
 const SKILL_SCHEMA = { type: 'object', additionalProperties: false, required: ['skill', 'skillWhy'], properties: { skill: { type: 'string' }, skillWhy: { type: 'string' } } };
+/* The same schemas with room for the workers. Only asked when the task is long enough to hold several jobs (tips.js). */
+const textFields = (...names) => ({ type: 'object', additionalProperties: false, required: names, properties: Object.fromEntries(names.map(n => [n, { type: 'string' }])) });
+const WORKER_PROPS = { parts: { type: 'array', items: textFields('name', 'does', 'area', 'task') }, reviewer: { type: 'string' }, reviewerTask: { type: 'string' } };
+const withWorkers = s => ({ ...s, required: [...s.required, ...Object.keys(WORKER_PROPS)], properties: { ...s.properties, ...WORKER_PROPS } });
 const DRAFT_SCHEMA = { type: 'object', additionalProperties: false, required: ['name', 'description', 'body'],
   properties: { name: { type: 'string' }, description: { type: 'string' }, body: { type: 'string' } } };
 const isPlain = o => o && typeof o === 'object' && !Array.isArray(o);
 const clean = (v, max, multiline = false) => typeof v === 'string' && v.length <= max && !(multiline ? /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/ : /[\u0000-\u001f\u007f]/).test(v) ? v.replace(/\r\n?/g, '\n').trim() : null;
 /* An empty text as a model sometimes writes it: only quotes, or a word for nothing */
 const orEmpty = v => typeof v === 'string' && /^\s*(?:["'`]+|none|null|-)\s*$/i.test(v) ? '' : v;
+/* "Split the task up, one after the other" is never said (wish of the user), also if the model says it under another number. Only the title is looked at: it names the advice. */
+const SPLIT_ADVICE = /\b(?:split|break|divide)\b[^.]{0,30}\b(?:tasks?|requests?|jobs?|topics?)\b|\b(?:tasks?|requests?|jobs?|topics?)\b[^.]{0,20}\b(?:split|separately)\b|\bone (?:\w+ )?(?:at a time|after (?:the other|another)|per request)\b|\b(?:teile?|trenne?|zerlege?)\b[^.]{0,30}(?:auftr[aä]g|aufgabe|anfrage|themen)|(?:auftr[aä]g|aufgabe|anfrage|themen)[^.]{0,25}(?:aufteil|auftrenn|trennen|zerlegen|einzeln)|der reihe nach|nacheinander/i;
+/* The workers of an answer: null rejects everything (wrong shape, too long, control characters), { workers: null } means no hint.
+   Parts that are not really separate (only one, more than four, the same or an enclosing area) give no hint either, whatever the model thinks. */
+const places = area => area.toLowerCase().replace(/\\/g, '/').split(/\s*[,;]\s*|\s+(?:und|and|sowie)\s+/).map(p => p.replace(/^(?:\.\/|["'`])+|["'`/]+$/g, '').trim()).filter(Boolean);
+const sharesPlace = (a, b) => places(a).some(x => places(b).some(y => x === y || x.startsWith(y + '/') || y.startsWith(x + '/')));
+function checkWorkers(d) {
+  if (!Array.isArray(d.parts)) return null; const parts = [], seen = new Set();
+  for (const p of d.parts) {
+    if (!isPlain(p) || Object.keys(p).sort().join() !== 'area,does,name,task') return null;
+    const c = { name: clean(p.name, LIMITS.partName), does: clean(p.does, LIMITS.partDoes), area: clean(p.area, LIMITS.partArea), task: clean(p.task, LIMITS.partTask, true) }; if (Object.values(c).includes(null)) return null; parts.push(c);
+  }
+  const reviewer = clean(orEmpty(d.reviewer), LIMITS.reviewer), reviewerTask = clean(orEmpty(d.reviewerTask), LIMITS.reviewerTask, true); if (reviewer === null || reviewerTask === null) return null;
+  const separate = parts.length >= 2 && parts.length <= 4 && parts.every((p, i) => p.name && p.does && p.task && places(p.area).length && !seen.has(p.name.toLowerCase()) && seen.add(p.name.toLowerCase()) && !parts.slice(0, i).some(q => sharesPlace(p.area, q.area)));
+  return { workers: separate ? { parts, reviewer: reviewer && reviewerTask ? reviewer : '', reviewerTask: reviewer && reviewerTask ? reviewerTask : '' } : null };
+}
+/* An answer that also holds the workers: both halves have to be right. The result then has `workers` (or null there). */
+function withWorkersChecked(check, d, skills) {
+  if (!isPlain(d)) return null; const { parts, reviewer, reviewerTask, ...rest } = d, w = checkWorkers({ parts, reviewer, reviewerTask }), a = w && check(rest, skills); return a ? { ...a, ...w } : null;
+}
 /* Checks an answer. Null means: reject everything. `skills` are the ones offered in the call, the only names allowed.
-   Returns { improve, problem, title, reason, improved, skill, skillReason } (reason = why, improved = better, skillReason = skillWhy). */
-function checkAdvice(d, skills = []) {
-  if (!isPlain(d) || Object.keys(d).sort().join() !== Object.keys(ADVICE_SCHEMA.properties).sort().join() || !['fine', 'improve'].includes(d.verdict) || !Number.isInteger(d.problem) || d.problem < 0 || d.problem > 7) return null;
+   Returns { improve, problem, title, reason, improved, skill, skillReason } (reason = why, improved = better, skillReason = skillWhy). workers: the call also asked for workers. */
+function checkAdvice(d, skills = [], workers = false) {
+  if (workers) return withWorkersChecked(checkAdvice, d, skills);
+  if (!isPlain(d) || Object.keys(d).sort().join() !== Object.keys(ADVICE_SCHEMA.properties).sort().join() || !['fine', 'improve'].includes(d.verdict) || !Number.isInteger(d.problem) || d.problem < 0 || d.problem > 6) return null;
   const improve = d.verdict === 'improve', skillId = orEmpty(d.skill);
   const title = clean(d.title, LIMITS.title), reason = clean(d.why, LIMITS.why), improved = clean(d.better, LIMITS.better, true), skill = clean(skillId, LIMITS.skillName), skillReason = skill === '' ? '' : clean(orEmpty(d.skillWhy), LIMITS.why);
   if ([title, reason, improved, skill, skillReason].includes(null)) return null;
@@ -40,10 +65,11 @@ function checkAdvice(d, skills = []) {
   if (skill && !skillReason) return null;
   if (!improve) return { improve, problem: 0, title: '', reason: '', improved: '', skill, skillReason }; /* "fine" counts, whatever else was filled in */
   if (d.problem < 1 || !title || !reason || !improved) return null;
+  if (SPLIT_ADVICE.test(title)) return { improve: false, problem: 0, title: '', reason: '', improved: '', skill, skillReason };
   return { improve, problem: d.problem, title, reason, improved, skill, skillReason };
 }
 /* The answer that only names a skill: the same checks, the wording counts as fine */
-const checkSkill = (d, skills = []) => isPlain(d) && Object.keys(d).sort().join() === 'skill,skillWhy' ? checkAdvice({ verdict: 'fine', problem: 0, title: '', why: '', better: '', ...d }, skills) : null;
+const checkSkill = (d, skills = [], workers = false) => workers ? withWorkersChecked(checkSkill, d, skills) : isPlain(d) && Object.keys(d).sort().join() === 'skill,skillWhy' ? checkAdvice({ verdict: 'fine', problem: 0, title: '', why: '', better: '', ...d }, skills) : null;
 function checkDraft(d) {
   if (!isPlain(d) || Object.keys(d).sort().join() !== 'body,description,name') return null;
   const name = clean(d.name, LIMITS.name), description = clean(d.description, LIMITS.description), body = clean(d.body, LIMITS.body, true);
@@ -58,8 +84,8 @@ const markOf = s => s.source !== 'library' ? 'installed' : s.official ? 'officia
 const material = (task, skills, earlier, boundary) => [earlier.length ? fence('EARLIER', boundary, earlier.map(t => '- ' + t).join('\n')) : '', fence('REQUEST', boundary, task),
   skills.length ? fence('SKILLS', boundary, skills.map(s => `- ${s.id} [${markOf(s)}]: ${s.description || '(no description)'}`).join('\n')) : ''].filter(Boolean).join('\n\n') + '\n';
 /* earlier: the requests before this one in the same session, so that a short follow-up is understood */
-const adviceRequest = (task, skills = [], boundary = crypto.randomBytes(8).toString('hex'), language = 'en', earlier = []) => `${adviceRules(skills.length > 0, language, earlier.length > 0)}\n\n${material(task, skills, earlier, boundary)}`;
-const skillRequest = (task, skills, boundary = crypto.randomBytes(8).toString('hex'), language = 'en', earlier = []) => `${skillRules(language, earlier.length > 0)}\n\n${material(task, skills, earlier, boundary)}`;
+const adviceRequest = (task, skills = [], boundary = crypto.randomBytes(8).toString('hex'), language = 'en', earlier = [], workers = false) => `${adviceRules(skills.length > 0, language, earlier.length > 0, workers)}\n\n${material(task, skills, earlier, boundary)}`;
+const skillRequest = (task, skills, boundary = crypto.randomBytes(8).toString('hex'), language = 'en', earlier = [], workers = false) => `${skillRules(language, earlier.length > 0, workers)}\n\n${material(task, skills, earlier, boundary)}`;
 function draftRequest(tasks, boundary = crypto.randomBytes(8).toString('hex')) {
   const rules = draftRules();
   return `${rules}\n\n${tasks.map((t, i) => fence('INSTRUCTION' + (i + 1), boundary, t)).join('\n\n')}\n`;
@@ -169,4 +195,12 @@ class Advisor {
   cancel(now = false) { const job = this.job; if (!job) return; job.end({ ok: false, error: 'cancelled' }); this.kill(job.child, now); }
 }
 
-module.exports = { Advisor, fence, ADVICE_SCHEMA, SKILL_SCHEMA, DRAFT_SCHEMA, LIMITS, checkAdvice, checkSkill, checkDraft, adviceRequest, skillRequest, draftRequest, cleanEnv, INHERITED, PAID, findProgram, resolveShim, launcher, claudeArgs, codexArgs, parseClaude, parseCodex, classify, TIMEOUT_MS };
+/* What the user can copy for the workers: a fixed frame in English around the checked parts, so that the limits are in it whatever the model wrote. Nothing in the app sends it. */
+function workersText({ parts, reviewerTask }) {
+  return [`Split this job across ${parts.length} subagents that work at the same time, one for each part below. Hand out only what is still open. If two parts depend on each other or need the same files after all, do them yourself in one go instead. Use a smaller model where a part allows it.`,
+    ...parts.map((p, i) => `Worker ${i + 1}\nTask: ${p.task}\nChanges only: ${p.area}`),
+    ...(reviewerTask ? [`When they are done, start one more subagent as a reviewer. It gets only the result and these criteria, and really runs the check:\n${reviewerTask}`] : []),
+    'At the end put the results together and tell me briefly what each worker changed.'].join('\n\n');
+}
+
+module.exports = { Advisor, fence, ADVICE_SCHEMA, SKILL_SCHEMA, withWorkers, workersText, DRAFT_SCHEMA, LIMITS, checkAdvice, checkSkill, checkDraft, adviceRequest, skillRequest, draftRequest, cleanEnv, INHERITED, PAID, findProgram, resolveShim, launcher, claudeArgs, codexArgs, parseClaude, parseCodex, classify, TIMEOUT_MS };

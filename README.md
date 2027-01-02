@@ -53,7 +53,7 @@ When you open a window you choose how much the agent may do, and the window says
 
 ### An observer that keeps out of the way
 
-The observer is a small panel with a pixel animal in it. It tells you in one sentence what is going on, and if you switch the tips on, it reads the tasks you write and suggests a skill that fits: one you already have, or one from the official directories of Anthropic and OpenAI. Purr shows the command, you decide whether to install it. A better wording comes when you ask for it, or after you had to correct several times.
+The observer is a small panel with a pixel animal in it. It tells you in one sentence what is going on, and if you switch the tips on, it reads the tasks you write and suggests a skill that fits: one you already have, or one from the official directories of Anthropic and OpenAI. Purr shows the command, you decide whether to install it. If a task holds several big jobs that do not depend on each other, it says which worker could do what, with a text to copy. A better wording comes when you ask for it, or after you had to correct several times.
 
 ![The observer panel next to the terminals: Sumi says one window is waiting, below it a tip with a better task and a skill that fits](docs/images/observer.png)
 

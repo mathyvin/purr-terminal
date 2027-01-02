@@ -67,21 +67,24 @@ function tipsStatus() {
   return parts;
 }
 function tipItem(t) {
-  const f = panes[t.paneId], title = t.title || tx(`tip.${t.kind}.title`, { name: t.skill?.id, ...t.params }), sentence = t.sentence || tx(`tip.${t.kind}.sentence`, t.params || {}), open = tipsOpen.has(t.id), library = t.kind === 'library', foldable = t.kind !== 'skill' && !library && (t.kind !== 'newskill' || t.draft === 'done'), id = esc(t.id);
-  const button = (act, text, extra = '') => `<button class="btn quiet" data-tips="${act}" data-tip-id="${id}" data-fk="${act}:${id}" ${extra}>${text}</button>`;
-  const actions = library || t.kind === 'skill' ? `${button(library ? 'copy' : 'copy-call', tx(library ? 'tips.copyInstall' : 'tips.copyCall'))}${button('mute', tx('tips.mute'))}`
-    : t.kind === 'newskill' ? (t.draft === 'done' ? button('copy', tx('tips.copy')) : t.draft === 'running' ? button('draft', tx('tips.drafting'), 'disabled') : button('draft', tx(t.draft === 'failed' ? 'tips.draftRetry' : 'tips.draft')))
-    : button('copy', tx('tips.copy'));
-  const body = (foldable ? open : true) ? `<div class="advice-body">${library ? `<p class="advice-meta">${esc(tx('tip.library.maker', { maker: t.skill.maker }))}</p><pre class="advice-text">${esc(t.text)}</pre><p class="advice-meta">${esc(tx('tip.library.how.' + (t.skill.program === 'codex' ? 'codex' : 'claude'), { name: t.skill.id }))}</p>` : ''}${foldable ? `<pre class="advice-text">${esc(t.text)}</pre>${t.kind === 'prompt' && /\[[^\]\n]{2,80}\]/.test(t.text) ? `<p class="advice-meta">${esc(tx('tips.brackets'))}</p>` : ''}` : t.kind === 'newskill' && t.draft === 'failed' ? `<p class="advice-meta">${esc(tx('tips.draftFailed'))}</p>` : ''}<div class="advice-actions">${actions}${button('dismiss', tx('tips.dismiss'))}</div></div>` : '';
-  return `<li class="advice-item${t.read ? '' : ' unread'}${t.stale ? ' stale' : ''}"><button class="where" data-goto="${esc(t.paneId)}">${pixelIcon(t.paneId)}<span>${esc(f.name)}</span>${t.stale ? `<em>${esc(tx('tips.older'))}</em>` : ''}</button>
+  const f = panes[t.paneId], title = t.title || tx(`tip.${t.kind}.title`, { name: t.skill?.id, ...t.params }), sentence = t.sentence || tx(`tip.${t.kind}.sentence`, t.params || {}), open = tipsOpen.has(t.id), library = t.kind === 'library', workers = t.kind === 'workers' && t.workers, foldable = t.kind !== 'skill' && !library && (t.kind !== 'newskill' || t.draft === 'done'), id = esc(t.id);
+  /* The first button of a tip is the thing to do and looks like one, the others stay quiet */
+  const button = (act, text, extra = '', main = false) => `<button class="btn ${main ? 'act' : 'quiet'}" data-tips="${act}" data-tip-id="${id}" data-fk="${act}:${id}" ${extra}>${text}</button>`;
+  const actions = library || t.kind === 'skill' ? `${button(library ? 'copy' : 'copy-call', tx(library ? 'tips.copyInstall' : 'tips.copyCall'), '', true)}${button('mute', tx('tips.mute'))}`
+    : t.kind === 'newskill' ? (t.draft === 'done' ? button('copy', tx('tips.copy'), '', true) : t.draft === 'running' ? button('draft', tx('tips.drafting'), 'disabled', true) : button('draft', tx(t.draft === 'failed' ? 'tips.draftRetry' : 'tips.draft'), '', true))
+    : button('copy', tx(workers ? 'tips.copyWorkers' : 'tips.copy'), '', true);
+  /* Who does what: always in sight, only the text to copy is folded away */
+  const team = workers ? `<ol class="advice-team">${workers.parts.map((p, i) => `<li><p class="advice-role">${esc(tx('diag.role.worker'))} ${i + 1}: ${esc(p.name)}</p><p>${esc(p.does)}</p><p class="advice-meta">${esc(tx('tip.workers.area', { area: p.area }))}</p></li>`).join('')}${workers.reviewer ? `<li><p class="advice-role">${esc(tx('diag.role.reviewer'))}</p><p>${esc(workers.reviewer)}</p></li>` : ''}</ol><p class="advice-meta">${workers.reviewer ? '' : esc(tx('tip.workers.noReviewer')) + ' '}${esc(tx('diag.split.cost'))}</p>` : '';
+  const body = `<div class="advice-body">${team}${library ? `<p class="advice-meta">${esc(tx('tip.library.maker', { maker: t.skill.maker }))}</p><pre class="advice-text">${esc(t.text)}</pre><p class="advice-meta">${esc(tx('tip.library.how.' + (t.skill.program === 'codex' ? 'codex' : 'claude'), { name: t.skill.id }))}</p>` : ''}${foldable && open ? `<pre class="advice-text">${esc(t.text)}</pre>${t.kind === 'prompt' && /\[[^\]\n]{2,80}\]/.test(t.text) ? `<p class="advice-meta">${esc(tx('tips.brackets'))}</p>` : ''}` : t.kind === 'newskill' && t.draft === 'failed' ? `<p class="advice-meta">${esc(tx('tips.draftFailed'))}</p>` : ''}<div class="advice-actions">${actions}${button('dismiss', tx('tips.dismiss'))}</div></div>`;
+  return `<li class="advice-item${t.stale ? ' stale' : ''}"><button class="where" data-goto="${esc(t.paneId)}">${pixelIcon(t.paneId)}<span>${esc(f.name)}</span>${t.stale ? `<em>${esc(tx('tips.older'))}</em>` : ''}</button>
     <button class="advice-title" data-tips="open" data-tip-id="${id}" data-fk="open:${id}" ${foldable ? `aria-expanded="${open}"` : ''}><span>${esc(title)}</span>${foldable ? ic('chevron-down', 'sm') : ''}</button><p class="advice-sentence">${esc(sentence)}</p>${body}</li>`;
 }
 function tipsSectionHtml() {
   const on = tipsOn(), check = `<button class="check-row" role="checkbox" aria-checked="${on}" data-tips="toggle" data-fk="toggle"><i class="check-box">${on ? ic('check', 'sm') : ''}</i><span>${esc(tx('tips.name'))}</span></button>`;
   if (!on) return `<section class="advice">${check}</section>`;
   const l = tipsList().sort((a, b) => a.stale - b.stale || b.at - a.at), state = tipsStatus().map(esc).join(' · '), busy = tipsData.busy;
-  return `<section class="advice">${check}<p class="advice-meta num">${state}</p>${l.length ? `<ol class="advice-list">${l.map(tipItem).join('')}</ol>` : `<p class="advice-meta">${esc(tx('tips.none'))}</p>`}
-    <div class="advice-foot"><button class="btn" data-tips="analyze" data-fk="analyze" ${busy || !active ? 'disabled' : ''}>${esc(tx(busy ? 'tips.analyzing' : 'tips.analyze'))}</button></div></section>`;
+  return `<section class="advice">${check}<p class="advice-meta num">${state}</p>
+    <div class="advice-foot"><button class="btn" data-tips="analyze" data-fk="analyze" ${busy || !active ? 'disabled' : ''}>${esc(tx(busy ? 'tips.analyzing' : 'tips.analyze'))}</button></div>${l.length ? `<ol class="advice-list">${l.map(tipItem).join('')}</ol>` : `<p class="advice-meta">${esc(tx('tips.none'))}</p>`}</section>`;
 }
 /* Rendering the observer anew would lose the focus: remember which button had it */
 const tipsFocusKey = () => document.activeElement?.closest?.('#observer [data-fk]')?.dataset.fk || null;
