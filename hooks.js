@@ -9,6 +9,7 @@ const { findStatusLine, gitBash } = require('./statusline');
 const { sessionId, realMode } = require('./resume');
 const { openCodeConfig } = require('./opencode');
 const { firstState, isProgram } = require('./ui/programs.js');
+const { GROK_EVENTS } = require('./grok');
 const { BEHAVIOR, programNamed } = require('./programs');
 const { cleanAnswer } = require('./teamwork');
 const { Watch } = require('./watch');
@@ -46,7 +47,7 @@ function transition(prev, event, data = {}, now = Date.now()) {
     case 'PermissionRequest': { /* identical parallel requests count separately, a provisional entry from Notification is replaced */
       const v = f.pending.findIndex(o => o.provisional); if (v >= 0) f.pending.splice(v, 1);
       f.pending.push({ k: requestKey(data), agent }); setState('waiting'); break; }
-    case 'Notification': if (NOTIFY_CALLS.has(data.notification_type)) { if (!f.pending.length) f.pending.push({ k: 'n:' + data.notification_type, agent: '', provisional: true }); setState('waiting'); } break;
+    case 'Notification': if (NOTIFY_CALLS.has(data.notification_type)) { if (!f.pending.length || data.each) f.pending.push({ k: 'n:' + data.notification_type + (data.each || ''), agent: '', provisional: true }); setState('waiting'); } break;
     case 'Stop': settle('done'); break;
     case 'StopFailure': settle(data.error === 'rate_limit' ? 'limit' : 'error'); break; /* usage limit reached, ends with the next UserPromptSubmit */
     case 'Interrupt': settle('ready'); break;
@@ -62,6 +63,8 @@ function transition(prev, event, data = {}, now = Date.now()) {
   if (f.state === 'unknown') setState('ready'); /* any report proves that the hooks arrive */
   return f;
 }
+/* Approvals that come only as notifications do not say for which tool. Each belongs to a tool that has begun and not ended, so there are never more open ones than running tools. */
+function settleNotices(f, running) { if (f.pending.length <= running) return; f.pending.splice(0, f.pending.length - running); if (!f.pending.length && f.state === 'waiting') { f.state = 'working'; f.since = Date.now(); } }
 /* Checks the status line report. Nothing of it is passed on unchecked, nonsense becomes null. */
 const intIn = (v, a, b) => typeof v === 'number' && Number.isFinite(v) && Number.isInteger(v) && v >= a && v <= b ? v : null;
 const percent = v => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 100 ? v : null;
@@ -109,7 +112,7 @@ class HookServer {
     this.states = new Map(); this.tokens = new Map(); this.kinds = new Map(); this.port = 0;
     this.osc = new Map(); this.values = new Map(); this.extras = new Map(); /* per pane: cache, usage and session age for the diagnosis (not shown by the interface) */ this.limits = {}; this.onEvent = null; this.onValues = null; this.onLimits = null; this.limitsSentAt = 0; /* display data from the status line */
     this.control = null; /* the window control, set by the main process */ this.onSession = null; /* a window reported a session id (only a UUID gets here) */ this.nameOf = new Map(); this.onSessionName = null; /* per pane: the session name of the status line, handed on when it changes */ this.endedSessions = new Map(); this.sessionOf = new Map(); /* per pane: sessions that are over, and the one reported last */
-    this.onProgram = null; this.program = new Map(); this.watch = new Watch(); this.plugin = ''; /* per pane: what is known about the program in it (see present); folder of the OpenCode plugin, empty if OpenCode is missing or too old */
+    this.onProgram = null; this.program = new Map(); this.watch = new Watch(); this.notices = 0; this.grokPlugin = ''; /* folder with the hooks for Grok */ this.plugin = ''; /* per pane: what is known about the program in it (see present); folder of the OpenCode plugin, empty if OpenCode is missing or too old */
     fs.mkdirSync(folder, { recursive: true });
     this.server = http.createServer((q, a) => { try { this.handle(q, a); } catch { try { a.headersSent || (a.writeHead(500, { 'Content-Length': 0 }), a.end()); } catch {} } });
     this.server.requestTimeout = 5000; this.server.headersTimeout = 5000;
@@ -206,8 +209,8 @@ class HookServer {
   stateOf(id) { return this.states.get(id); }
   extrasOf(id) { return this.extras.get(id) || null; }
   /* The user answered with Enter, a digit or Esc: the oldest pending approval counts as answered. Later hooks correct this. */
-  answer(id) {
-    const prev = this.states.get(id); if (!prev || !prev.pending.length) return;
+  answer(id, key = '\r') {
+    const prev = this.states.get(id); if (!prev || !prev.pending.length || key === '\x1b' && BEHAVIOR[this.runningIn(id)]?.escNoAnswer) return;
     const next = { ...prev, pending: prev.pending.slice(1) }; if (!next.pending.length && next.state === 'waiting') { next.state = 'working'; next.since = Date.now(); }
     this.states.set(id, next); this.onChange(id, next, { event: 'Answer', calling: false });
   }
@@ -228,14 +231,14 @@ class HookServer {
   }
   handle(q, a) {
     const reply = code => { if (!a.headersSent) { a.writeHead(code, { 'Content-Length': 0, Connection: 'close' }); a.end(); } };
-    const c = this.control ? /^\/m\/(w\d{1,6})$/.exec(q.url || '') : null, m = c || /^\/h\/(w\d{1,6})\/([A-Za-z]{3,30})$/.exec(q.url || '');
+    const c = this.control ? /^\/m\/(w\d{1,6})$/.exec(q.url || '') : null, m = c || /^\/h\/(w\d{1,6})\/([A-Za-z]{3,30})(?:\?t=([0-9a-f]{48}))?$/.exec(q.url || ''); /* ?t=: only Grok, its hooks carry no header */
     if (q.method !== 'POST') { q.resume(); return reply(405); }
-    const expected = m && this.tokens.get(m[1]), given = Buffer.from(String(q.headers['x-terminal-token'] || ''));
+    const expected = m && this.tokens.get(m[1]), given = Buffer.from(String(q.headers['x-terminal-token'] || (!c && m?.[3]) || ''));
     if (!expected || given.length !== expected.length || !crypto.timingSafeEqual(given, Buffer.from(expected))) { q.resume(); return reply(403); }
-    const said = q.headers['x-terminal-program'], program = isProgram(said) ? said : '';
+    const said = q.headers['x-terminal-program'], program = !c && m[3] && !q.headers['x-terminal-token'] ? 'grok' : isProgram(said) ? said : '';
     if (c) return this.receiveControl(c[1], q, a, expected);
     if (m[2] === 'StatusLine' && this.states.has(m[1])) return this.receiveStatus(m[1], q, reply, expected);
-    if (!this.states.has(m[1]) || !ACCEPTED.includes(m[2])) { q.resume(); return reply(404); }
+    if (!this.states.has(m[1]) || !(ACCEPTED.includes(m[2]) || program === 'grok' && GROK_EVENTS.includes(m[2]))) { q.resume(); return reply(404); }
     let total = 0; const parts = [];
     q.on('data', d => { total += d.length; if (total <= MAX_BODY) parts.push(d); });
     q.on('error', () => reply(400));
@@ -245,6 +248,7 @@ class HookServer {
         /* The event is already in the path, a body that is too large or broken does not change that */
         let data = {}; if (total <= MAX_BODY) { try { data = JSON.parse(Buffer.concat(parts).toString('utf8')) || {}; } catch {} }
         if (typeof data !== 'object' || Array.isArray(data)) data = {}; if (!this.claims(m[1], program)) return reply(200);
+        if (BEHAVIOR[program]?.adapt) { const r = BEHAVIOR[program].adapt(m[2], data); if (!r) return reply(200); m[2] = r.event; data = r.data; } if (program && !this.program.get(m[1])?.running && m[2] !== 'SessionEnd') this.setRunning(m[1], program); /* not every program connects to the window control */
         /* Report the state first, then answer: this way the interface already knows when the answer gets back */
         const prev = this.states.get(m[1]), sid = isText(data.session_id) ? data.session_id : null;
         if (sid && (m[2] === 'SessionStart' || m[2] === 'UserPromptSubmit')) this.endedSessions.get(m[1])?.delete(sid); /* an ended session that was continued in the same window counts again */
@@ -252,7 +256,9 @@ class HookServer {
         else if (sid && !this.endedSessions.get(m[1])?.has(sid)) { this.sessionOf.set(m[1], sid); this.noteSession(m[1], sid, program); } /* every event names the current session */
         if (prev) {
           this.watch.note(m[1], m[2], data, prev.state === 'working' || prev.state === 'waiting'); this.noteProgram(m[1], m[2], data); this.reportModel(m[1], data);
-          const next = transition(prev, m[2], data), calling = callsUser(m[2], data), mode = realMode(data.permission_mode); if (m[2] === 'SessionEnd') next.mode = null; else if (mode) next.mode = mode; this.states.set(m[1], next); if (m[2] === 'SessionEnd') { this.markSessionEnded(m[1], data); this.clearValues(m[1]); this.sessionOf.delete(m[1]); } this.onEvent?.(m[1], m[2], data);
+          const notices = BEHAVIOR[program]?.notices; if (notices) data.each = ++this.notices;
+          const next = transition(prev, m[2], data); if (notices && /^PostToolUse/.test(m[2])) settleNotices(next, this.watch.of(m[1])?.running.size || 0);
+          const calling = callsUser(m[2], data), mode = realMode(data.permission_mode); if (m[2] === 'SessionEnd') next.mode = null; else if (mode) next.mode = mode; this.states.set(m[1], next); if (m[2] === 'SessionEnd') { this.markSessionEnded(m[1], data); this.clearValues(m[1]); this.sessionOf.delete(m[1]); } this.onEvent?.(m[1], m[2], data);
           if (calling || next.state !== prev.state || next.agents.length !== prev.agents.length || next.pending.length !== prev.pending.length || next.mode !== prev.mode) this.onChange(m[1], next, { event: m[2], calling });
         }
       } catch {}

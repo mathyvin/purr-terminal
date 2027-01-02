@@ -48,7 +48,7 @@ class Sessions {
     if (!byUser && !TERMINAL_REPLY.test(d)) byUser = true; /* only what looks like a complete reply counts as one */
     if (e.guard && now - e.lastAttempt < GUARD_MS) { if (!byUser) { e.pty.write(d); return true; } if (d !== STASH) e.lastAttempt = now; this.hint(id, e, true); return false; }
     if (e.guard) this.setGuard(id, e, false);
-    if (byUser) { e.lastInput = now; if (d.includes('\r')) e.lastEnter = now; this.noteDraft(e, d); if (/^(\r|[1-9]|\x1b)$/.test(d)) this.onAnswer?.(id); }
+    if (byUser) { e.lastInput = now; if (d.includes('\r')) e.lastEnter = now; this.noteDraft(e, d); if (/^(\r|[1-9]|\x1b)$/.test(d)) this.onAnswer?.(id, d); }
     e.pty.write(d); return true;
   }
   /* Roughly how much the user has typed and not sent. Too much is harmless (a task is refused), too little would send the user's half sentence along. */
@@ -73,7 +73,7 @@ class Sessions {
     const env = {}, control = hooks.controlArgs?.(id) || { claude: '', codex: '' }; /* one more argument for claude and codex, empty if the window control is off */
     for (const [k, v] of Object.entries(process.env)) if (!INHERITED.test(k) && v !== undefined) env[k] = v;
     const content = hooks.openCodeContent?.(id, process.env.OPENCODE_CONFIG_CONTENT || '');
-    return Object.assign(env, updateSwitch(process.env), { TERMINAL_OPENCODE_CONFIG: content || '',
+    return Object.assign(env, updateSwitch(process.env), { TERMINAL_OPENCODE_CONFIG: content || '', TERMINAL_GROK_PLUGIN: hooks.grokPlugin || '',
       TERM: 'xterm-256color', COLORTERM: 'truecolor', TERM_PROGRAM: 'purr', TERM_PROGRAM_VERSION: require('./package.json').version,
       TERMINAL_PANE: id, TERMINAL_OSC: hooks.oscOf(id), TERMINAL_HOOK_TOKEN: hooks.tokenOf(id), TERMINAL_HOOK_URL: `${hooks.base}/h/${id}/`, TERMINAL_SETTINGS: settings || '', TERMINAL_CONTROL_CLAUDE: control.claude, TERMINAL_CONTROL_CODEX: control.codex, TERMINAL_HOOK_BIN: this.hookBin, TERMINAL_HOOK_APP: process.execPath, TERMINAL_HOOK_SCRIPT: path.join(__dirname, 'codex-hook.js')
     });

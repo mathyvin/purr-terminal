@@ -24,6 +24,7 @@ const { Diagnosis, IDS: DIAGNOSIS_IDS } = require('./diagnosis');
 const { PictureMaker, checkStored: checkOwnPictures } = require('./pictures');
 const { Rules } = require('./rules');
 const { WINDOW_KINDS, isProgram } = require('./ui/programs.js');
+const { writeGrokPlugin } = require('./grok');
 const { SessionMemory, launchArgs, sessionExists, trueKind } = require('./resume');
 const Setup = require('./setup');
 const { Control, Refused } = require('./control');
@@ -339,7 +340,7 @@ else {
     /* Tips: the stand-ins for the programs, the skill folder and the timings can only be changed by switches for test runs */
     const testOptions = (() => { try { const o = JSON.parse(process.env.TERMINAL_TEST_TIPS_OPTIONS || '{}'); return Object.fromEntries(Object.entries(o).filter(([, v]) => Number.isFinite(v))); } catch { return {}; } })();
     const skillHome = process.env.TERMINAL_TEST_SKILLS_HOME || os.homedir();
-    advisor = new Advisor({ folder: path.join(ud, 'tips-run'), overrides: Object.fromEntries([['claude', process.env.TERMINAL_TEST_CLAUDE], ['codex', process.env.TERMINAL_TEST_CODEX], ['opencode', process.env.TERMINAL_TEST_OPENCODE || (process.env.TERMINAL_TEST_QUIET === '1' ? 'none' : '')]].filter(([, v]) => v).map(([k, v]) => [k, v === 'none' ? false : v])) });
+    advisor = new Advisor({ folder: path.join(ud, 'tips-run'), overrides: Object.fromEntries([['claude', process.env.TERMINAL_TEST_CLAUDE], ['codex', process.env.TERMINAL_TEST_CODEX], ['opencode', process.env.TERMINAL_TEST_OPENCODE || (process.env.TERMINAL_TEST_QUIET === '1' ? 'none' : '')], ['grok', process.env.TERMINAL_TEST_GROK || (process.env.TERMINAL_TEST_QUIET === '1' ? 'none' : '')]].filter(([, v]) => v).map(([k, v]) => [k, v === 'none' ? false : v])) });
     const accountLimit = () => { const now = Date.now(), l = ['fiveHour', 'week'].map(k => hooks?.limits[k]).filter(x => x && x.resets * 1000 > now).map(x => x.pct); return l.length ? Math.max(...l) : null; };
     tips = new Tips({
       language: uiLanguage, userName: (() => { try { return os.userInfo().username; } catch { return ''; } })(), options: testOptions,
@@ -372,7 +373,7 @@ else {
     hooks.onSessionName = (id, name) => topicChanged(id, topics.sessionName(id, name, topicContext(id)));
     hooks.onValues = (id, w) => { send('values', id, w); tips.values(id, w); topicChanged(id, w ? topics.refresh(id, topicContext(id)) : topics.end(id)); };
     /* Recount after tool runs and answers, bundled: several events in quick succession give one query */
-    hooks.onEvent = (id, e, data) => { const task = typeof data.prompt === 'string' && HEAD.test(data.prompt); /* from another window, not written by the user: no tips about it */ tips.hook(id, e, task ? { ...data, prompt: '' } : data); if (e === 'UserPromptSubmit') topicChanged(id, topics.prompt(id, task ? data.prompt.replace(HEAD, '').replace(/\s*<\/pasted_content[^>]*>\s*$/, '') : data.prompt, topicContext(id), (() => { try { return os.userInfo().username; } catch { return ''; } })())); if (e === 'SessionEnd') topicChanged(id, topics.end(id)); if (e !== 'PostToolUse' && e !== 'Stop') return; clearTimeout(changeTimers.get(id)); changeTimers.set(id, setTimeout(async () => { changeTimers.delete(id); const o = folderOf.get(id), n = seqOf(id); if (!o) return; const r = await changes.get(o); if (!quitting && seqOf(id) === n) send('changes', id, changes.summary(r)); }, 500)); };
+    hooks.onEvent = (id, e, data) => { const task = typeof data.prompt === 'string' && HEAD.test(data.prompt); /* from another window, not written by the user: no tips about it, and none for a program the tips do not know */ tips.hook(id, e, task || hooks.runningIn(id) === 'grok' ? { ...data, prompt: '' } : data); if (e === 'UserPromptSubmit') topicChanged(id, topics.prompt(id, task ? data.prompt.replace(HEAD, '').replace(/\s*<\/pasted_content[^>]*>\s*$/, '') : data.prompt, topicContext(id), (() => { try { return os.userInfo().username; } catch { return ''; } })())); if (e === 'SessionEnd') topicChanged(id, topics.end(id)); if (e !== 'PostToolUse' && e !== 'Stop') return; clearTimeout(changeTimers.get(id)); changeTimers.set(id, setTimeout(async () => { changeTimers.delete(id); const o = folderOf.get(id), n = seqOf(id); if (!o) return; const r = await changes.get(o); if (!quitting && seqOf(id) === n) send('changes', id, changes.summary(r)); }, 500)); };
     hooks.onLimits = l => { send('limits', l); if (tips.enabled) tips.emit(); try { writeJson(limitsFile(), l); } catch {} };
     control = hooks.control = new Control({
       send: (n, op, args) => { if (op === 'focus' && isId(args.window)) sessions.approval(args.window); /* a short quiet period: a key on its way must not land in an approval there */ send('agent', n, op, args); },
@@ -380,9 +381,10 @@ else {
     });
     team = control.team = new Teamwork({ hooks, sessions: () => sessions, ui: (op, args, ms) => control.ui(op, args, ms), fail: code => new Refused(code), on: () => control.enabled, folderOf: id => folderOf.get(id) || '', times: (() => { try { return JSON.parse(process.env.TERMINAL_TEST_TEAM || '{}'); } catch { return {}; } })() /* shorter times, test runs only */ });
     openReady = openCodeWorks(advisor.fileFor('opencode')).then(ok => { if (ok) hooks.plugin = writePlugin(path.join(ud, 'shell')); return ok; }).catch(e => { logError('OpenCode', e); return false; });
+    try { hooks.grokPlugin = writeGrokPlugin(path.join(ud, 'shell')); } catch (e) { logError('Grok', e); }
     await hooks.start();
     sessions = new Sessions(path.join(ud, 'shell'), send, (id, code) => { hooks.remove(id); forget(id); send('ended', id, code); }); sessions.onProblem = e => logError('Hook launcher', e);
-    sessions.onAnswer = id => hooks.answer(id);
+    sessions.onAnswer = (id, key) => hooks.answer(id, key);
     registerBridge(); createWindow();
     if (process.env.TERMINAL_TEST_THROW === '1') setTimeout(() => { throw new Error('deliberately thrown error (test runs only)'); }, 1500); /* switch for test runs only: proves that error.log and the check for it work */
   });

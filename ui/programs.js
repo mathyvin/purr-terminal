@@ -8,7 +8,9 @@ const PROGRAMS = {
   claude: { always: true, first: 'ready', close: 'pane.close.claude', modes: { normal: [], edits: ['--permission-mode', 'acceptEdits'], auto: ['--permission-mode', 'auto'], free: ['--permission-mode', 'bypassPermissions'] } },
   /* checked against `codex --help`: no step that means "edits allowed" and none that is safe to offer for "free" (its only switch for that also turns the sandbox off). --approve-for-me: approvals go through an automatic review in the workspace-write sandbox. */
   codex: { first: 'unknown', close: 'codex.close', hint: 'codex.hint.hooks', modes: { normal: [], auto: ['--approve-for-me'] } },
-  opencode: { first: 'unknown', close: 'opencode.close', modes: null }
+  opencode: { first: 'unknown', close: 'opencode.close', modes: null },
+  /* checked against `grok --help` */
+  grok: { first: 'unknown', close: 'grok.close', modes: { normal: [], edits: ['--permission-mode', 'acceptEdits'], auto: ['--permission-mode', 'auto'], free: ['--permission-mode', 'bypassPermissions'] } }
 };
 const PROGRAM_IDS = Object.keys(PROGRAMS), isProgram = k => typeof k === 'string' && Object.hasOwn(PROGRAMS, k), WINDOW_KINDS = [...PROGRAM_IDS, 'terminal'];
 const firstState = kind => isProgram(kind) ? PROGRAMS[kind].first : 'ready';

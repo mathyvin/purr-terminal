@@ -6,6 +6,7 @@ const path = require('node:path');
 const { PROGRAM_IDS, isProgram } = require('./ui/programs.js');
 const { configArgs, PLAIN_COMMANDS } = require('./codex-hook');
 const { OPENCODE_COMMANDS } = require('./opencode');
+const { GROK_COMMANDS, fromGrok } = require('./grok');
 
 /* ---------- Starting: a shell function per program with the same name ---------- */
 /* The function claude calls the real executable with our settings file. That way a claude typed by hand reports too. `claude auth ...` (the sign-in of the setup) goes through as typed, without the settings file. */
@@ -21,6 +22,9 @@ const PS_OPEN = run => `$o = $env:OPENCODE_CONFIG_CONTENT; if ($env:TERMINAL_OPE
 const PS_OPENCODE = `function opencode { __tReport; $c = Get-Command opencode -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1; if (-not $c) { Write-Host '@@NOT_FOUND_opencode@@'; return }; if ($args.Count -gt 0 -and @(${OPENCODE_COMMANDS.map(x => `'${x}'`).join(',')}) -contains [string]$args[0]) { & $c.Source @args; return }; $s = @(if (-not ($args -contains '--standalone' -or $args -match '^--server')) { '--standalone' }); ${PS_OPEN('& $c.Source @s @args')} }; function __tOpenScript { __tReport; $f = $env:TERMINAL_OPENCODE_SCRIPT; ${PS_OPEN("if ($f -match '\\.ps1$') { & powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File $f } else { & $f }")} }`;
 const SH_OPENCODE = `opencode() { __t_report; case "$1" in ${OPENCODE_COMMANDS.join('|')}) command opencode "$@";; *) case " $* " in *" --standalone "*|*" --server"*) ;; *) set -- --standalone "$@";; esac; if [ -n "$TERMINAL_OPENCODE_CONFIG" ]; then OPENCODE_CONFIG_CONTENT="$TERMINAL_OPENCODE_CONFIG" command opencode "$@"; else command opencode "$@"; fi;; esac; }
 __t_open_script() { __t_report; if [ -n "$TERMINAL_OPENCODE_CONFIG" ]; then OPENCODE_CONFIG_CONTENT="$TERMINAL_OPENCODE_CONFIG" sh "$TERMINAL_OPENCODE_SCRIPT"; else sh "$TERMINAL_OPENCODE_SCRIPT"; fi; }`;
+/* grok gets the folder with our hooks (grok.js). Subcommands stay as typed. */
+const PS_GROK = `function grok { __tReport; $c = Get-Command grok -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1; if (-not $c) { Write-Host '@@NOT_FOUND_grok@@'; return }; if (-not $env:TERMINAL_GROK_PLUGIN -or ($args.Count -gt 0 -and @(${GROK_COMMANDS.map(x => `'${x}'`).join(',')}) -contains [string]$args[0])) { & $c.Source @args; return }; & $c.Source --plugin-dir $env:TERMINAL_GROK_PLUGIN @args }`;
+const SH_GROK = `grok() { __t_report; case "$1" in ${GROK_COMMANDS.join('|')}) command grok "$@";; *) command grok \${TERMINAL_GROK_PLUGIN:+--plugin-dir "$TERMINAL_GROK_PLUGIN"} "$@";; esac; }`;
 const SH_CLAUDE = 'claude() { __t_report; case "$1" in auth) command claude "$@";; *) command claude ${TERMINAL_CONTROL_CLAUDE:+"$TERMINAL_CONTROL_CLAUDE"} --settings "$TERMINAL_SETTINGS" "$@";; esac; }';
 
 /* ---------- Sessions ---------- */
@@ -47,11 +51,13 @@ function codexHas(id, home, env) {
 }
 
 /* client: the name it gives when it connects to the window control. session: its form of a session id, or null. resume: the arguments that continue one. has: is the session still there (null: not known).
-   drawn: it takes text only once its input is on the screen, and its screen decides. escTwice: the first Esc only asks. lateHint: it confirms a hint only when it takes it up. restores: stopped early, it puts the text back into its input. modelInHooks: it names its model in every report. */
+   drawn: it takes text only once its input is on the screen, and its screen decides. escTwice: the first Esc only asks. lateHint: it confirms a hint only when it takes it up. restores: stopped early, it puts the text back into its input; these keys take it out again. filled: how its last lines look while there is something in the input; known only for some, then the keys are pressed only if it is so. modelInHooks: it names its model in every report.
+   stopKey, hintKey: other keys than Esc and Enter. lineEnd: what a line break in a pasted text has to be. works, asks: how its screen looks while it works, and while it asks something. stopClears: the stop key first takes out what the user has typed, so then it is not pressed. escNoAnswer: Esc leaves an approval open. notices: approvals come only as notifications, without saying for which tool. adapt: its reports in the words of Claude Code. */
 const BEHAVIOR = {
-  claude: { client: /claude/i, ps: PS_CLAUDE, sh: SH_CLAUDE, session: uuid, resume: id => ['--resume', id], has: claudeHas, restores: true },
+  claude: { client: /claude/i, ps: PS_CLAUDE, sh: SH_CLAUDE, session: uuid, resume: id => ['--resume', id], has: claudeHas, restores: '\x15'.repeat(40) },
   codex: { client: /codex/i, ps: PS_CODEX, sh: SH_CODEX, session: uuid, resume: id => ['resume', id], has: codexHas, lateHint: true, modelInHooks: true },
-  opencode: { client: /opencode/i, ps: PS_OPENCODE, sh: SH_OPENCODE, session: openId, resume: id => ['--session', id], has: () => null /* in a database, not looked up */, drawn: true, escTwice: true, modelInHooks: true }
+  opencode: { client: /opencode/i, ps: PS_OPENCODE, sh: SH_OPENCODE, session: openId, resume: id => ['--session', id], has: () => null /* in a database, not looked up */, drawn: true, escTwice: true, modelInHooks: true },
+  grok: { client: /grok/i, ps: PS_GROK, sh: SH_GROK, session: uuid, resume: id => ['--resume', id], has: () => null /* kept by its background service */, drawn: true, stopKey: '\x03', hintKey: '\n' /* Ctrl+Enter: with Enter it would wait for the end of the whole task */, lineEnd: '\r', works: /Ctrl\+c:cancel|\[stop\]/i, asks: /\bYes, proceed\b|Do you trust the contents/i, stopClears: true, restores: '\x03', filled: /\bEnter:send\b/, escNoAnswer: true, notices: true, adapt: fromGrok }
 };
 /* A session id in the form of this program, or of any program if none is named. Everything else is null. */
 const sessionId = (v, kind) => kind === undefined ? uuid(v) || openId(v) : isProgram(kind) ? BEHAVIOR[kind].session(v) : null;

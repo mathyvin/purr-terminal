@@ -3,14 +3,14 @@ import { utimesSync } from 'node:fs';
 import { say, launch, mkdirSync, existsSync, readFileSync, writeFileSync, createRequire, T,  FOLDER, test, equal, check, makeState, quitApp, text, ready, command, focusPane, until, finish } from './shared.mjs';
 const rq = createRequire(import.meta.url), { ERRORS } = rq('../control.js'), here = p => new URL(p, import.meta.url).pathname.replace(/^\/(\w:)/, '$1');
 const FAKE = T + '/watch-fake', OUT = FAKE + '/out.jsonl', UD = T + '/ud-watch'; mkdirSync(FAKE, { recursive: true }); writeFileSync(OUT, ''); const SCRIPT = FAKE + '/my start.cmd';
-for (const k of ['claude', 'codex', 'opencode']) writeFileSync(`${FAKE}/${k}.cmd`, `@if "%1"=="--version" (echo ${k} v2.6.7& exit /b 0)\r\n@"${process.execPath}" "${here('./fake-agent.cjs')}" ${k} %*\r\n`);
+for (const k of ['claude', 'codex', 'opencode', 'grok']) writeFileSync(`${FAKE}/${k}.cmd`, `@if "%1"=="--version" (echo ${k} v2.6.7& exit /b 0)\r\n@"${process.execPath}" "${here('./fake-agent.cjs')}" ${k} %*\r\n`);
 writeFileSync(SCRIPT, `@set FROM_SCRIPT=1\r\n@"${FAKE.replace(/\//g, '\\')}\\opencode.cmd" --standalone --from-script\r\n`);
 const log = () => readFileSync(OUT, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l)), got = id => log().filter(x => x.id === id && x.got !== undefined).map(x => x.got), low = p => String(p).toLowerCase().replace(/\\/g, '/');
 /* w1 asks. w2 Claude, w3 a plain terminal, w4 Codex, w5 OpenCode */
-const STATE = makeState(['w1', 'w2', 'w3', 'w4', 'w5'], { dir: 'y', r: .5, a: { dir: 'x', r: .5, a: { id: 'w1' }, b: { id: 'w2' } }, b: { dir: 'x', r: .34, a: { id: 'w3' }, b: { dir: 'x', r: .5, a: { id: 'w4' }, b: { id: 'w5' } } } });
-STATE.panes.w2.kind = 'claude'; STATE.panes.w4.kind = 'codex'; STATE.panes.w5.kind = 'opencode'; STATE.panes.w1.label = 'Lead';
+const STATE = makeState(['w1', 'w2', 'w3', 'w4', 'w5', 'w6'], { dir: 'y', r: .5, a: { dir: 'x', r: .34, a: { id: 'w1' }, b: { dir: 'x', r: .5, a: { id: 'w2' }, b: { id: 'w3' } } }, b: { dir: 'x', r: .34, a: { id: 'w4' }, b: { dir: 'x', r: .5, a: { id: 'w5' }, b: { id: 'w6' } } } });
+STATE.panes.w2.kind = 'claude'; STATE.panes.w4.kind = 'codex'; STATE.panes.w5.kind = 'opencode'; STATE.panes.w6.kind = 'grok'; STATE.panes.w1.label = 'Lead';
 const own = JSON.stringify({ permissions: [{ action: 'edit', resource: '*', effect: 'deny' }], plugins: ['mine'], mcp: { servers: { other: { type: 'remote', url: 'http://x' } } } });
-const ENV = { PATH: FAKE.replace(/\//g, '\\') + ';' + process.env.PATH, FAKE_AGENT_OUT: OUT, TERMINAL_TEST_CLAUDE: FAKE + '/claude.cmd', TERMINAL_TEST_CODEX: FAKE + '/codex.cmd', TERMINAL_TEST_OPENCODE: FAKE + '/opencode.cmd', TERMINAL_TEST_SCRIPT: SCRIPT, OPENCODE_CONFIG_CONTENT: own, TERMINAL_TEST_TEAM: JSON.stringify({ typing: 800, ready: 2500, no: 3000, start: 3000, ask: 6000, stop: 5000, settle: 700, again: 1000, minute: 1000 }) };
+const ENV = { PATH: FAKE.replace(/\//g, '\\') + ';' + process.env.PATH, FAKE_AGENT_OUT: OUT, TERMINAL_TEST_CLAUDE: FAKE + '/claude.cmd', TERMINAL_TEST_CODEX: FAKE + '/codex.cmd', TERMINAL_TEST_OPENCODE: FAKE + '/opencode.cmd', TERMINAL_TEST_GROK: FAKE + '/grok.cmd', TERMINAL_TEST_SCRIPT: SCRIPT, OPENCODE_CONFIG_CONTENT: own, TERMINAL_TEST_TEAM: JSON.stringify({ typing: 800, ready: 2500, no: 3000, start: 3000, ask: 6000, stop: 5000, settle: 700, again: 1000, minute: 1000 }) };
 const a = await launch({ dataDir: UD, state: STATE, env: ENV }); await a.wait(1500); await ready(a, 'w1'); await ready(a, 'w3');
 const TK = {}; let BASE = ''; for (const id of ['w1', 'w3']) { await command(a, id, '"U=[" + $env:TERMINAL_HOOK_URL + "] T=[" + $env:TERMINAL_HOOK_TOKEN + "]"'); const m = (await text(a, id)).replace(/\n/g, '').match(/U=\[(http[^\]]+)\] *T=\[(\w+)\]/); BASE = m[1].replace(/\/h\/.*/, ''); TK[id] = m[2]; }
 let n = 0; const call = async (name, args = {}, id = 'w1') => { const r = (await (await fetch(`${BASE}/m/${id}`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Terminal-Token': TK[id] }, body: JSON.stringify({ jsonrpc: '2.0', id: ++n, method: 'tools/call', params: { name, arguments: args } }) })).json()).result; return r.isError ? { error: r.content[0].text } : JSON.parse(r.content[0].text); };
@@ -18,7 +18,7 @@ const asked = () => a.js('document.querySelector("#ask").open'), question = () =
 const send = async (window, task, yes, from) => { const p = call('send_task', { window, task }, from); if (yes !== undefined) { check(await question(), 'no question'); await answer(yes); } return p; };
 const idle = id => until(a, async () => ['done', 'ready'].includes(await state(id)), 9000);
 
-await test('The programs are up', async () => check(await until(a, () => log().filter(x => x.start).length >= 3), 'started: ' + JSON.stringify(log())));
+await test('The programs are up', async () => check(await until(a, () => log().filter(x => x.start).length >= 4), 'started: ' + JSON.stringify(log())));
 const { Watch } = rq('../watch.js'), yes = async p => { if (await until(a, asked, 2500)) await answer(true); return p; }, watch = (window, o = {}) => call('supervise_window', { window, idle_minutes: 200, ...o });
 await test('Counting: series, loops with several steps, a hint ends a series, only names and hashes are kept', () => {
   let t = 1e6; const w = new Watch(() => t), told = new Set(), o = { idle: 5, failures: 3, repeats: 4, checkIn: 0 }, step = (n, failed, id = 'c' + t) => { const d = { tool_name: 'Bash', tool_input: { command: 'secret' + n }, tool_use_id: id }; w.note('w1', 'PreToolUse', d, true); t += 1000; w.note('w1', failed ? 'PostToolUseFailure' : 'PostToolUse', d, true); }, look = x => { const r = w.trouble('w1', { ...o, ...x }, told); if (r) told.add(r.key); return r?.event || null; };
@@ -68,7 +68,7 @@ await test('Errors of the model are counted and told, and waiting for its first 
   n('StopFailure'); n('UserPromptSubmit', {}, false); equal([look(), look(), w.status('w1').model_errors], ['model_error', null, 4], 'gone on by itself right after the error'); n('Stop'); t += 200000; n('UserPromptSubmit', {}, false); equal([look(), w.status('w1').model_errors], [null, undefined], 'a new task much later');
 });
 await test('Watching needs the yes of the user', async () => { const p = watch('w5'); check(await question(), 'question'); await answer(false); equal((await p).error, ERRORS.denied, 'no'); const q = call('window_status', { window: 'w4' }); check(await question(), 'status'); await answer(false); equal((await q).error, ERRORS.denied, 'status'); await a.wait(3100); });
-for (const [id, who] of [['w2', 'Claude Code'], ['w4', 'Codex'], ['w5', 'OpenCode']]) {
+for (const [id, who] of [['w2', 'Claude Code'], ['w4', 'Codex'], ['w5', 'OpenCode'], ['w6', 'Grok']]) {
   await test(`${who}: done comes back at once with the answer, no activity and a loop while it works, each told once`, async () => {
     await yes(call('send_task', { window: id, task: 'SLOW STEP' })); const d = await watch(id); equal([d.event, d.finished, /^answer to/.test(d.answer), d.activity.tool_calls], ['done', true, true, 1], JSON.stringify(d));
     await call('send_task', { window: id, task: 'LONG LOOP' }); const t = Date.now(), l = await watch(id, { max_repeats: 5 }); equal([l.event, l.finished, l.state, l.activity.most_repeated_call.times], ['repeating', false, 'working', 5], JSON.stringify(l)); check(Date.now() - t < 3000, 'at once');
@@ -76,7 +76,7 @@ for (const [id, who] of [['w2', 'Claude Code'], ['w4', 'Codex'], ['w5', 'OpenCod
   });
 }
 await test('Failures in a row, a question to the user, an error', async () => {
-  for (const id of ['w2', 'w5']) { await call('send_task', { window: id, task: 'LONG FAILS' }); const f = await watch(id); equal([f.event, f.activity.failed_calls], ['failures', 5], JSON.stringify(f)); const s = await call('window_status', { window: id }); equal([s.state, s.finished, s.activity.last_tools.at(-1), 'answer' in s], ['working', false, 'Bash (failed)', false], 'status'); await call('stop_window', { window: id }); }
+  for (const id of ['w2', 'w5', 'w6']) { await call('send_task', { window: id, task: 'LONG FAILS' }); const f = await watch(id); equal([f.event, f.activity.failed_calls], ['failures', 5], JSON.stringify(f)); const s = await call('window_status', { window: id }); equal([s.state, s.finished, s.activity.last_tools.at(-1), 'answer' in s], ['working', false, 'Bash (failed)', false], 'status'); await call('stop_window', { window: id }); }
   await call('send_task', { window: 'w4', task: 'ASK' }); equal((await watch('w4')).event, 'question', 'question'); equal((await watch('w4', { minutes: 1 })).event, 'question', 'still open, said again at the end'); await focusPane(a, 'w4'); await a.wait(1400); await a.press('Enter'); await idle('w4'); await a.wait(1000); await call('send_task', { window: 'w4', task: 'ERROR' }); equal((await watch('w4')).event, 'failed', 'error');
 });
 await test('The answer begins at once, so no client gives up, and a caller that is gone ends the watching', async () => {
