@@ -1,7 +1,7 @@
 'use strict';
 /* Stand-in for the claude and codex programs in test runs (TERMINAL_TEST_CLAUDE / TERMINAL_TEST_CODEX point to this file).
    It writes down what it gets (arguments, input, working folder, environment names) and answers as mode.json in FAKE_AI_DIR says.
-   mode.json: { holdFile, answer, byMarker, draft, raw, delayMs, exit, stderr, claudeError, split, failed }. failed: codex reports turn.failed after the answer. split: the output comes in two pieces, cut in the middle of the last umlaut (the answer the app reads comes last). */
+   mode.json: { holdFile, answer, workers, byMarker, draft, raw, delayMs, exit, stderr, claudeError, split, failed }. failed: codex reports turn.failed after the answer. split: the output comes in two pieces, cut in the middle of the last umlaut (the answer the app reads comes last). */
 const fs = require('node:fs');
 const path = require('node:path');
 const dir = process.env.FAKE_AI_DIR;
@@ -15,7 +15,9 @@ process.stdin.on('end', () => {
   const marker = mode.byMarker && Object.keys(mode.byMarker).find(k => input.includes(k)); /* byMarker: { text that stands in the request: answer }, for runs that mix several kinds of calls */
   const picked = marker ? mode.byMarker[marker] : input.includes('INSTRUCTION1') ? (mode.draft ?? mode.answer) : mode.answer;
   /* The automatic call only asks for a skill (the schema has no verdict): of a full answer only these two fields are given */
-  const answer = input.includes('Do not judge how the request is worded') && picked?.verdict ? { skill: picked.skill, skillWhy: picked.skillWhy } : picked;
+  const half = input.includes('Do not judge how the request is worded') && picked?.verdict ? { skill: picked.skill, skillWhy: picked.skillWhy } : picked;
+  /* Asked for workers too: those of the mode (`workers`), otherwise none */
+  const answer = half && input.includes('"reviewerTask"') ? { ...half, ...(mode.workers ?? { parts: [], reviewer: '', reviewerTask: '' }) } : half;
   const respond = () => {
     if (mode.stderr) process.stderr.write(mode.stderr + '\n');
     const text = mode.raw !== undefined ? mode.raw : JSON.stringify(answer ?? {});

@@ -64,7 +64,7 @@ function renderObserver() { if (holdRender(renderObserver)) return;
   const list = r.querySelector('.tips'); if (list) list.scrollTop = scroll; /* the list stays where it was */
   drawIcons(); drawAvatars(); tipsRestoreFocus(keep); diagAfterRender(keep);
 }
-function renderObserverPane() { const r = $('#observer'); r.hidden = !observerOpen; if (observerOpen) renderObserver(); }
+function renderObserverPane() { const r = $('#observer'); r.hidden = !observerOpen; if (!observerOpen) tipsChosen = null; if (observerOpen) renderObserver(); }
 $('#observer').addEventListener('click', e => { const h = e.target.closest('[data-goto]')?.dataset.goto; if (h) return focusPane(h); if (e.target.closest('[data-cmd="closeObserver"]')) { observerOpen = false; renderAll(); if (active) focusTerminal(active); } });
 function highlightPane(id) { $$('.highlighted').forEach(x => x.classList.remove('highlighted')); if (id) $$(`.pane[data-id="${id}"], .session[data-id="${id}"]`).forEach(x => x.classList.add('highlighted')); }
 $('#observer').addEventListener('keydown', e => { if (e.key !== 'Escape' || e.defaultPrevented || e.target.closest('textarea, input, select') || $('dialog[open], .menu:popover-open, .picker:popover-open')) return; e.preventDefault(); observerOpen = false; renderAll(); if (active) focusTerminal(active); }); /* Esc closes the observer and the keyboard goes back to the terminal */

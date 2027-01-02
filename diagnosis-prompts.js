@@ -4,6 +4,7 @@
    is material between marks and never part of these texts. The rules about splitting follow the multi-agent advice of Anthropic
    (claude.com/blog/building-multi-agent-systems-when-and-how-to-use-them) and the cost advice at code.claude.com/docs/en/costs, in our own words. */
 const { fence } = require('./advisor');
+const { SPLIT_WHEN } = require('./advice-prompt');
 
 const LANGUAGES = { de: 'German', en: 'English' };
 const lang = l => LANGUAGES[l] || 'English';
@@ -24,11 +25,11 @@ const instructionsRules = language => `You review the instruction file (CLAUDE.m
 const skillRules = language => `You review one skill file (SKILL.md) that a person wrote for a coding agent. Its description stands in every session so that the agent knows when to use it, and its body is read only when the skill runs.\nBesides the problems below, report a description that does not say clearly what the skill does and when to use it.\n\n${FILE_PROBLEMS}\n\n${FINDING_FORMAT(language)}\n\n${MATERIAL}`;
 
 const SPLIT_RULES = `A person plans a job for a coding agent and asks whether to split it across several agents. Give exactly one recommendation. The default is one agent.
-- single: one agent. Always the answer for a chain where each step needs the one before, and when everything fits into one context. Then lowering the thinking effort is a better saving than splitting.
+- single: one agent. Always the answer for ${SPLIT_WHEN.chain}, and when everything fits into one context. Then lowering the thinking effort is a better saving than splitting.
 - subagent: one agent plus a subagent for one bulky, self-contained task (long logs, test runs, a broad search) that returns only its result. A smaller model is fine for it.
-- workers: an orchestrator and workers, only for many independent parts that need no shared intermediate state. At most 4 workers, smaller models.
-- Set "reviewer" to true only if success can be measured by clear criteria. The reviewer gets only the result and the criteria, not how it came about, and must really run the check.
-Several agents usually use 3 to 10 times as many tokens as one. Splitting rarely saves tokens, it brings thoroughness or protects the context. Never claim a saving.`;
+- workers: an orchestrator and workers, only for many ${SPLIT_WHEN.independent}. At most 4 workers, smaller models.
+- Set "reviewer" to true ${SPLIT_WHEN.reviewer}
+${SPLIT_WHEN.cost}`;
 const splitFormat = language => `Answer only with JSON in the given schema. "recommendation" is single, subagent or workers. "reviewer" is true or false. "title" (at most 60 characters) names the recommendation and "why" (at most two sentences) gives the reasons, both in ${lang(language)}. "prompts" holds the ready-to-copy requests, each with "role", "title" (at most 50 characters, in ${lang(language)}) and "text" (a complete request in English, gaps in square brackets in English, for example [file], keep names and quoted texts in the original language):
 - single: exactly one "agent" prompt (the job, worded clearly).
 - subagent: exactly one "agent" prompt that tells the main agent to hand the bulky task to a subagent, and exactly one "subagent" prompt for that task.

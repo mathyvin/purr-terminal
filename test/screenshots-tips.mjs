@@ -12,6 +12,7 @@ const tree = { dir: 'x', r: .34, a: { id: 'w1' }, b: { dir: 'x', r: .5, a: { id:
 const state = { v: 1, tree, order: ['w1', 'w2', 'w3'], active: 'w1', counter: 3, settings: {}, recent: [], profiles: [], panes: Object.fromEntries([1, 2, 3].map(i => ['w' + i, { folder: folders[i - 1], kind: 'terminal' }])) };
 const fakeJs = fileURLToPath(new URL('./fake-ai.cjs', import.meta.url)), setMode = m => writeFileSync(FAKE + '/mode.json', JSON.stringify(m));
 const a = await launch({ dataDir: T + '/ud-tips-shots', state, env: { TERMINAL_TEST_CLAUDE: fakeJs, TERMINAL_TEST_CODEX: 'none', TERMINAL_TEST_SKILLS_HOME: HOME, FAKE_AI_DIR: FAKE } }); await a.wait(3500);
+const click = a.click; a.click = async (s, mod) => { if (typeof s === 'string') await a.js(`document.querySelector(${JSON.stringify(s)})?.scrollIntoView({ block: 'nearest' }); 0`); return click(s, mod); }; /* the list of tips can be longer than the panel */
 const text = id => a.js(`(()=>{const t=TERM.${id}.term.buffer.active;let s='';for(let i=0;i<t.length;i++){const l=t.getLine(i);s+=(l.isWrapped?'':'\\n')+l.translateToString(!t.getLine(i+1)?.isWrapped)}return s})()`);
 const U = {}, TK = {};
 for (const id of ['w1', 'w2', 'w3']) { for (let k = 0; k < 60 && !/PS .*>/.test(await text(id)); k++) await a.wait(250); await a.click(`.pane[data-id="${id}"] .term`); await a.type('"U=[" + $env:TERMINAL_HOOK_URL + "] T=[" + $env:TERMINAL_HOOK_TOKEN + "]"'); await a.press('Enter'); await a.wait(900); const m = (await text(id)).match(/U=\[(\S+)\] T=\[(\w+)\]/g).at(-1).match(/U=\[(\S+)\] T=\[(\w+)\]/); U[id] = m[1]; TK[id] = m[2]; }
@@ -33,7 +34,7 @@ await a.js("bridge.tipsAction('analyze', 'w1')"); setMode({ draft: { name: "ki-d
 await reach(4);
 await a.click('.pane[data-id="w1"] .term'); await a.mouse('mouseMoved', 700, 5, { button: 'none' }); await a.wait(800); await a.screenshot(B + '/tips-2-bar-collapsed.png');
 /* unfolded: the better task, the rule, the draft of the new skill */
-for (let k = 0; k < 2; k++) { await a.click('#observer .advice-title[aria-expanded="false"]'); await a.wait(200); }
+await a.js(`document.querySelector('#observer [data-tips="open"]')?.click(); document.querySelector('#observer [data-fk="row:' + tipsList().find(t => t.kind === 'newskill').id + '"]').click(); 0`); await a.wait(200);
 const draftButton = '#observer [data-tips="draft"]'; await a.click(draftButton); for (let k = 0; k < 60 && !(await a.js('document.querySelector("#observer .advice-text") && [...document.querySelectorAll("#observer .advice-text")].some(x => x.textContent.startsWith("---"))')); k++) await a.wait(250);
 await a.mouse('mouseMoved', 700, 5, { button: 'none' }); await a.wait(500); await a.screenshot(B + '/tips-3-bar-unfolded.png');
 await a.js('updateSettings({observerWidth: 260}); 0'); await a.wait(700); await a.screenshot(B + '/tips-4-bar-narrowest.png');

@@ -1,13 +1,13 @@
 'use strict';
-/* The tips of the observer: fixed rules (no model), a fitting skill, installed or from the library (one call per finished task at most),
+/* The tips of the observer: fixed rules (no model), a fitting skill, installed or from the library (one call per finished task at most), workers for a task with really separate parts (in the same call),
    a better-worded task (only on a click or after several corrections, then in the same call),
    and the hint at a new skill. Main process only, everything in memory. The prompts of the user are kept here only after cleaning,
    at most the last 20 per pane, and never written to disk. Nothing in here writes into a terminal or into a skill folder. */
 const { prepareTask, slashName } = require('./redact');
 const { offer } = require('./skills');
-const { checkAdvice, checkSkill, checkDraft, adviceRequest, skillRequest, draftRequest, SKILL_SCHEMA } = require('./advisor');
+const { checkAdvice, checkSkill, checkDraft, adviceRequest, skillRequest, draftRequest, workersText, withWorkers, ADVICE_SCHEMA, SKILL_SCHEMA } = require('./advisor');
 
-const MAX_PROMPTS = 20, MAX_TIPS = 5, MIN_TASK = 40, MIN_MANUAL = 10, EARLIER = 4, EARLIER_CHARS = 400, LIBRARY_DAYS = 7;
+const MAX_PROMPTS = 20, MAX_TIPS = 5, MIN_TASK = 40, MIN_MANUAL = 10, MIN_WORKERS = 120 /* a shorter task hardly describes two bigger jobs: workers are not asked for */, EARLIER = 4, EARLIER_CHARS = 400, LIBRARY_DAYS = 7;
 const PROVIDERS = ['claude', 'codex'];
 const isId = id => typeof id === 'string' && /^w\d{1,6}$/.test(id);
 const dayOf = ms => { const d = new Date(ms); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
@@ -25,12 +25,6 @@ function mostlyOwn(text, own, share = 0.6) {
 const isCorrection = t => { const c = clean(t); return c.length > 0 && c.length <= 30 && CORRECTION.test(c); };
 /* It did not go well: two of the last four requests before this one were short corrections, all within half an hour. Only then (or on a click) the wording is looked at. */
 const struggled = (before, now) => before.slice(-4).filter(x => now - x.at <= 1800000 && isCorrection(x.text)).length >= 2;
-const LIST_ITEM = /^\s*(?:[-*•]|\d{1,2}[.)])\s+\S/gm, CONNECTORS = /\b(außerdem|ausserdem|zusätzlich|zusaetzlich|und dann|danach|ach ja|noch etwas|als nächstes|nebenbei|und auch|dazu noch|also|and then|additionally|afterwards|oh and|one more thing|next up|by the way|and also|on top of that)\b/gi;
-/* Very many topics at once: six list items, four connecting phrases or five questions. Long pasted blocks do not count. */
-function manyTopics(t) {
-  t = String(t ?? ''); if (t.length > 3000) return false;
-  return (t.match(LIST_ITEM) || []).length >= 6 || (t.match(CONNECTORS) || []).length >= 4 || (t.match(/\?/g) || []).length >= 5;
-}
 /* Similarity of two long instructions: share of common words (words of four letters and more, without filler words) */
 const { words } = require('./skills');
 function similarity(a, b) { const x = new Set(words(a)), y = new Set(words(b)); if (x.size < 8 || y.size < 8) return 0; let n = 0; for (const w of x) if (y.has(w)) n++; return n / (x.size + y.size - n); }
@@ -46,8 +40,7 @@ function findCluster(item, others) {
 /* What the user can copy for a rule tip: English, like every suggested request. The visible title and sentence come from the interface (ui/texts.js) by kind. */
 const RULE_COPY = {
   context: 'Summarize the current state briefly: goal, what is done, what is still open, important files and the next step. Write it into a note so that nothing is lost after /compact.',
-  corrections: 'This is how it should look: [example of the wanted result]. Please do it exactly in this way and tell me briefly what you changed.',
-  many: 'Let us go through this one after the other. Start only with this point: [most important point]. I will bring up the other points one by one afterwards.'
+  corrections: 'This is how it should look: [example of the wanted result]. Please do it exactly in this way and tell me briefly what you changed.'
 };
 
 class Tips {
@@ -89,6 +82,7 @@ class Tips {
     if (!this.enabled || !isId(id)) return; const d = data && typeof data === 'object' && !Array.isArray(data) ? data : {}; const p = this.pane(id);
     if (typeof d.session_id === 'string' && d.session_id !== p.sessionId) { if (p.sessionId) this.newSession(p); p.sessionId = d.session_id.slice(0, 200); }
     if (event === 'UserPromptSubmit') return this.prompt(id, p, d);
+    if (p.task && (event === 'SubagentStart' || event === 'PreToolUse' && /^(?:Agent|Task)$/i.test(d.tool_name))) { const x = p.prompts.find(x => x.id === p.task.id); if (x) x.agents = true; } /* it already hands work out: no hint at workers for this task */
     if (event === 'PreToolUse' && d.tool_name === 'Skill' && typeof d.tool_input?.skill === 'string') p.used.add(d.tool_input.skill.trim().toLowerCase());
     else if (event === 'Stop' && !d.agent_id) this.stopped(id, p);
     else if (event === 'SessionEnd') { this.newSession(p); const n = this.tips.length; this.tips = this.tips.filter(t => t.paneId !== id || t.kind !== 'context'); if (n !== this.tips.length) this.emit(); }
@@ -108,7 +102,6 @@ class Tips {
   rules(id, p, item) {
     const last = p.prompts.slice(-3);
     if (last.length === 3 && last.every(x => isCorrection(x.text)) && last[2].at - last[0].at <= 1800000) this.ruleTip(id, p, 'corrections');
-    else if (manyTopics(item.text)) this.ruleTip(id, p, 'many');
   }
   ruleTip(id, p, rule, params = null) {
     const key = id + '|' + rule, now = this.now(); if (now - (this.ruleLast.get(key) ?? -Infinity) < this.opt.ruleMs) return; this.ruleLast.set(key, now);
@@ -166,13 +159,14 @@ class Tips {
     const before = p.prompts.filter(x => x.session === p.session && x.id < task.id), earlier = before.slice(-EARLIER).map(x => x.text.replace(/\s+/g, ' ').slice(0, EARLIER_CHARS)), wording = manual || struggled(before, this.now());
     const project = this.o.projectOf?.(id) || ''; let skills = [], r; try { skills = this.offerFor(id, p, project, task.text); } catch {}
     if (!wording && !skills.length) return { status: 'nothing' }; /* nothing to ask, so no call */
+    const workers = task.text.length >= MIN_WORKERS && !p.prompts.find(x => x.id === task.id)?.agents, schema = s => workers ? withWorkers(s) : s; /* never a reason for a call of its own */
     this.busy = true; this.lastCallAt = this.now(); this.note = null; this.bumpUsage(provider); this.emit();
-    try { r = await (wording ? this.o.advise('advice', { provider, prompt: adviceRequest(task.text, skills, undefined, this.opt.language, earlier) }) : this.o.advise('skill', { provider, prompt: skillRequest(task.text, skills, undefined, this.opt.language, earlier), schema: SKILL_SCHEMA })); } catch { r = { ok: false, error: 'error' }; }
+    try { r = await (wording ? this.o.advise('advice', { provider, prompt: adviceRequest(task.text, skills, undefined, this.opt.language, earlier, workers), schema: schema(ADVICE_SCHEMA) }) : this.o.advise('skill', { provider, prompt: skillRequest(task.text, skills, undefined, this.opt.language, earlier, workers), schema: schema(SKILL_SCHEMA) })); } catch { r = { ok: false, error: 'error' }; }
     if (epoch !== this.epoch || !this.enabled) return { status: 'discarded' }; this.busy = false; /* in this order: a dropped call must not free the place of a newer one */
     if (this.panes.get(id) !== p) { this.emit(); return { status: 'discarded' }; } /* the pane was closed meanwhile */
     if (!r?.ok) { this.pause(r?.error); this.emit(); return { status: 'error', error: r?.error || 'error' }; }
     this.pausedUntil = 0; /* an answer came: the service works again */
-    const a = (wording ? checkAdvice : checkSkill)(r.data, skills); if (!a) { this.emit(); return { status: 'bad' }; }
+    const a = (wording ? checkAdvice : checkSkill)(r.data, skills, workers); if (!a) { this.emit(); return { status: 'bad' }; }
     let shown = 0;
     if (a.improve && a.improved.replace(/\s+/g, ' ') !== task.text.replace(/\s+/g, ' ')) { this.addTip({ paneId: id, art: 'prompt', kind: 'prompt', title: a.title, sentence: a.reason, text: a.improved, stamp }); shown++; }
     const s = a.skill ? skills.find(x => x.id === a.skill) : null, library = s?.source === 'library'; /* the check in checkAdvice comes first, this is the second lock */
@@ -180,6 +174,7 @@ class Tips {
       this.mem.suggested[(library ? 'library' : project) + '|' + s.id] = dayOf(this.now()); this.saveMemory();
       this.addTip({ paneId: id, art: 'skill', kind: library ? 'library' : 'skill', title: '', sentence: a.skillReason, text: s.invoke, skill: { id: s.id, invoke: s.invoke, ...(library ? { maker: s.maker, official: s.official, program: s.program } : {}) }, stamp }); shown++;
     }
+    if (a.workers && !p.prompts.find(x => x.id === task.id)?.agents) { this.addTip({ paneId: id, art: 'workers', kind: 'workers', title: '', sentence: '', text: workersText(a.workers), params: { n: a.workers.parts.length }, workers: { parts: a.workers.parts.map(({ name, does, area }) => ({ name, does, area })), reviewer: a.workers.reviewer }, stamp }); shown++; }
     if (!shown && manual) this.note = { kind: 'good', paneId: id, at: this.now() };
     this.emit(); return { status: shown ? 'shown' : 'nothing' };
   }
@@ -217,11 +212,11 @@ class Tips {
     const now = this.now(), today = dayOf(now), u = this.mem.usage.day === today ? this.mem.usage : { day: today, claude: 0, codex: 0 }, pct = this.provider ? this.o.limitOf?.(this.provider) : null;
     return {
       enabled: this.enabled, provider: this.provider, busy: this.busy,
-      tips: this.tips.map(t => ({ id: t.id, paneId: t.paneId, art: t.art, kind: t.kind, title: t.title, sentence: t.sentence, params: t.params || null, text: t.kind === 'newskill' ? t.draft.text : t.text, skill: t.skill || null, draft: t.draft ? t.draft.state : null, read: t.read, stale: t.kind !== 'context' && t.stamp !== this.panes.get(t.paneId)?.promptSeq, at: t.at })),
+      tips: this.tips.map(t => ({ id: t.id, paneId: t.paneId, art: t.art, kind: t.kind, title: t.title, sentence: t.sentence, params: t.params || null, text: t.kind === 'newskill' ? t.draft.text : t.text, skill: t.skill || null, workers: t.workers || null, draft: t.draft ? t.draft.state : null, read: t.read, stale: t.kind !== 'context' && t.stamp !== this.panes.get(t.paneId)?.promptSeq, at: t.at })),
       usage: { day: u.day, claude: u.claude, codex: u.codex }, pausedUntil: now < this.pausedUntil ? this.pausedUntil : 0, pauseReason: now < this.pausedUntil ? this.pauseReason : '',
       limitHold: typeof pct === 'number' && pct >= this.opt.limitHold, note: this.note
     };
   }
 }
 
-module.exports = { Tips, mostlyOwn, isCorrection, struggled, manyTopics, similarity, findCluster, RULE_COPY, dayOf, MIN_TASK, MAX_TIPS };
+module.exports = { Tips, mostlyOwn, isCorrection, struggled, similarity, findCluster, RULE_COPY, dayOf, MIN_TASK, MIN_WORKERS, MAX_TIPS };
