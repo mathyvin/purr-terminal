@@ -18,7 +18,7 @@ const send = async (window, task, yes, from) => { const p = call('send_task', { 
 const idle = id => until(a, async () => ['done', 'ready'].includes(await state(id)), 9000);
 
 await test('The programs are up', async () => check(await until(a, () => log().filter(x => x.start).length >= 4), 'started: ' + JSON.stringify(log())));
-const some = (id, k) => log().filter(x => x.id === id && x[k] !== undefined), yes = async p => { if (await until(a, asked, 2500)) await answer(true); return p; };
+const some = (id, k) => log().filter(x => x.id === id && x[k] !== undefined), yes = async p => { let over = false; p.then(() => { over = true; }, () => { over = true; }); while (!over) { if (await asked()) await answer(true); await a.wait(150); } return p; } /* the question can come late on a busy computer */;
 for (const [id, who] of [['w2', 'Claude Code'], ['w4', 'Codex'], ['w5', 'OpenCode'], ['w6', 'Grok']]) {
   await test(`${who}: a hint arrives while it works, once, with its sender, and waiting covers the work that follows`, async () => {
     equal((await yes(call('send_task', { window: id, task: 'SLOW one' }))).started, true, 'task'); const k = some(id, 'hint').length, t = some(id, 'took').length, r = await call('send_hint', { window: id, hint: 'use the\nother file' });
