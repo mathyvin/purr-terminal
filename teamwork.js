@@ -39,6 +39,8 @@ class Teamwork {
   open(id) { return this.sessions().has(id); }
   /* The same program run in that window as now? A window that was ended and started again keeps its number but gets a new token. */
   same(id) { const k = this.hooks.tokenOf(id); return () => this.open(id) && this.hooks.tokenOf(id) === k; }
+  /* The sessions for one call: it writes only into the run of the window it was allowed for, and not after the control was switched off in between */
+  bound(from, to) { const era = this.era, k = [this.hooks.tokenOf(from), this.hooks.tokenOf(to)], x = this.sessions(), same = () => this.on() && era === this.era && k[0] === this.hooks.tokenOf(from) && k[1] === this.hooks.tokenOf(to); return { same, lastInputOf: id => x.lastInputOf(id), draftOf: id => x.draftOf(id), guarded: id => x.guarded(id), agentWrite: (id, d) => same() && x.agentWrite(id, d) }; }
   /* One question at a time, and one for the same pair however often it is asked for */
   allow(from, to, task = '') {
     if (from === to) return Promise.reject(this.fail('self')); if (!this.open(to)) return Promise.reject(this.fail('window')); const k = from + '>' + to; if (this.pairs.has(k)) return Promise.resolve();
@@ -82,7 +84,7 @@ class Teamwork {
   /* Claude Code takes up a waiting hint after it has reported its end, without a word. So after a hint the screen counts too. */
   async working(id, look = this.hinted.has(id)) { const s = this.hooks.stateOf(id); return !!s && (s.state === 'working' || s.agents.length > 0) || look && await this.busyScreen(id); }
   /* A screen that cannot be read proves no rest */
-  async busyScreen(id) { const { text } = await this.field(id); return typeof text !== 'string' ? this.open(id) : this.does(id).works ? this.does(id).works.test(lastLines(text)) : worksOnScreen(text); }
+  async busyScreen(id, unread = this.open(id)) { const { text } = await this.field(id); return typeof text !== 'string' ? unread : this.does(id).works ? this.does(id).works.test(lastLines(text)) : worksOnScreen(text); }
   /* After a hint: quiet for a moment, not only in the gap before it is taken up */
   async resting(id) { if (!this.hinted.has(id)) return true; const end = Date.now() + this.t.settle; do { if (await this.working(id)) return false; await wait(100); } while (Date.now() < end); return true; }
   /* A text for a program that is working. All three take it up before their next step (Claude Code and Codex after the running tool, OpenCode before the next call of the model), measured with 2.1.358, 0.180.0 and 2.6.7. */
@@ -90,9 +92,9 @@ class Teamwork {
     const text = cleanTask(hint); if (!text) throw this.fail('empty'); if (text.length > MAX_TASK) throw this.fail('long'); if (from === to) throw this.fail('self'); if (!this.open(to)) throw this.fail('window');
     if (this.sending.has(to)) throw this.fail('busy'); this.sending.add(to);
     try {
-      let o = await this.hurdle(to); if (o) throw this.fail(o); await this.allow(from, to, text); if (o = await this.hurdle(to)) throw this.fail(o); if (await this.sessions().isRunning(to) !== true) throw this.fail('noAgent');
-      const s = this.sessions(), drawn = this.drawn(to), typed = s.lastInputOf(to), seen = (await this.field(to)).text, before = marks(seen), noted = () => this.hooks.turnOf(to) + this.hooks.inboxOf(to), count = noted(), ours = this.given.get(to) === this.hooks.turnOf(to);
-      if (o = await this.hurdle(to)) throw this.fail(o); if (o = this.obstacle(to), o && o !== 'busy') throw this.fail(o); if (!s.agentWrite(to, this.paste(to, taskText(name, text, 'Hint')))) throw this.fail('typing'); await wait(this.t.paste + Math.min(1500, text.length / 10));
+      const s = this.bound(from, to); let o = await this.hurdle(to); if (o) throw this.fail(o); await this.allow(from, to, text); if (o = await this.hurdle(to)) throw this.fail(o); if (await this.sessions().isRunning(to) !== true) throw this.fail('noAgent');
+      const drawn = this.drawn(to), typed = s.lastInputOf(to), seen = (await this.field(to)).text, before = marks(seen), noted = () => this.hooks.turnOf(to) + this.hooks.inboxOf(to), count = noted(), ours = this.given.get(to) === this.hooks.turnOf(to);
+      if (o = await this.hurdle(to)) throw this.fail(o); if (o = this.obstacle(to), o && o !== 'busy') throw this.fail(o); if (s.lastInputOf(to) !== typed || s.draftOf(to) || s.guarded(to)) throw this.fail('typing'); /* busy hides it */ if (!s.agentWrite(to, this.paste(to, taskText(name, text, 'Hint')))) throw this.fail(s.same() ? 'typing' : 'closed'); await wait(this.t.paste + Math.min(1500, text.length / 10));
       /* It may have finished meanwhile. Then the text starts it again, which is what the sender wants. An approval or a key of the user stops it here. */
       const key = this.does(to).hintKey || '\r'; if (this.does(to).asks && this.asks(to, (await this.field(to)).text)) throw this.fail('leftover');
       const now = this.obstacle(to); if (now && now !== 'busy' || s.lastInputOf(to) !== typed || !s.agentWrite(to, key)) throw this.fail(this.open(to) ? 'leftover' : 'closed'); this.hinted.add(to);
@@ -106,13 +108,13 @@ class Teamwork {
   async stop(from, to) {
     if (from === to) throw this.fail('self'); if (!this.open(to)) throw this.fail('window'); if (this.sending.has(to)) throw this.fail('busy'); this.sending.add(to);
     try {
-      const idle = { stopped: false, window: to, note: 'It was not working.' }; let o = await this.hurdle(to, false); if (o === 'idle') return idle; if (o) throw this.fail(o); await this.allow(from, to); if ((o = await this.hurdle(to, false)) === 'idle') return idle; if (o) throw this.fail(o);
-      const s = this.sessions(), typed = s.lastInputOf(to), ours = this.given.get(to) === this.hooks.turnOf(to), end = Date.now() + this.t.stop, busy = () => this.working(to, true), main = async () => this.hooks.stateOf(to)?.state === 'working' || await this.busyScreen(to);
+      const s = this.bound(from, to), idle = { stopped: false, window: to, note: 'It was not working.' }; let o = await this.hurdle(to, false); if (o === 'idle') return idle; if (o) throw this.fail(o); await this.allow(from, to); if ((o = await this.hurdle(to, false)) === 'idle') return idle; if (o) throw this.fail(o);
+      const typed = s.lastInputOf(to), ours = this.given.get(to) === this.hooks.turnOf(to), end = Date.now() + this.t.stop, sure = async () => this.hooks.stateOf(to)?.state === 'working' || await this.busyScreen(to, false) /* a key only if it surely works: a screen that cannot be read keeps it from counting as calm, no more */, busy = () => this.working(to, true), main = async () => this.hooks.stateOf(to)?.state === 'working' || await this.busyScreen(to);
       /* Subagents do not count here: one in the background goes on after Esc, and more Esc would not change that */
       const press = async () => { if (this.does(to).asks && this.asks(to, (await this.field(to)).text)) throw this.fail('approval'); if (!this.open(to)) throw this.fail('closed'); const x = this.obstacle(to); if (x && !['busy', 'typing'].includes(x)) throw this.fail(x); if (s.lastInputOf(to) !== typed || this.does(to).stopClears && s.draftOf(to) || !s.agentWrite(to, this.does(to).stopKey || '\x1b')) throw this.fail('typing'); };
       const until = async (ok, ms) => { const e = Date.now() + ms; while (this.open(to) && Date.now() < e) { if (await ok()) return true; await wait(80); } return false; };
       for (;;) {
-        if (await main()) { await press(); if (this.does(to).escTwice) { await until(async () => /esc again/i.test((await this.field(to)).text || ''), 700); if (await main()) await press(); } await until(async () => !await main(), 2000); }
+        if (await sure()) { await press(); if (this.does(to).escTwice) { await until(async () => /esc again/i.test((await this.field(to)).text || ''), 700); if (await sure()) await press(); } await until(async () => !await main(), 2000); }
         const calm = !await until(main, this.t.settle); if (!this.open(to)) throw this.fail('closed'); if (calm) break; if (Date.now() > end) throw this.fail('stuck');
       }
       this.hinted.delete(to);
@@ -125,11 +127,11 @@ class Teamwork {
     const text = cleanTask(task); if (!text) throw this.fail('empty'); if (text.length > MAX_TASK) throw this.fail('long'); if (from === to) throw this.fail('self'); if (!this.open(to)) throw this.fail('window');
     if (this.sending.has(to)) throw this.fail('busy'); this.sending.add(to);
     try {
-      if (this.hinted.has(to) && await this.working(to)) throw this.fail('busy'); this.hinted.delete(to);
-      await this.atRest(to); await this.allow(from, to, text); await this.atRest(to);
+      const s = this.bound(from, to), calm = async () => { if (!await this.resting(to)) throw this.fail('busy'); await this.atRest(to); };
+      await calm(); await this.allow(from, to, text); await calm(); this.hinted.delete(to);
       if (await this.sessions().isRunning(to) !== true) throw this.fail('noAgent'); /* a second way to know: is there a program in that shell at all? */
-      const o = this.obstacle(to); if (o) throw this.fail(o); const drawn = this.drawn(to), seen = drawn ? (await this.field(to)).text : '', before = marks(seen), s = this.sessions(), turn = this.hooks.turnOf(to), typed = s.lastInputOf(to), late = this.obstacle(to) || (drawn && this.asks(to, seen) ? 'approval' : null); if (late) throw this.fail(late); /* reading the screen took a moment */
-      if (!s.agentWrite(to, this.paste(to, taskText(name, text)))) throw this.fail('typing'); await wait(this.t.paste + Math.min(1500, text.length / 10));
+      const o = this.obstacle(to); if (o) throw this.fail(o); const drawn = this.drawn(to), seen = drawn ? (await this.field(to)).text : '', before = marks(seen), turn = this.hooks.turnOf(to), typed = s.lastInputOf(to), late = this.obstacle(to) || (drawn && this.asks(to, seen) ? 'approval' : null); if (late) throw this.fail(late); /* reading the screen took a moment */
+      if (!s.agentWrite(to, this.paste(to, taskText(name, text)))) throw this.fail(s.same() ? 'typing' : 'closed'); await wait(this.t.paste + Math.min(1500, text.length / 10));
       if (drawn) { const until = Date.now() + this.t.arrive; let there = false; while (!(there = marks((await this.field(to)).text) > before) && Date.now() < until && this.open(to)) await wait(150); if (!there && !turn) throw this.fail(this.open(to) ? 'lost' : 'closed'); } /* later the screen is full of other text, and by then the input is known to work */
       if (this.does(to).asks && this.asks(to, (await this.field(to)).text)) throw this.fail('leftover'); if (this.obstacle(to) || s.lastInputOf(to) !== typed || !s.agentWrite(to, '\r')) throw this.fail(this.open(to) ? 'leftover' : 'closed');
       const end = Date.now() + this.t.start; let again = Date.now() + this.t.again; const waits = () => Date.now() < end && this.open(to) && this.hooks.turnOf(to) === turn;

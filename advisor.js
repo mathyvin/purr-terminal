@@ -33,12 +33,12 @@ const isPlain = o => o && typeof o === 'object' && !Array.isArray(o);
 const clean = (v, max, multiline = false) => typeof v === 'string' && v.length <= max && !(multiline ? /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/ : /[\u0000-\u001f\u007f]/).test(v) ? v.replace(/\r\n?/g, '\n').trim() : null;
 /* An empty text as a model sometimes writes it: only quotes, or a word for nothing */
 const orEmpty = v => typeof v === 'string' && /^\s*(?:["'`]+|none|null|-)\s*$/i.test(v) ? '' : v;
-/* "Split the task up, one after the other" is never said (wish of the user), also if the model says it under another number. Only the title is looked at: it names the advice. */
+/* "Split the task up, one after the other" is never said (wish of the user), also if the model says it under another number. Title and reason are looked at: they are what the user reads. */
 const SPLIT_ADVICE = /\b(?:split|break|divide)\b[^.]{0,30}\b(?:tasks?|requests?|jobs?|topics?)\b|\b(?:tasks?|requests?|jobs?|topics?)\b[^.]{0,20}\b(?:split|separately)\b|\bone (?:\w+ )?(?:at a time|after (?:the other|another)|per request)\b|\b(?:teile?|trenne?|zerlege?)\b[^.]{0,30}(?:auftr[aä]g|aufgabe|anfrage|themen)|(?:auftr[aä]g|aufgabe|anfrage|themen)[^.]{0,25}(?:aufteil|auftrenn|trennen|zerlegen|einzeln)|der reihe nach|nacheinander/i;
 /* The workers of an answer: null rejects everything (wrong shape, too long, control characters), { workers: null } means no hint.
    Parts that are not really separate (only one, more than four, the same or an enclosing area) give no hint either, whatever the model thinks. */
-const places = area => area.toLowerCase().replace(/\\/g, '/').split(/\s*[,;]\s*|\s+(?:und|and|sowie)\s+/).map(p => p.replace(/^(?:\.\/|["'`])+|["'`/]+$/g, '').trim()).filter(Boolean);
-const sharesPlace = (a, b) => places(a).some(x => places(b).some(y => x === y || x.startsWith(y + '/') || y.startsWith(x + '/')));
+const places = area => area.toLowerCase().replace(/\\/g, '/').split(/\s*[,;]\s*|\s+(?:und|and|sowie)\s+/).map(p => p.replace(/^["'`]+|["'`]+$/g, '').trim()).filter(Boolean).map(p => /[/.*]/.test(p) ? path.posix.normalize(p).replace(/\/?\*.*$/, '').replace(/^\.?\/+|\/+$/g, '') || '.' : p);
+const sharesPlace = (a, b) => places(a).some(x => places(b).some(y => x === y || x === '.' || y === '.' || x.startsWith('..') || y.startsWith('..') || x.startsWith(y + '/') || y.startsWith(x + '/')));
 function checkWorkers(d) {
   if (!Array.isArray(d.parts)) return null; const parts = [], seen = new Set();
   for (const p of d.parts) {
@@ -49,9 +49,9 @@ function checkWorkers(d) {
   const separate = parts.length >= 2 && parts.length <= 4 && parts.every((p, i) => p.name && p.does && p.task && places(p.area).length && !seen.has(p.name.toLowerCase()) && seen.add(p.name.toLowerCase()) && !parts.slice(0, i).some(q => sharesPlace(p.area, q.area)));
   return { workers: separate ? { parts, reviewer: reviewer && reviewerTask ? reviewer : '', reviewerTask: reviewer && reviewerTask ? reviewerTask : '' } : null };
 }
-/* An answer that also holds the workers: both halves have to be right. The result then has `workers` (or null there). */
+/* An answer that also holds the workers: the first half has to be right. The result then has `workers` (or null there). */
 function withWorkersChecked(check, d, skills) {
-  if (!isPlain(d)) return null; const { parts, reviewer, reviewerTask, ...rest } = d, w = checkWorkers({ parts, reviewer, reviewerTask }), a = w && check(rest, skills); return a ? { ...a, ...w } : null;
+  if (!isPlain(d)) return null; const { parts, reviewer, reviewerTask, ...rest } = d, w = checkWorkers({ parts, reviewer, reviewerTask }), a = check(rest, skills); return a ? { ...a, workers: w?.workers || null } : null; /* workers that are not right cost only the hint at workers */
 }
 /* Checks an answer. Null means: reject everything. `skills` are the ones offered in the call, the only names allowed.
    Returns { improve, problem, title, reason, improved, skill, skillReason } (reason = why, improved = better, skillReason = skillWhy). workers: the call also asked for workers. */
@@ -65,7 +65,7 @@ function checkAdvice(d, skills = [], workers = false) {
   if (skill && !skillReason) return null;
   if (!improve) return { improve, problem: 0, title: '', reason: '', improved: '', skill, skillReason }; /* "fine" counts, whatever else was filled in */
   if (d.problem < 1 || !title || !reason || !improved) return null;
-  if (SPLIT_ADVICE.test(title)) return { improve: false, problem: 0, title: '', reason: '', improved: '', skill, skillReason };
+  if (SPLIT_ADVICE.test(title) || SPLIT_ADVICE.test(reason)) return { improve: false, problem: 0, title: '', reason: '', improved: '', skill, skillReason };
   return { improve, problem: d.problem, title, reason, improved, skill, skillReason };
 }
 /* The answer that only names a skill: the same checks, the wording counts as fine */

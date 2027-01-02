@@ -107,7 +107,7 @@ let tipsFocusSeen = true; /* was the mark of the focus visible? After a click wi
 const tipsFocusKey = () => { const e = document.activeElement?.closest?.('#observer [data-fk]'); if (e) tipsFocusSeen = e.matches(':focus-visible'); return e?.dataset.fk || null; };
 const tipsRestoreFocus = k => {
   if (!k) return; const same = $(`#observer [data-fk="${CSS.escape(k)}"]:not(:disabled)`); if (same) return same.focus({ focusVisible: true, preventScroll: true }); /* whoever scrolled on stays there */
-  if (observerView !== 'diagnosis') $('#observer :is([data-fk="lead"], [data-fk="toggle"])')?.focus({ focusVisible: tipsFocusSeen }); /* the tip is gone or now in front: go on there */
+  if (observerView !== 'diagnosis') $('#observer :is([data-fk="lead"], [data-fk="toggle"])')?.focus({ focusVisible: tipsFocusSeen, preventScroll: true }); /* the tip is gone or now in front: go on there */
 };
 
 async function tipsAct(act, id, button) {
@@ -124,6 +124,8 @@ async function tipsAct(act, id, button) {
   if (act === 'mute') return bridge.tipsAction('mute', t.skill?.id);
   if (act === 'draft') { tipsOpen.add(id); const r = await bridge.tipsAction('draft', id); if (r?.status === 'busy') toast(tx('tips.running')); }
 }
+/* Whoever is at the buttons of the tip in front keeps it there, whatever comes in */
+$('#observer').addEventListener('focusin', e => { const b = e.target.closest('.advice [data-tip-id]'); if (b && b.dataset.tips !== 'choose') tipsChosen = b.dataset.tipId; });
 $('#observer').addEventListener('click', e => { const b = e.target.closest('[data-tips]'); if (b && !b.disabled) tipsAct(b.dataset.tips, b.dataset.tipId, b); });
 bridge.onTips(s => { tipsData = s; tipsRender(); });
 async function tipsStart() { if (tipsPrefs.on || tipsPrefs.provider) await tipsApply(); } /* with only a provider (chosen for the diagnosis) the tips stay off */
