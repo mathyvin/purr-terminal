@@ -90,6 +90,9 @@ function checkStatus(b, now = Date.now()) {
   return { ...(sessionId ? { sessionId } : {}), ...(sessionName ? { sessionName } : {}), model, context: pct === null ? null : { pct, tokens: intIn(k.tokens, 0, 1e8), size: intIn(k.size, 1000, 1e8) }, fiveHour: checkLimit(o.fiveHour, 'fiveHour', now), week: checkLimit(o.week, 'week', now), ...(cache ? { cache } : {}), ...(usage ? { usage } : {}), ...(durationMs !== null ? { durationMs } : {}) };
 }
 
+/* The program behind the name it gives when it connects */
+const programNamed = name => { const n = String(name || ''); return /codex/i.test(n) ? 'codex' : /opencode/i.test(n) ? 'opencode' : /claude/i.test(n) ? 'claude' : ''; };
+
 /* Does the event call for the user's attention? Then the typing guard applies, even if an approval was already pending. */
 const callsUser = (e, d) => e === 'PermissionRequest' || (e === 'Notification' && NOTIFY_CALLS.has(d.notification_type));
 
@@ -128,13 +131,15 @@ class HookServer {
   about(id) { let p = this.program.get(id); if (!p) this.program.set(id, p = { reported: 0, prompt: 0, connected: 0, turn: 0, answer: '' }); return p; }
   tick() { return this.lastTick = Math.max(Date.now(), (this.lastTick || 0) + .001); } /* two reports in the same millisecond still have an order */
   sawPrompt(id) {
-    const prev = this.states.get(id); if (!prev) return; Object.assign(this.about(id), { prompt: this.tick(), connected: 0 }); this.setRunning(id, '');
+    const prev = this.states.get(id); if (!prev) return; Object.assign(this.about(id), { prompt: this.tick(), connected: 0, owner: '' }); this.setRunning(id, '');
     /* The shell is back, so the program that failed is gone. It does not always say so itself, and its error would stay for whatever runs there next. */
     if (prev.state !== 'error') return; const next = { ...prev, state: 'ready', since: Date.now(), agents: [], pending: [], mode: null };
     this.clearValues(id); this.states.set(id, next); this.onChange(id, next, { event: 'Prompt', calling: false });
   }
   /* What really runs there, by the name it gives when it connects: Codex can be started by hand in a Claude window. Empty: not known, then the kind of the window counts. */
-  setRunning(id, name) { const n = String(name || ''), k = /codex/i.test(n) ? 'codex' : /opencode/i.test(n) ? 'opencode' : /claude/i.test(n) ? 'claude' : '', p = this.about(id); if ((p.running || '') === k) return; p.running = k; this.onProgram?.(id, k); }
+  /* A window belongs to the program that reported there first, until the shell shows its prompt again or the session ends. What a program inside it starts (Claude Code runs opencode as a command) has the same token, but it must not change name, session or state of the window. */
+  claims(id, program) { if (!program) return true; const p = this.about(id); if (p.owner && p.owner !== program) return false; p.owner = program; return true; }
+  setRunning(id, name) { const k = programNamed(name), p = this.about(id); if ((p.running || '') === k) return; p.running = k; this.onProgram?.(id, k); }
   runningIn(id) { return this.program.get(id)?.running || this.kinds.get(id); }
   /* Does it tell its state (hooks, status line)? Codex does so only once the user has allowed the hooks, whatever kind of window it runs in. */
   reports(id) { const p = this.program.get(id); return !!p && p.reported > p.prompt; }
@@ -144,7 +149,7 @@ class HookServer {
   inboxOf(id) { return this.program.get(id)?.inbox || 0; }
   answerOf(id) { return this.program.get(id)?.answer || ''; }
   noteProgram(id, event, data) {
-    const p = this.about(id); if (event === 'SessionEnd') { p.reported = p.connected = 0; p.answer = ''; return; } p.reported = this.tick(); if (event === 'Inbox') p.inbox = (p.inbox || 0) + 1;
+    const p = this.about(id); if (event === 'SessionEnd') { p.reported = p.connected = 0; p.answer = ''; p.owner = ''; return; } p.reported = this.tick(); if (event === 'Inbox') p.inbox = (p.inbox || 0) + 1;
     if (event === 'UserPromptSubmit') { p.turn++; p.answer = ''; } else if ((event === 'Stop' || event === 'StopFailure') && !agentOf(data)) p.answer = cleanAnswer(data.last_assistant_message);
   }
   /* Creates state, token and settings file for a pane. The file holds no token, only the name of the environment variable. */
@@ -184,7 +189,7 @@ class HookServer {
     let total = 0; const parts = [];
     q.on('data', d => { total += d.length; if (total <= 65536) parts.push(d); });
     q.on('error', () => reply(400));
-    q.on('end', () => { if (this.tokens.get(id) !== token) return reply(403); try { if (total <= 65536) this.reportStatus(id, checkStatus(JSON.parse(Buffer.concat(parts).toString('utf8')))); } catch {} reply(200); });
+    q.on('end', () => { if (this.tokens.get(id) !== token) return reply(403); try { if (total <= 65536 && this.claims(id, 'claude')) this.reportStatus(id, checkStatus(JSON.parse(Buffer.concat(parts).toString('utf8')))); } catch {} reply(200); });
   }
   /* The session is over: later status reports with its session_id are ignored. If the event has none, the one reported last is meant. */
   markSessionEnded(id, data) {
@@ -213,7 +218,7 @@ class HookServer {
     let total = 0; const parts = [], gone = new AbortController(); q.on('data', d => { total += d.length; if (total <= 65536) parts.push(d); }); q.on('error', () => answer(400)); a.on('close', () => gone.abort()); /* the caller has given up */
     q.on('end', async () => {
       if (this.tokens.get(id) !== token) return answer(403); if (total > 65536) return answer(413); let m; try { m = JSON.parse(Buffer.concat(parts).toString('utf8')); } catch { return answer(400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }); }
-      if (m?.method === 'initialize' && this.states.has(id)) { this.about(id).connected = this.tick(); this.setRunning(id, m.params?.clientInfo?.name); } /* a program in this window has started */
+      if (m?.method === 'initialize' && this.states.has(id) && this.claims(id, programNamed(m.params?.clientInfo?.name))) { this.about(id).connected = this.tick(); this.setRunning(id, m.params?.clientInfo?.name); } /* a program in this window has started */
       /* A call that may take long: the answer begins at once with blanks, which JSON allows. Otherwise the HTTP client of the program gives up after some minutes of silence. */
       if (this.control.takesLong(m)) {
         a.writeHead(200, { 'Content-Type': 'application/json', Connection: 'close' }); a.write(' '); const beat = setInterval(() => a.write(' '), this.beatMs || 15000);
@@ -240,7 +245,7 @@ class HookServer {
       try {
         /* The event is already in the path, a body that is too large or broken does not change that */
         let data = {}; if (total <= MAX_BODY) { try { data = JSON.parse(Buffer.concat(parts).toString('utf8')) || {}; } catch {} }
-        if (typeof data !== 'object' || Array.isArray(data)) data = {};
+        if (typeof data !== 'object' || Array.isArray(data)) data = {}; if (!this.claims(m[1], program)) return reply(200);
         /* Report the state first, then answer: this way the interface already knows when the answer gets back */
         const prev = this.states.get(m[1]), sid = isText(data.session_id) ? data.session_id : null;
         if (sid && (m[2] === 'SessionStart' || m[2] === 'UserPromptSubmit')) this.endedSessions.get(m[1])?.delete(sid); /* an ended session that was continued in the same window counts again */

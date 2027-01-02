@@ -9,8 +9,10 @@ let queue = Promise.resolve();
 /* One after the other, in the order of the events. A report that fails or takes too long is dropped, OpenCode never waits for it. */
 const report = (event, data) => { queue = queue.then(() => fetch(url + event, { method: 'POST', headers: { 'X-Terminal-Token': token, 'X-Terminal-Program': 'opencode', 'Content-Type': 'application/json' }, body: JSON.stringify(data), signal: AbortSignal.timeout(1500) }).then(r => r.arrayBuffer())).catch(() => {}); };
 
+/* An opencode that was started by the one in this window inherits everything, also this plugin. Only the first one speaks for the window. */
+const RUN = 'TERMINAL_OPENCODE_RUN', nested = () => { const r = process.env[RUN]; if (r && r !== String(process.pid)) return true; process.env[RUN] = String(process.pid); return false; };
 function setup(ctx) {
-  if (!inPurr) return; const stop = new AbortController(), children = new Set(), answers = new Map(), tools = new Map(); let model, aliveAt = 0;
+  if (!inPurr || nested()) return; const stop = new AbortController(), children = new Set(), answers = new Map(), tools = new Map(); let model, aliveAt = 0;
   /* For the watch over long work: that something is happening, at most every 10 s, and the name of a tool with a hash of what it was given. Never the content. */
   const alive = tokens => { if (tokens === undefined && Date.now() - aliveAt < 10000) return; aliveAt = Date.now(); report('Alive', tokens === undefined ? {} : { tokens }); };
   /* What the model is doing. 'waiting': it has the request and has sent nothing yet, a local model may read a long prompt for minutes. OpenCode itself says nothing in that time (measured with 2.6.7). */
