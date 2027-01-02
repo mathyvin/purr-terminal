@@ -32,7 +32,7 @@ process.stdin.setRawMode(true); process.stdin.resume(); process.stdin.on('data',
     if (c === '\u0001' || c === '\u0002') { paste = c === '\u0001'; continue; }
     if (grok) {
       if (paste && c === '\r') { line += '\n'; continue; }
-      if (c === '\x1b') { note({ esc: true }); continue; } if (c === '\x03') { if (line) { line = ''; note({ cleared: true }); } else if (job || approval) { approval = false; await esc(); } else note({ escAtRest: true }); continue; }
+      if (c === '\x1b') { note({ esc: true }); continue; } if (c === '\x03') { if (line) { line = ''; note({ cleared: true }); if (!job) foot('grok ready> '); } else if (job || approval) { approval = false; await esc(); } else note({ escAtRest: true }); continue; }
       if (c === '\n') { if (!line) continue; const text = line; line = ''; if (!job) { c = '\r'; line = text; } else { note({ hint: text }); clearTimeout(job.timer); await post('UserPromptSubmit', { prompt: text.slice(0, 300) }); note({ took: text }); work(text, 1500); job.fresh = true; /* not read yet: stopped now, it goes back into the input */ continue; } }
       if (c === '\r' && job) { const text = line; line = ''; waiting.push(text); note({ queued: text }); continue; }
     }

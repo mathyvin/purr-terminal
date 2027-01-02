@@ -18,7 +18,7 @@ const CORRECTION = /^(?!(?:nein danke|nee danke|no thanks|no thank you|no proble
 /* A short correction: at most 30 characters and it starts with one of the usual phrases. German and English words always both count, whatever language the app shows. */
 /* Is this text mostly made of texts we suggested ourselves (pasted from the diagnosis or from a tip)? Compared without case, signs and line breaks. */
 function mostlyOwn(text, own, share = 0.6) {
-  let rest = clean(text); const all = rest.length; if (all < 20) return false;
+  let rest = clean(text); const all = rest.length; if (all < 20) return false; if (all >= 150 && (own || []).some(o => clean(o).startsWith(rest))) return true; /* the hook of Codex hands on only the first 300 characters */
   for (const o of [...new Set((own || []).map(clean))].filter(x => x.length >= 20).sort((a, b) => b.length - a.length)) rest = rest.split(o).join(' ');
   return (all - rest.replace(/\s+/g, ' ').trim().length) / all >= share;
 }
@@ -55,12 +55,12 @@ class Tips {
   reset() { this.panes = new Map(); this.tips = []; this.ruleLast = new Map(); this.lastCallAt = 0; this.pausedUntil = 0; this.pauseReason = ''; this.busy = false; this.note = null; this.shownClusters = new Set(); }
   loadMemory() {
     let m = null; try { m = this.o.memory?.load(); } catch {} const today = dayOf(this.now()); m = m && typeof m === 'object' ? m : {};
-    const usage = m.usage?.day === today ? { day: today, claude: +m.usage.claude || 0, codex: +m.usage.codex || 0 } : { day: today, claude: 0, codex: 0 };
+    const count = v => Number.isSafeInteger(v) && v > 0 ? v : 0, usage = m.usage?.day === today ? { day: today, claude: count(m.usage.claude), codex: count(m.usage.codex) } : { day: today, claude: 0, codex: 0 };
     const suggested = {}; if (m.suggested && typeof m.suggested === 'object') for (const [k, v] of Object.entries(m.suggested)) if (v === today || k.startsWith('library|') && this.recent(v)) suggested[k] = v;
     return { usage, muted: Array.isArray(m.muted) ? m.muted.filter(x => typeof x === 'string').slice(0, 500) : [], suggested };
   }
   /* A plugin that is not installed is suggested at most once a week, in all projects together */
-  recent(day) { const t = Date.parse(day + 'T00:00:00'), age = this.now() - t; return Number.isFinite(t) && age >= 0 && age < LIBRARY_DAYS * 86400000; }
+  recent(day) { if (typeof day !== 'string') return false; const t = Date.parse(day + 'T00:00:00'), age = this.now() - t; return Number.isFinite(t) && age >= 0 && age < LIBRARY_DAYS * 86400000; }
   saveMemory() { try { this.o.memory?.save(this.mem); } catch {} }
   bumpUsage(provider) { const today = dayOf(this.now()); if (this.mem.usage.day !== today) this.mem.usage = { day: today, claude: 0, codex: 0 }; this.mem.usage[provider]++; this.saveMemory(); }
   emit() { try { this.o.onChange?.(this.snapshot()); } catch {} }
@@ -82,7 +82,7 @@ class Tips {
     if (!this.enabled || !isId(id)) return; const d = data && typeof data === 'object' && !Array.isArray(data) ? data : {}; const p = this.pane(id);
     if (typeof d.session_id === 'string' && d.session_id !== p.sessionId) { if (p.sessionId) this.newSession(p); p.sessionId = d.session_id.slice(0, 200); }
     if (event === 'UserPromptSubmit') return this.prompt(id, p, d);
-    if (p.task && (event === 'SubagentStart' || event === 'PreToolUse' && /^(?:Agent|Task)$/i.test(d.tool_name))) { const x = p.prompts.find(x => x.id === p.task.id); if (x) x.agents = true; } /* it already hands work out: no hint at workers for this task */
+    if (p.task && (event === 'SubagentStart' || event === 'PreToolUse' && /^(?:Agent|Task)$/i.test(d.tool_name))) { const x = p.prompts.find(x => x.id === p.task.id); if (x) x.agents = true; const n = this.tips.length, now = p.task.id; this.tips = this.tips.filter(t => !(t.kind === 'workers' && t.paneId === id && t.task === now)); if (n !== this.tips.length) this.emit(); } /* it already hands work out: no hint at workers for this task */
     if (event === 'PreToolUse' && d.tool_name === 'Skill' && typeof d.tool_input?.skill === 'string') p.used.add(d.tool_input.skill.trim().toLowerCase());
     else if (event === 'Stop' && !d.agent_id) this.stopped(id, p);
     else if (event === 'SessionEnd') { this.newSession(p); const n = this.tips.length; this.tips = this.tips.filter(t => t.paneId !== id || t.kind !== 'context'); if (n !== this.tips.length) this.emit(); }
@@ -174,7 +174,7 @@ class Tips {
       this.mem.suggested[(library ? 'library' : project) + '|' + s.id] = dayOf(this.now()); this.saveMemory();
       this.addTip({ paneId: id, art: 'skill', kind: library ? 'library' : 'skill', title: '', sentence: a.skillReason, text: s.invoke, skill: { id: s.id, invoke: s.invoke, ...(library ? { maker: s.maker, official: s.official, program: s.program } : {}) }, stamp }); shown++;
     }
-    if (a.workers && !p.prompts.find(x => x.id === task.id)?.agents) { this.addTip({ paneId: id, art: 'workers', kind: 'workers', title: '', sentence: '', text: workersText(a.workers), params: { n: a.workers.parts.length }, workers: { parts: a.workers.parts.map(({ name, does, area }) => ({ name, does, area })), reviewer: a.workers.reviewer }, stamp }); shown++; }
+    if (a.workers && !p.prompts.find(x => x.id === task.id)?.agents) { this.addTip({ paneId: id, art: 'workers', kind: 'workers', title: '', sentence: '', text: workersText(a.workers), params: { n: a.workers.parts.length }, workers: { parts: a.workers.parts.map(({ name, does, area }) => ({ name, does, area })), reviewer: a.workers.reviewer }, task: task.id, stamp }); shown++; }
     if (!shown && manual) this.note = { kind: 'good', paneId: id, at: this.now() };
     this.emit(); return { status: shown ? 'shown' : 'nothing' };
   }

@@ -29,7 +29,7 @@ const cleanAnswer = t => typeof t === 'string' ? t.replace(/[\u0000-\u0008\u000b
 const marks = t => (String(t || '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '').match(/(?:task|hint)fromthewindow|pasted\d+lines/g) || []).length;
 /* The last lines on the screen while Claude Code ("esc to interrupt"), Codex (the same) or OpenCode ("esc interrupt", "esc again to interrupt") work */
 const lastLines = t => String(t || '').split('\n').filter(l => /\S/.test(l)).slice(-6).join('\n'), worksOnScreen = t => /\besc (?:again )?(?:to )?interrupt\b/i.test(lastLines(t));
-const taskText = (name, text, kind = 'Task') => `[${kind} from the window "${String(name).replace(/["\n]/g, "'").slice(0, 80)}", sent through Purr]\n\n${text}`; /* the head also keeps a text that begins with / or ! from being a command */
+const taskText = (name, text, kind = 'Task') => `[${kind} from the window "${cleanTask(name).replace(/["\n\t]/g, "'").slice(0, 80)}", sent through Purr]\n\n${text}`; /* the head also keeps a text that begins with / or ! from being a command */
 
 class Teamwork {
   /* hooks, sessions: the real ones. ui(op, args, ms): asks the interface. on(): is the control switched on (it can be switched off in the middle). fail(code): makes the error of a call. */
@@ -66,7 +66,9 @@ class Teamwork {
   does(id) { return BEHAVIOR[this.hooks.runningIn(id)] || {}; }
   drawn(id) { return !!this.does(id).drawn; }
   /* May the keys that take out a returned text be pressed? */
-  async leftOver(id) { const { filled } = this.does(id); if (!filled) return true; const { text } = await this.field(id); return filled.test(lastLines(text)) && !this.asks(id, text); }
+  async leftOver(id) { if (!this.does(id).filled) return true; const { text } = await this.field(id); return this.holds(id, text) && !this.asks(id, text); }
+  /* Is there something in its input? Only known for some. The user may have queued a text there that came back when it was stopped: it is not counted as a draft, and a task would take it along. */
+  holds(id, text) { const { filled } = this.does(id); return !!filled && filled.test(lastLines(text)); }
   /* The task or hint as it goes into the input of that program */
   paste(id, text) { const e = this.does(id).lineEnd; return `\x1b[200~${e ? text.replace(/\n/g, e) : text}\x1b[201~`; }
   /* Does the text from here still stand in the input, and no question over it? Only then the key is pressed once more. */
@@ -75,7 +77,7 @@ class Teamwork {
   asks(id, text) { const p = this.does(id).asks; return !!p && (typeof text !== 'string' || p.test(text)); } /* a screen that cannot be read counts as a question */
   async field(id) { try { return await this.ui('field', { window: id }) || {}; } catch { return {}; } }
   /* A window that was just opened needs a moment, and the user may just have finished typing */
-  async atRest(id) { const start = Date.now(), slow = this.drawn(id) && await this.sessions().isRunning(id) === true, end = start + (slow ? this.t.boot : this.t.ready); for (;;) { let o = this.obstacle(id); if (!o && this.drawn(id)) { const f = await this.field(id); if (!f.takes || !/\S/.test(f.text || '')) o = 'booting'; else if (this.asks(id, f.text)) o = 'approval'; } if (!o) return; if (!['noAgent', 'typing', 'booting'].includes(o) || Date.now() > end || o === 'typing' && Date.now() > start + this.t.ready || o === 'noAgent' && this.hooks.kindOf(id) === 'terminal') throw this.fail(o); await wait(250); } }
+  async atRest(id) { const start = Date.now(), slow = this.drawn(id) && await this.sessions().isRunning(id) === true, end = start + (slow ? this.t.boot : this.t.ready); for (;;) { let o = this.obstacle(id); if (!o && this.drawn(id)) { const f = await this.field(id); if (!f.takes || !/\S/.test(f.text || '')) o = 'booting'; else if (this.asks(id, f.text)) o = 'approval'; else if (this.holds(id, f.text)) o = 'typing'; } if (!o) return; if (!['noAgent', 'typing', 'booting'].includes(o) || Date.now() > end || o === 'typing' && Date.now() > start + this.t.ready || o === 'noAgent' && this.hooks.kindOf(id) === 'terminal') throw this.fail(o); await wait(250); } }
   /* Why nothing may be added to the work there or stopped now, or null. The same protections as for a task, only that it has to work. */
   async hurdle(id, typing = true) {
     const o = this.obstacle(id); if (o && !['busy', 'typing'].includes(o)) return o; const s = this.sessions(), t = this.t.typing; if (!typing && this.does(id).stopClears) typing = true;
@@ -110,6 +112,7 @@ class Teamwork {
     try {
       const s = this.bound(from, to), idle = { stopped: false, window: to, note: 'It was not working.' }; let o = await this.hurdle(to, false); if (o === 'idle') return idle; if (o) throw this.fail(o); await this.allow(from, to); if ((o = await this.hurdle(to, false)) === 'idle') return idle; if (o) throw this.fail(o);
       const typed = s.lastInputOf(to), ours = this.given.get(to) === this.hooks.turnOf(to), end = Date.now() + this.t.stop, sure = async () => this.hooks.stateOf(to)?.state === 'working' || await this.busyScreen(to, false) /* a key only if it surely works: a screen that cannot be read keeps it from counting as calm, no more */, busy = () => this.working(to, true), main = async () => this.hooks.stateOf(to)?.state === 'working' || await this.busyScreen(to);
+      if (Date.now() - typed < this.t.typing) throw this.fail('typing'); /* a key that came while the screen was read */
       /* Subagents do not count here: one in the background goes on after Esc, and more Esc would not change that */
       const press = async () => { if (this.does(to).asks && this.asks(to, (await this.field(to)).text)) throw this.fail('approval'); if (!this.open(to)) throw this.fail('closed'); const x = this.obstacle(to); if (x && !['busy', 'typing'].includes(x)) throw this.fail(x); if (s.lastInputOf(to) !== typed || this.does(to).stopClears && s.draftOf(to) || !s.agentWrite(to, this.does(to).stopKey || '\x1b')) throw this.fail('typing'); };
       const until = async (ok, ms) => { const e = Date.now() + ms; while (this.open(to) && Date.now() < e) { if (await ok()) return true; await wait(80); } return false; };
@@ -130,7 +133,7 @@ class Teamwork {
       const s = this.bound(from, to), calm = async () => { if (!await this.resting(to)) throw this.fail('busy'); await this.atRest(to); };
       await calm(); await this.allow(from, to, text); await calm(); this.hinted.delete(to);
       if (await this.sessions().isRunning(to) !== true) throw this.fail('noAgent'); /* a second way to know: is there a program in that shell at all? */
-      const o = this.obstacle(to); if (o) throw this.fail(o); const drawn = this.drawn(to), seen = drawn ? (await this.field(to)).text : '', before = marks(seen), turn = this.hooks.turnOf(to), typed = s.lastInputOf(to), late = this.obstacle(to) || (drawn && this.asks(to, seen) ? 'approval' : null); if (late) throw this.fail(late); /* reading the screen took a moment */
+      const o = this.obstacle(to); if (o) throw this.fail(o); const drawn = this.drawn(to), seen = drawn ? (await this.field(to)).text : '', before = marks(seen), turn = this.hooks.turnOf(to), typed = s.lastInputOf(to), late = this.obstacle(to) || (drawn && this.asks(to, seen) ? 'approval' : this.holds(to, seen) ? 'typing' : null); if (late) throw this.fail(late); /* reading the screen took a moment */
       if (!s.agentWrite(to, this.paste(to, taskText(name, text)))) throw this.fail(s.same() ? 'typing' : 'closed'); await wait(this.t.paste + Math.min(1500, text.length / 10));
       if (drawn) { const until = Date.now() + this.t.arrive; let there = false; while (!(there = marks((await this.field(to)).text) > before) && Date.now() < until && this.open(to)) await wait(150); if (!there && !turn) throw this.fail(this.open(to) ? 'lost' : 'closed'); } /* later the screen is full of other text, and by then the input is known to work */
       if (this.does(to).asks && this.asks(to, (await this.field(to)).text)) throw this.fail('leftover'); if (this.obstacle(to) || s.lastInputOf(to) !== typed || !s.agentWrite(to, '\r')) throw this.fail(this.open(to) ? 'leftover' : 'closed');
@@ -167,10 +170,12 @@ class Teamwork {
     return { ...r, event, ...(event === 'question' ? { note: 'Only the user can answer it. Tell them.' } : event === 'nothing_new' ? { note: 'It is still working. Call supervise_window again.' } : {}), activity: this.hooks.watch.status(to) };
   }
   async status(from, to) {
-    await this.allow(from, to); await this.hooks.watch.lookForFiles(to, this.folderOf(to)); const r = this.result(to), v = this.hooks.values?.get(to); if (r.finished && !await this.resting(to)) Object.assign(r, { finished: false, state: 'working' }); delete r.answer;
+    await this.allow(from, to); const s = this.bound(from, to); await this.hooks.watch.lookForFiles(to, this.folderOf(to)); const r = this.result(to), v = this.hooks.values?.get(to); if (r.finished && !await this.resting(to)) Object.assign(r, { finished: false, state: 'working' }); delete r.answer; this.still(s);
     return { ...r, program: this.hooks.runningIn(to), ...(v?.model ? { model: v.model } : {}), ...(v?.context ? { context_percent: v.context.pct } : {}), activity: this.hooks.watch.status(to) };
   }
+  /* Reading takes a moment too: nothing is handed out once the control was switched off or a window closed */
+  still(s) { if (!s.same()) throw this.fail(this.on() ? 'closed' : 'off'); }
   /* The last answer if the program reported one, and what is on the screen */
-  async read(from, to) { await this.allow(from, to); const { text } = await this.ui('screen', { window: to }) || {}, r = this.result(to); if (r.finished && !await this.resting(to)) { r.finished = false; r.state = 'working'; delete r.answer; } return { ...r, screen: cleanAnswer(text), ...(/\S/.test(text || '') ? {} : { note: 'The window shows nothing yet, its program is still starting.' }) }; }
+  async read(from, to) { await this.allow(from, to); const s = this.bound(from, to); const { text } = await this.ui('screen', { window: to }) || {}, r = this.result(to); if (r.finished && !await this.resting(to)) { r.finished = false; r.state = 'working'; delete r.answer; } this.still(s); return { ...r, screen: cleanAnswer(text), ...(/\S/.test(text || '') ? {} : { note: 'The window shows nothing yet, its program is still starting.' }) }; }
 }
 module.exports = { worksOnScreen, Teamwork, TEAM_ERRORS, HEAD, MAX_WAIT, MAX_MINUTES, marks, cleanTask, cleanAnswer, taskText };

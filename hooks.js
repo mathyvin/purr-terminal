@@ -64,7 +64,7 @@ function transition(prev, event, data = {}, now = Date.now()) {
   return f;
 }
 /* Approvals that come only as notifications do not say for which tool. Each belongs to a tool that has begun and not ended, so there are never more open ones than running tools. */
-function settleNotices(f, running) { if (f.pending.length <= running) return; f.pending.splice(0, f.pending.length - running); if (!f.pending.length && f.state === 'waiting') { f.state = 'working'; f.since = Date.now(); } }
+function settleNotices(f, running) { /* not while a tool is missing in the count (blind) */ if (f.pending.length <= running) return; f.pending.splice(0, f.pending.length - running); if (!f.pending.length && f.state === 'waiting') { f.state = 'working'; f.since = Date.now(); } }
 /* Checks the status line report. Nothing of it is passed on unchecked, nonsense becomes null. */
 const intIn = (v, a, b) => typeof v === 'number' && Number.isFinite(v) && Number.isInteger(v) && v >= a && v <= b ? v : null;
 const percent = v => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 100 ? v : null;
@@ -133,7 +133,7 @@ class HookServer {
   about(id) { let p = this.program.get(id); if (!p) this.program.set(id, p = { reported: 0, prompt: 0, connected: 0, turn: 0, answer: '' }); return p; }
   tick() { return this.lastTick = Math.max(Date.now(), (this.lastTick || 0) + .001); } /* two reports in the same millisecond still have an order */
   sawPrompt(id) {
-    const prev = this.states.get(id); if (!prev) return; Object.assign(this.about(id), { prompt: this.tick(), connected: 0, owner: '' }); this.setRunning(id, '');
+    const prev = this.states.get(id); if (!prev) return; Object.assign(this.about(id), { prompt: this.tick(), connected: 0, owner: '', answer: '' }); this.setRunning(id, '');
     /* The shell is back, so the program that failed is gone. It does not always say so itself, and its error would stay for whatever runs there next. */
     if (prev.state !== 'error') return; const next = { ...prev, state: 'ready', since: Date.now(), agents: [], pending: [], mode: null };
     this.clearValues(id); this.states.set(id, next); this.onChange(id, next, { event: 'Prompt', calling: false });
@@ -152,7 +152,7 @@ class HookServer {
   answerOf(id) { return this.program.get(id)?.answer || ''; }
   noteProgram(id, event, data) {
     const p = this.about(id); if (event === 'SessionEnd') { p.reported = p.connected = 0; p.answer = ''; p.owner = ''; return; } p.reported = this.tick(); if (event === 'Inbox') p.inbox = (p.inbox || 0) + 1;
-    if (event === 'UserPromptSubmit') { p.turn++; p.answer = ''; } else if ((event === 'Stop' || event === 'StopFailure') && !agentOf(data)) p.answer = cleanAnswer(data.last_assistant_message);
+    if (!agentOf(data) && /^(UserPromptSubmit|Stop|StopFailure|Interrupt)$/.test(event)) p.blind = false; if (event === 'UserPromptSubmit') { p.turn++; p.answer = ''; } else if ((event === 'Stop' || event === 'StopFailure') && !agentOf(data)) p.answer = cleanAnswer(data.last_assistant_message);
   }
   /* Creates state, token and settings file for a pane. The file holds no token, only the name of the environment variable. */
   register(id, folder, kind = 'claude') {
@@ -200,7 +200,7 @@ class HookServer {
   }
   /* Codex names its model in every event. Only the name is taken (cleaned like the one of the status line), the context stays as it is. */
   reportModel(id, d) {
-    if (!BEHAVIOR[this.kinds.get(id)]?.modelInHooks || typeof d.model !== 'string' || this.endedSessions.get(id)?.has(d.session_id)) return;
+    if (this.kinds.get(id) === 'terminal' || !BEHAVIOR[this.runningIn(id)]?.modelInHooks || typeof d.model !== 'string' || this.endedSessions.get(id)?.has(d.session_id)) return;
     const t = d.model.replace(/[\u0000-\u001f\u007f]/g, '').trim(); if (t.length < 1 || t.length > 40) return;
     const prev = this.values.get(id); if (prev?.model === t) return; const next = { model: t, context: prev?.context ?? null }; this.values.set(id, next); this.onValues?.(id, next);
   }
@@ -246,9 +246,9 @@ class HookServer {
       if (this.tokens.get(m[1]) !== expected) return reply(403); /* the window was closed while the body arrived, and another one may have its number now */
       try {
         /* The event is already in the path, a body that is too large or broken does not change that */
-        let data = {}, whole = false; if (total <= MAX_BODY) { try { data = JSON.parse(Buffer.concat(parts).toString('utf8')) || {}; whole = true; } catch {} }
-        if (typeof data !== 'object' || Array.isArray(data)) data = {}; if (!this.claims(m[1], program)) return reply(200);
-        if (BEHAVIOR[program]?.adapt) { const r = whole && BEHAVIOR[program].adapt(m[2], data); /* without its content nobody knows whether it is about a subagent */ if (!r) return reply(200); m[2] = r.event; data = r.data; } if (program && !this.program.get(m[1])?.running && m[2] !== 'SessionEnd') this.setRunning(m[1], program); /* not every program connects to the window control */
+        let data = {}, whole = false; if (total <= MAX_BODY) { try { data = JSON.parse(Buffer.concat(parts).toString('utf8')); whole = !!data && typeof data === 'object' && !Array.isArray(data); } catch {} }
+        if (!whole) data = {}; if (isText(data.session_id) && this.endedSessions.get(m[1])?.has(data.session_id) && !/^(SessionStart|UserPromptSubmit|SessionEnd)$/.test(m[2])) return reply(200); /* late report of a session that is over: another program may be there by now */ if (!this.claims(m[1], program)) return reply(200);
+        if (BEHAVIOR[program]?.adapt) { const r = whole && BEHAVIOR[program].adapt(m[2], data); /* without its content nobody knows whether it is about a subagent */ if (!r) { if (!whole && m[2] === 'PreToolUse') this.about(m[1]).blind = true; return reply(200); } m[2] = r.event; data = r.data; } if (program && m[2] !== 'SessionEnd') this.setRunning(m[1], program); /* not every program connects to the window control */
         /* Report the state first, then answer: this way the interface already knows when the answer gets back */
         const prev = this.states.get(m[1]), sid = isText(data.session_id) ? data.session_id : null;
         if (sid && (m[2] === 'SessionStart' || m[2] === 'UserPromptSubmit')) this.endedSessions.get(m[1])?.delete(sid); /* an ended session that was continued in the same window counts again */
@@ -257,7 +257,7 @@ class HookServer {
         if (prev) {
           this.watch.note(m[1], m[2], data, prev.state === 'working' || prev.state === 'waiting'); this.noteProgram(m[1], m[2], data); this.reportModel(m[1], data);
           const notices = BEHAVIOR[program]?.notices; if (notices) data.each = ++this.notices;
-          const next = transition(prev, m[2], data); if (notices && /^PostToolUse/.test(m[2])) settleNotices(next, this.watch.of(m[1])?.running.size || 0);
+          const next = transition(prev, m[2], data); if (notices && /^PostToolUse/.test(m[2]) && !this.about(m[1]).blind) settleNotices(next, this.watch.of(m[1])?.running.size || 0);
           const calling = callsUser(m[2], data), mode = realMode(data.permission_mode); if (m[2] === 'SessionEnd') next.mode = null; else if (mode) next.mode = mode; this.states.set(m[1], next); if (m[2] === 'SessionEnd') { this.markSessionEnded(m[1], data); this.clearValues(m[1]); this.sessionOf.delete(m[1]); } this.onEvent?.(m[1], m[2], data);
           if (calling || next.state !== prev.state || next.agents.length !== prev.agents.length || next.pending.length !== prev.pending.length || next.mode !== prev.mode) this.onChange(m[1], next, { event: m[2], calling });
         }

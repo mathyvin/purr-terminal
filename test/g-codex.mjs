@@ -101,7 +101,7 @@ await test('Hook server: wrong token and unknown events are refused for a Codex 
 });
 await test('Values of an ended session do not stay: a late report of the ended session sets nothing', async () => {
   run('w1', 'UserPromptSubmit', { session_id: 'old', model: 'gpt-old', prompt: 'a' }); await a.wait(250); run('w1', 'SessionEnd', { session_id: 'old' }); await a.wait(250);
-  run('w1', 'Stop', { session_id: 'old', model: 'gpt-old' }); await a.wait(250); equal([await field('w1', 'model'), await field('w1', 'state')], ['', 'done'], 'late report of the ended session: no model, the state follows the event as with Claude');
+  run('w1', 'Stop', { session_id: 'old', model: 'gpt-old' }); await a.wait(250); equal([await field('w1', 'model'), await field('w1', 'state')], ['', 'ready'], 'late report of the ended session: no model, and no state: another program may be there by now');
 });
 await test('A file codex-hook.cmd in a foreign project is never run instead of ours, claude typed in a Codex window still gets its settings, and codex typed in a plain window finds the hook command', async () => {
   const dir = await a.js('panes.w2.folder'), mark = T + '/fremd.txt'; rmSync(mark, { force: true }); writeFileSync(dir + '/codex-hook.cmd', `@echo lief > "${mark.replace(/\//g, '\\')}"\r\n`);

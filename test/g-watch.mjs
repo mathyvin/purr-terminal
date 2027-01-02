@@ -34,6 +34,18 @@ await test('No result: busy, but no file changes; a new file ends it, and too ma
 /* What can happen between two looks. Found in a review by another model. */
 const { Teamwork } = rq('../teamwork.js'), sleep = ms => new Promise(r => setTimeout(r, ms)), mk = () => { const x = { on: true, token: 't', s: { state: 'done', since: 1, agents: [], pending: [] }, screen: '', wrote: [], ask: async () => ({ answer: 'yes' }), field: null, input: 0, turn: 1 }; x.team = new Teamwork({ on: () => x.on, fail: c => new Error(c), folderOf: () => '', times: { settle: 300, minute: 1000, paste: 10, again: 200, typing: 50, start: 100, arrive: 100 }, sessions: () => ({ has: () => true, guarded: () => false, draftOf: () => 0, lastInputOf: () => x.input, lastEnterOf: () => 0, isRunning: async () => true, agentWrite: (_i, d) => { x.wrote.push(d); return true; } }),
   hooks: { stateOf: () => x.s, tokenOf: () => x.token, present: () => true, reports: () => true, connectedAt: () => 1, turnOf: () => x.turn, inboxOf: () => 0, runningIn: () => x.kind || 'claude', kindOf: () => 'claude', answerOf: () => 'old answer', values: new Map(), watch: new Watch() }, ui: async op => op === 'consent' ? x.ask() : x.field ? x.field() : { text: x.screen, takes: true } }); return x; };
+await test('Grok: a text of the user that came back into the input is not sent along with a task', async () => {
+  const x = mk(); x.kind = 'grok'; x.team.t.ready = 300; x.screen = 'my own words\nEnter:send'; equal(await x.team.send('w1', 'w2', 'task', 'Lead').catch(e => e.message), 'typing', 'refused'); equal(x.wrote, [], 'nothing written');
+  x.screen = 'ready'; x.field = () => ({ text: x.wrote.length ? '[Task from the window "Lead"' : x.screen, takes: true }); await x.team.send('w1', 'w2', 'task', 'Lead').catch(() => {}); check(x.wrote.length >= 2, 'an empty input takes it');
+});
+await test('Grok: a key that comes while the screen is read keeps the stop away, and a question broken into lines is one', async () => {
+  const x = mk(); x.kind = 'grok'; x.team.t.typing = 2000; x.s.state = 'working'; x.team.pairs.add('w1>w2'); let reads = 0; x.field = () => { if (++reads === 2) x.input = Date.now(); return { text: 'Ctrl+c:cancel', takes: true }; }; equal(await x.team.stop('w1', 'w2').catch(e => e.message), 'typing', 'refused'); equal([reads, x.wrote], [2, []], 'no key');
+  for (const t of ['1 (x) Yes, proceed', '1 (x) Yes,\n     proceed', '│ Yes, │\n│ proceed │', 'Do you trust\nthe contents']) check(x.team.asks('w2', t), t); check(!x.team.asks('w2', 'Yes, we can proceed'), 'other words');
+});
+await test('Nothing is read from a window any more once the control was switched off while the screen was read', async () => {
+  for (const op of ['read', 'status']) { const x = mk(); x.team.pairs.add('w1>w2'); x.team.hinted.add('w2'); x.screen = 'secret'; const p = x.team[op]('w1', 'w2').then(r => JSON.stringify(r), e => e.message); await sleep(50); x.on = false; x.team.clear(); equal(await p, 'off', op); }
+});
+await test('The name of a window carries no control characters into another one', () => { const { taskText } = rq('../teamwork.js'); equal(taskText('a\x1b[201~\rb"', 'x').split('\n')[0], '[Task from the window "a[201~\'b\'", sent through Purr]', 'head'); });
 await test('Between two looks: a subagent still at work is not done', async () => {
   const x = mk(); x.s.agents = ['sub']; const r = await x.team.supervise('a', 'b', { minutes: 1 }); equal([r.event, r.finished, 'answer' in r], ['nothing_new', false, false], 'done, but a subagent works');
 });

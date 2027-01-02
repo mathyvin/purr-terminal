@@ -73,7 +73,7 @@ class Sessions {
     const env = {}, control = hooks.controlArgs?.(id) || { claude: '', codex: '' }; /* one more argument for claude and codex, empty if the window control is off */
     for (const [k, v] of Object.entries(process.env)) if (!INHERITED.test(k) && v !== undefined) env[k] = v;
     const content = hooks.openCodeContent?.(id, process.env.OPENCODE_CONFIG_CONTENT || '');
-    return Object.assign(env, updateSwitch(process.env), { TERMINAL_OPENCODE_CONFIG: content || '', TERMINAL_GROK_PLUGIN: hooks.grokPlugin || '',
+    return Object.assign(env, updateSwitch(process.env), { TERMINAL_OPENCODE_CONFIG: content || '', TERMINAL_OPENCODE_OWN: content ? process.env.OPENCODE_CONFIG_CONTENT || '' : '', TERMINAL_GROK_PLUGIN: hooks.grokPlugin || '',
       TERM: 'xterm-256color', COLORTERM: 'truecolor', TERM_PROGRAM: 'purr', TERM_PROGRAM_VERSION: require('./package.json').version,
       TERMINAL_PANE: id, TERMINAL_OSC: hooks.oscOf(id), TERMINAL_HOOK_TOKEN: hooks.tokenOf(id), TERMINAL_HOOK_URL: `${hooks.base}/h/${id}/`, TERMINAL_SETTINGS: settings || '', TERMINAL_CONTROL_CLAUDE: control.claude, TERMINAL_CONTROL_CODEX: control.codex, TERMINAL_HOOK_BIN: this.hookBin, TERMINAL_HOOK_APP: process.execPath, TERMINAL_HOOK_SCRIPT: path.join(__dirname, 'codex-hook.js')
     });
