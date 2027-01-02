@@ -86,7 +86,8 @@ const closeAll = () => a.js(`(() => { document.querySelectorAll('dialog[open]').
 /* Every view in turn: [name, open, optional close] */
 const VIEWS = [
   ['main view (top bar, sidebar, windows, footers, limits)', async () => { await a.js(fillScreen(ROOT + '/other')); }, ['bar.settings','state.waiting','foot.guard','foot.ended','codex.hint.hooks','limits.window.week']],
-  ['observer: tips and rules', async () => { await a.js(`observerOpen = true; observerView = 'tips'; renderAll(); 0`); }, ['obs.title','tips.name','tips.copyCall','rules.view','rules.mute','rules.undo']],
+  ['observer: tips and rules', async () => { await a.js(`observerOpen = true; observerView = 'tips'; tipsChosen = null; renderAll(); 0`); }, ['obs.title','tips.name','tips.more','tips.copyWorkers','tip.workers.task','rules.view','rules.mute','rules.undo']],
+  ...[['t5', 'tips.copyCall'], ['t7', 'tips.copyInstall'], ['t1', 'tips.showText'], ['t6', 'tips.draftFailed']].map(([id, key]) => ['observer: tip ' + id + ' in front', async () => { await a.js(`observerOpen = true; observerView = 'tips'; tipsChosen = '${id}'; renderAll(); 0`); }, [key]]),
   ['observer: diagnosis', async () => { await a.js(`observerOpen = true; observerView = 'diagnosis'; renderAll(); 0`); }, ['diag.check.context','diag.group.free','diag.group.call','diag.tab.diagnosis','diag.ok']],
   ['settings menu', async () => { await a.js(`document.querySelector('#settingsMenu').showPopover(); 0`); }, ['lang.label','set.sidebar','set.footer','set.avatar','tips.writer']],
   ['layout menu', async () => { await a.js(`document.querySelector('#layoutMenu').showPopover(); 0`); }, ['lay.title','lay.save','lay.profiles']],

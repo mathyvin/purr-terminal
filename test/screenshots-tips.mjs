@@ -34,7 +34,7 @@ await a.js("bridge.tipsAction('analyze', 'w1')"); setMode({ draft: { name: "ki-d
 await reach(4);
 await a.click('.pane[data-id="w1"] .term'); await a.mouse('mouseMoved', 700, 5, { button: 'none' }); await a.wait(800); await a.screenshot(B + '/tips-2-bar-collapsed.png');
 /* unfolded: the better task, the rule, the draft of the new skill */
-for (let k = 0; k < 2; k++) { await a.click('#observer .advice-title[aria-expanded="false"]'); await a.wait(200); }
+await a.js(`document.querySelector('#observer [data-tips="open"]')?.click(); document.querySelector('#observer [data-fk="row:' + tipsList().find(t => t.kind === 'newskill').id + '"]').click(); 0`); await a.wait(200);
 const draftButton = '#observer [data-tips="draft"]'; await a.click(draftButton); for (let k = 0; k < 60 && !(await a.js('document.querySelector("#observer .advice-text") && [...document.querySelectorAll("#observer .advice-text")].some(x => x.textContent.startsWith("---"))')); k++) await a.wait(250);
 await a.mouse('mouseMoved', 700, 5, { button: 'none' }); await a.wait(500); await a.screenshot(B + '/tips-3-bar-unfolded.png');
 await a.js('updateSettings({observerWidth: 260}); 0'); await a.wait(700); await a.screenshot(B + '/tips-4-bar-narrowest.png');

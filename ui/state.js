@@ -8,7 +8,7 @@ let order = [], tree = null, active = null, maximized = null, previousLayout = n
 const DIAG_DEFAULT = ['context', 'usage', 'instructions', 'skills', 'models']; /* the free checks are ticked at first, the ones with a call are not */
 let diagPrefs = { checked: [...DIAG_DEFAULT] }, diagData = null, observerView = 'tips'; /* diagnosis: the ticks are saved, the results come from the main process */
 let setupDone = false; /* the setup of the first start: saved as { done: true } once it was finished or skipped */
-let tipsPrefs = { on: false, provider: '' }, tipsData = null; const tipsOpen = new Set(); /* tips: switch and provider are saved, the data comes from the main process */
+let tipsPrefs = { on: false, provider: '' }, tipsData = null; let tipsChosen = null; const tipsOpen = new Set(); /* tips: switch and provider are saved, the data comes from the main process */
 let counter = 0, recent = [], profiles = [], platform = 'win32', successUntil = 0, loading = true;
 const leaf = id => ({ id }), split = (dir, a, b, r = .5) => ({ dir, r, a, b });
 
