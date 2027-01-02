@@ -8,6 +8,8 @@ const path = require('node:path');
 const { findStatusLine, gitBash } = require('./statusline');
 const { sessionId, realMode } = require('./resume');
 const { openCodeConfig } = require('./opencode');
+const { firstState, isProgram } = require('./ui/programs.js');
+const { BEHAVIOR, programNamed } = require('./programs');
 const { cleanAnswer } = require('./teamwork');
 const { Watch } = require('./watch');
 const { claudeConfig, codexArg, ALLOW } = require('./control');
@@ -21,7 +23,7 @@ const MAX_BODY = 1024 * 1024;
 const NOTIFY_CALLS = new Set(['permission_prompt', 'elicitation_dialog', 'elicitation_url_dialog']);
 
 /* A Codex or OpenCode window starts as 'unknown': until the first report arrives we cannot know (the user may not have trusted the hooks yet), and 'ready' would be a guess. */
-const initialState = (kind = 'claude') => ({ state: kind === 'codex' || kind === 'opencode' ? 'unknown' : 'ready', since: Date.now(), agents: [], pending: [], mode: null }); /* mode: the approval mode the program reported last (permission_mode), null as long as none was reported */
+const initialState = (kind = 'claude') => ({ state: firstState(kind), since: Date.now(), agents: [], pending: [], mode: null }); /* mode: the approval mode the program reported last (permission_mode), null as long as none was reported */
 const isText = v => typeof v === 'string' && v.length > 0 && v.length < 200;
 const agentOf = d => isText(d.agent_id) ? d.agent_id : '';
 /* PermissionRequest has no tool_use_id. Events that belong together are recognized by agent, tool and input. The whole input goes into the key (as a hash), not just its beginning. */
@@ -89,9 +91,6 @@ function checkStatus(b, now = Date.now()) {
   const sessionName = typeof o.sessionName === 'string' && o.sessionName.length > 0 && o.sessionName.length <= 300 ? o.sessionName : null; /* the name of the session (own name or the title Claude Code made up), cleaned later in topic.js */
   return { ...(sessionId ? { sessionId } : {}), ...(sessionName ? { sessionName } : {}), model, context: pct === null ? null : { pct, tokens: intIn(k.tokens, 0, 1e8), size: intIn(k.size, 1000, 1e8) }, fiveHour: checkLimit(o.fiveHour, 'fiveHour', now), week: checkLimit(o.week, 'week', now), ...(cache ? { cache } : {}), ...(usage ? { usage } : {}), ...(durationMs !== null ? { durationMs } : {}) };
 }
-
-/* The program behind the name it gives when it connects */
-const programNamed = name => { const n = String(name || ''); return /codex/i.test(n) ? 'codex' : /opencode/i.test(n) ? 'opencode' : /claude/i.test(n) ? 'claude' : ''; };
 
 /* Does the event call for the user's attention? Then the typing guard applies, even if an approval was already pending. */
 const callsUser = (e, d) => e === 'PermissionRequest' || (e === 'Notification' && NOTIFY_CALLS.has(d.notification_type));
@@ -198,7 +197,7 @@ class HookServer {
   }
   /* Codex names its model in every event. Only the name is taken (cleaned like the one of the status line), the context stays as it is. */
   reportModel(id, d) {
-    if (!['codex', 'opencode'].includes(this.kinds.get(id)) || typeof d.model !== 'string' || this.endedSessions.get(id)?.has(d.session_id)) return;
+    if (!BEHAVIOR[this.kinds.get(id)]?.modelInHooks || typeof d.model !== 'string' || this.endedSessions.get(id)?.has(d.session_id)) return;
     const t = d.model.replace(/[\u0000-\u001f\u007f]/g, '').trim(); if (t.length < 1 || t.length > 40) return;
     const prev = this.values.get(id); if (prev?.model === t) return; const next = { model: t, context: prev?.context ?? null }; this.values.set(id, next); this.onValues?.(id, next);
   }
@@ -233,7 +232,7 @@ class HookServer {
     if (q.method !== 'POST') { q.resume(); return reply(405); }
     const expected = m && this.tokens.get(m[1]), given = Buffer.from(String(q.headers['x-terminal-token'] || ''));
     if (!expected || given.length !== expected.length || !crypto.timingSafeEqual(given, Buffer.from(expected))) { q.resume(); return reply(403); }
-    const said = q.headers['x-terminal-program'], program = ['claude', 'codex', 'opencode'].includes(said) ? said : '';
+    const said = q.headers['x-terminal-program'], program = isProgram(said) ? said : '';
     if (c) return this.receiveControl(c[1], q, a, expected);
     if (m[2] === 'StatusLine' && this.states.has(m[1])) return this.receiveStatus(m[1], q, reply, expected);
     if (!this.states.has(m[1]) || !ACCEPTED.includes(m[2])) { q.resume(); return reply(404); }

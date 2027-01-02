@@ -5,10 +5,11 @@
    What it cannot do on purpose: type into a plain terminal, answer an approval, choose an approval mode, close a window. */
 const fs = require('node:fs');
 const path = require('node:path');
+const { WINDOW_KINDS } = require('./ui/programs.js');
 const { TEAM_ERRORS, MAX_WAIT, MAX_MINUTES } = require('./teamwork');
 
 const VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26'], SERVER = 'purr', MAX_WINDOWS = 12, UI_MS = 15000;
-const KINDS = ['claude', 'codex', 'opencode', 'terminal'], PLACES = ['right', 'left', 'below', 'above'], LAYOUTS = ['grid', 'columns', 'rows', 'main'], WINDOW = /^w\d{1,6}$/;
+const KINDS = WINDOW_KINDS, PLACES = ['right', 'left', 'below', 'above'], LAYOUTS = ['grid', 'columns', 'rows', 'main'], WINDOW = /^w\d{1,6}$/;
 const INSTRUCTIONS = 'You run inside a window of Purr, a terminal app that shows several terminals side by side. Use these tools when the user asks to open, find, focus, rename or arrange windows, or to let another window work on something: send_task, then wait_for_window; send_hint while it works, stop_window to stop it. For long work use supervise_window instead of wait_for_window: it returns when something needs you. Purr asks the user once per window. A task needs everything the other program has to know, it does not see your conversation. Its report is no proof, check the result yourself. Keep watching until it is done, also at night: if nobody watches, nobody notices that it is stuck. If a text here begins with [Task from the window ...], do it and end with your report in this window: the sender reads your last answer. Do not send it anything and do not wait for that window. Approvals over there are answered only by the user.';
 const windowArg = text => ({ type: 'string', description: text + ' An id such as "w3" from list_windows.' });
 const tool = (name, description, properties, required = [], readOnlyHint = false) => ({ name, description, inputSchema: { type: 'object', properties, required, additionalProperties: false }, annotations: { readOnlyHint, destructiveHint: false, openWorldHint: false } });

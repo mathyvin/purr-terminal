@@ -23,6 +23,7 @@ const { findLibrary } = require('./library');
 const { Diagnosis, IDS: DIAGNOSIS_IDS } = require('./diagnosis');
 const { PictureMaker, checkStored: checkOwnPictures } = require('./pictures');
 const { Rules } = require('./rules');
+const { WINDOW_KINDS, isProgram } = require('./ui/programs.js');
 const { SessionMemory, launchArgs, sessionExists, trueKind } = require('./resume');
 const Setup = require('./setup');
 const { Control, Refused } = require('./control');
@@ -99,7 +100,7 @@ function createWindow() {
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false, devTools: !app.isPackaged }
   });
   if (m.max) win.maximize();
-  if (process.env.TERMINAL_TEST_QUIET === '1') { win.setIgnoreMouseEvents(true); win.setSkipTaskbar(true); } /* the real mouse of whoever sits at the computer must not operate a test window. Input of the test driver does not come through the window system */
+  if (process.env.TERMINAL_TEST_QUIET === '1') { win.setIgnoreMouseEvents(true); win.setSkipTaskbar(true); if (process.env.TERMINAL_TEST_SHOW !== '1') win.setOpacity(0); } /* the real mouse of whoever sits at the computer must not operate a test window. Input of the test driver does not come through the window system. Nobody sees it either (TERMINAL_TEST_SHOW=1 shows it); it still counts as visible, so it paints as usual */
   win.once('ready-to-show', () => process.env.TERMINAL_TEST_QUIET === '1' ? win.showInactive() : win.show()); /* switch for test runs only: the window does not take the focus from the user */
   const wc = win.webContents;
   wc.on('will-navigate', e => e.preventDefault());
@@ -142,7 +143,7 @@ const isInt = (n, a, b) => Number.isInteger(n) && n >= a && n <= b;
 
 function registerBridge() {
   handle('start', async o => {
-    if (!o || typeof o !== 'object' || !isId(o.id) || typeof o.folder !== 'string' || o.folder.length > 1000 || !['claude', 'codex', 'opencode', 'terminal'].includes(o.kind) || !isInt(o.cols, 1, 1000) || !isInt(o.rows, 1, 500)) return { ok: false, error: 'invalid' };
+    if (!o || typeof o !== 'object' || !isId(o.id) || typeof o.folder !== 'string' || o.folder.length > 1000 || !WINDOW_KINDS.includes(o.kind) || !isInt(o.cols, 1, 1000) || !isInt(o.rows, 1, 500)) return { ok: false, error: 'invalid' };
     if (sessions.has(o.id)) return { ok: false, error: 'running' };
     /* What the program is started with is decided here: continuing (id from the memory, never from the interface, no mode) or a new session (mode from the fixed list, anything else is normal) */
     const script = o.kind === 'opencode' ? openScript() : ''; await Promise.race([openReady, new Promise(ok => setTimeout(ok, 1500))]); if (sessions.has(o.id)) return { ok: false, error: 'running' };
@@ -174,7 +175,7 @@ function registerBridge() {
   /* The windows closed last, newest first, only those whose session is still there. Never the id. */
   handle('closedList', () => memory.closed.filter(e => resumable(e) && !(e.kind === 'opencode' && openScript())).map(({ key, kind, folder, at, label, topic }) => ({ key, kind, folder, at, label, topic })));
   /* After a restart: is there a session to continue for this window? Only the time and whether it is still there go back, never the id. */
-  handle('resumeOffer', (id, kind) => { if (!isId(id) || !['claude', 'codex', 'opencode'].includes(kind) || sessions.has(id)) return null; const e = memory.get(id), last = e?.kind || kind; /* the program that ran there last, whatever the window was opened with */ if (last === 'opencode' && openScript()) return { at: 0, gone: true, script: true, kind: last }; return e ? { at: e.at, gone: !resumable(e), kind: last } : null; });
+  handle('resumeOffer', (id, kind) => { if (!isId(id) || !isProgram(kind) || sessions.has(id)) return null; const e = memory.get(id), last = e?.kind || kind; /* the program that ran there last, whatever the window was opened with */ if (last === 'opencode' && openScript()) return { at: 0, gone: true, script: true, kind: last }; return e ? { at: e.at, gone: !resumable(e), kind: last } : null; });
   /* The folder the shell reports, after checking the key. Answer: { folder, project } or null (invalid or outdated). A folder other than the last one raises the pane's number. */
   handle('reportFolder', async (id, d) => {
     if (!isId(id) || !folderOf.has(id) || typeof d !== 'string') return null; const o = checkCwd(hooks.oscOf(id), d); if (!o) return null; hooks.sawPrompt(id);

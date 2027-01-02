@@ -6,6 +6,7 @@
    - A hint goes only into a program that is working, and stopping presses Esc only while it works. Both count as part of the same yes.
    - An approval is never answered here. While one is open, nothing is written into that window, not even Esc: that would be a no.
    - What the user has typed and not sent stays untouched: then the task is refused. */
+const { BEHAVIOR } = require('./programs');
 const ASK_MS = 100000, NO_MS = 120000, PASTE_MS = 400, START_MS = 10000, TYPING_MS = 3000, READY_MS = 20000, BOOT_MS = 90000, ARRIVE_MS = 5000, AGAIN_MS = 3000, STOP_MS = 15000, SETTLE_MS = 1500, MAX_TASK = 20000, MAX_ANSWER = 30000, MAX_WAIT = 240, MAX_MINUTES = 60;
 const REST = new Set(['ready', 'done', 'error']), HEAD = /^\s*(?:<pasted_content[^>\n]{0,80}>\s*)?\[(?:Task|Hint) from the window "[^"\n]{0,80}", sent through Purr\]\s*/; /* Claude Code wraps pasted text in a tag */
 const TEAM_ERRORS = {
@@ -60,7 +61,8 @@ class Teamwork {
     if (e.guarded(id) || e.draftOf(id) || Date.now() - e.lastInputOf(id) < this.t.typing) return 'typing'; return null;
   }
   /* OpenCode connects long before it has an input: a slow tool server can hold up its interface for most of a minute, and text that comes earlier is gone without a trace. So here the screen decides. */
-  drawn(id) { return this.hooks.runningIn(id) === 'opencode'; }
+  does(id) { return BEHAVIOR[this.hooks.runningIn(id)] || {}; }
+  drawn(id) { return !!this.does(id).drawn; }
   async field(id) { try { return await this.ui('field', { window: id }) || {}; } catch { return {}; } }
   /* A window that was just opened needs a moment, and the user may just have finished typing */
   async atRest(id) { const start = Date.now(), slow = this.drawn(id) && await this.sessions().isRunning(id) === true, end = start + (slow ? this.t.boot : this.t.ready); for (;;) { let o = this.obstacle(id); if (!o && this.drawn(id)) { const f = await this.field(id); if (!f.takes || !/\S/.test(f.text || '')) o = 'booting'; } if (!o) return; if (!['noAgent', 'typing', 'booting'].includes(o) || Date.now() > end || o === 'typing' && Date.now() > start + this.t.ready || o === 'noAgent' && this.hooks.kindOf(id) === 'terminal') throw this.fail(o); await wait(250); } }
@@ -88,7 +90,7 @@ class Teamwork {
       const end = Date.now() + this.t.again; while (this.open(to) && noted() === count && Date.now() < end) await wait(100);
       if (drawn && noted() === count && [null, 'busy'].includes(this.obstacle(to)) && s.lastInputOf(to) === typed && marks((await this.field(to)).text) > before && noted() === count && [null, 'busy'].includes(this.obstacle(to)) && s.lastInputOf(to) === typed) { s.agentWrite(to, '\r'); const later = Date.now() + this.t.again; while (this.open(to) && noted() === count && Date.now() < later) await wait(100); }
       if (!this.open(to)) throw this.fail('closed'); if (ours) this.given.set(to, this.hooks.turnOf(to)); const sure = noted() !== count;
-      return { sent: true, confirmed: sure, window: to, note: (sure ? '' : this.hooks.runningIn(to) === 'codex' ? 'Codex confirms a hint only when it takes it up. ' : 'The program has not confirmed it, look with read_window. ') + 'It reads the hint before its next step, not in the middle of an answer. If it must not go on at all, use stop_window.' };
+      return { sent: true, confirmed: sure, window: to, note: (sure ? '' : this.does(to).lateHint ? 'Codex confirms a hint only when it takes it up. ' : 'The program has not confirmed it, look with read_window. ') + 'It reads the hint before its next step, not in the middle of an answer. If it must not go on at all, use stop_window.' };
     } finally { this.sending.delete(to); }
   }
   /* Esc until it really rests. OpenCode wants it twice, and all three go on with a waiting hint after the first stop. Never Esc into a program at rest: there it opens other things. */
@@ -101,12 +103,12 @@ class Teamwork {
       const press = () => { if (!this.open(to)) throw this.fail('closed'); const x = this.obstacle(to); if (x && !['busy', 'typing'].includes(x)) throw this.fail(x); if (s.lastInputOf(to) !== typed || !s.agentWrite(to, '\x1b')) throw this.fail('typing'); };
       const until = async (ok, ms) => { const e = Date.now() + ms; while (this.open(to) && Date.now() < e) { if (await ok()) return true; await wait(80); } return false; };
       for (;;) {
-        if (await main()) { press(); if (this.drawn(to)) { await until(async () => /esc again/i.test((await this.field(to)).text || ''), 700); if (await main()) press(); } await until(async () => !await main(), 2000); }
+        if (await main()) { press(); if (this.does(to).escTwice) { await until(async () => /esc again/i.test((await this.field(to)).text || ''), 700); if (await main()) press(); } await until(async () => !await main(), 2000); }
         const calm = !await until(main, this.t.settle); if (!this.open(to)) throw this.fail('closed'); if (calm) break; if (Date.now() > end) throw this.fail('stuck');
       }
       this.hinted.delete(to);
       /* Stopped before the first word, Claude Code puts the text back into its input, and the next task would be added to it. Ctrl+U takes out only what came from here. */
-      if (ours && this.hooks.runningIn(to) === 'claude' && !this.obstacle(to) && s.lastInputOf(to) === typed) { s.agentWrite(to, '\x15'.repeat(40)); await wait(300); }
+      if (ours && this.does(to).restores && !this.obstacle(to) && s.lastInputOf(to) === typed) { s.agentWrite(to, '\x15'.repeat(40)); await wait(300); }
       const still = await busy(); return { stopped: true, window: to, ...(still ? { note: 'Its subagents may still be working in the background.' } : {}) };
     } finally { this.sending.delete(to); }
   }

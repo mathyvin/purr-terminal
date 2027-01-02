@@ -9,7 +9,6 @@ function paneTexts(e) {
 const pixelIcon = id => `<canvas class="pixel" width="12" height="12" data-icon="${id}" aria-hidden="true"></canvas>`;
 
 /* Codex and OpenCode have said nothing yet, so their state is not known. The main process starts with the same (hooks.js). */
-const firstState = kind => kind === 'codex' || kind === 'opencode' ? 'unknown' : 'ready';
 function buildPane(id) {
   const e = document.createElement('section'); e.className = 'pane'; e.dataset.id = id;
   e.innerHTML = `<header class="head"><button class="head-icon" data-cmd="pickIcon" aria-haspopup="dialog">${pixelIcon(id)}</button><h2></h2><span class="meta kind" hidden></span><span class="topic" hidden></span><span class="meta branch" hidden></span><span class="mode" hidden></span><div class="state"></div><button class="chip num" hidden></button>
@@ -31,7 +30,7 @@ function seen(id) { const f = panes[id]; if (!f?.unseen) return; f.unseen = fals
 function updatePane(id) {
   const e = el[id], f = panes[id]; if (!e || !f) return; const concealed = isHidden(id) || maximized && maximized !== id;
   e.className = `pane s-${f.state}${isFinished(f) && f.unseen ? ' finished' : ''}${id === active ? ' active' : ''}${maximized === id ? ' maximized' : ''}${concealed ? ' gone' : ''}${f.alive === false ? ' ended' : ''}`;
-  const kd = e.querySelector('.kind'); const other = k => k === 'codex' || k === 'opencode'; const kindOf = p => p?.running || p?.kind, shown = kindOf(f); kd.hidden = !(other(shown) || shown === 'claude' && order.some(o => other(kindOf(panes[o])))); /* only where it tells something apart: with Claude windows alone nothing is labelled */ kd.textContent = tx('kind.' + shown);
+  const kd = e.querySelector('.kind'); const other = k => isProgram(k) && k !== 'claude'; const kindOf = p => p?.running || p?.kind, shown = kindOf(f); kd.hidden = !(other(shown) || shown === 'claude' && order.some(o => other(kindOf(panes[o])))); /* only where it tells something apart: with Claude windows alone nothing is labelled */ kd.textContent = tx('kind.' + shown);
   const topic = topicOf(f); e.setAttribute('aria-label', `${f.name}${topic ? ', ' + topic : ''}, ${stateText(f)}`);
   const h2 = e.querySelector('h2'); h2.textContent = f.name; h2.dataset.tip = f.folder; paneTexts(e);
   const md = e.querySelector('.mode'), mt = modeText(f.mode); md.hidden = !mt; md.className = 'mode'; md.classList.toggle('free', f.mode === 'bypassPermissions'); md.innerHTML = mt ? (f.mode === 'bypassPermissions' ? ic('triangle-alert', 'sm') : '') + `<span>${esc(mt)}</span>` : ''; md.dataset.tip = f.mode === 'bypassPermissions' ? tx('mode.free.tip') : mt; if (mt) { md.setAttribute('role', 'img'); md.setAttribute('aria-label', mt); }
@@ -80,7 +79,7 @@ function contextTexts(k) {
 }
 function renderFooter(e, f) {
   const claude = !!(f.model || f.context), foot = e.querySelector('.foot'), wasHidden = foot.hidden;
-  const withBranch = settings.showBranch && !!f.branch, withModel = settings.showModel && !!f.model, withContext = settings.showContext && !!f.context, unknownHooks = f.kind === 'codex' && f.state === 'unknown' && f.alive !== false && !f.offer, withHint = !!(f.guard || f.alive === false || unknownHooks);
+  const withBranch = settings.showBranch && !!f.branch, withModel = settings.showModel && !!f.model, withContext = settings.showContext && !!f.context, unknownHooks = isProgram(f.kind) && !!PROGRAMS[f.kind].hint && f.state === 'unknown' && f.alive !== false && !f.offer, withHint = !!(f.guard || f.alive === false || unknownHooks);
   const z = e.querySelector('.branch'); z.hidden = !withBranch; z.innerHTML = withBranch ? `${ic('git-branch', 'sm')}<span>${esc(f.branch)}</span>` : ''; z.dataset.tip = tx('foot.branch');
   const withChanges = claude && settings.showChanges && !!f.changes, chg = e.querySelector('.changes'); chg.hidden = !withChanges;
   if (withChanges && f.changes.error) { chg.textContent = '?'; chg.dataset.tip = tx('foot.changes.err'); chg.dataset.tip2 = tx('foot.changes.err2'); chg.setAttribute('aria-label', chg.dataset.tip); }
@@ -88,7 +87,7 @@ function renderFooter(e, f) {
   const m = e.querySelector('.model'); m.hidden = !withModel; m.textContent = withModel ? f.model : ''; m.dataset.tip = tx('foot.model');
   const k = e.querySelector('.context'); k.hidden = !withContext;
   if (withContext) { const t = contextTexts(f.context); k.innerHTML = `${ring(t.p)}<span class="meta">${t.p} %</span>`; k.dataset.tip = t.tip; k.dataset.tip2 = t.detail; k.setAttribute('role', 'img'); k.setAttribute('aria-label', `${t.tip}. ${t.detail}`); } else k.innerHTML = '';
-  const h = e.querySelector('.hint'); h.hidden = !withHint; h.textContent = f.alive === false ? tx('foot.ended') : f.guard ? tx('foot.guard') : tx('codex.hint.hooks');
+  const h = e.querySelector('.hint'); h.hidden = !withHint; h.textContent = f.alive === false ? tx('foot.ended') : f.guard ? tx('foot.guard') : unknownHooks ? tx(PROGRAMS[f.kind].hint) : '';
   foot.hidden = !(withChanges || withModel || withContext || withHint); if (wasHidden !== foot.hidden) fitSoon(f.id); /* the footer changes the height of the terminal */
 }
 
@@ -155,7 +154,7 @@ async function openPane(folder, kind, target = null, dir = null, id = 'w' + (cou
 const splitPane = (id, dir) => panes[id] && openPane(panes[id].folder, panes[id].kind, id, dir);
 async function closePane(id, force) {
   const f = panes[id]; if (!f) return;
-  if (!force && f.alive !== false && (await bridge.isRunning(id)) !== false) { if (!await ask({ title: tx('pane.close.title', { name: `${f.name}${topicOf(f) ? ` (${topicOf(f)})` : ''}` }), text: f.kind === 'claude' ? tx('pane.close.claude') : f.kind === 'codex' ? tx('codex.close') : f.kind === 'opencode' ? tx('opencode.close') : tx('pane.close.shell'), yes: tx('common.close'), no: tx('common.cancel') })) return focusTerminal(id); }
+  if (!force && f.alive !== false && (await bridge.isRunning(id)) !== false) { if (!await ask({ title: tx('pane.close.title', { name: `${f.name}${topicOf(f) ? ` (${topicOf(f)})` : ''}` }), text: tx(isProgram(f.kind) ? PROGRAMS[f.kind].close : 'pane.close.shell'), yes: tx('common.close'), no: tx('common.cancel') })) return focusTerminal(id); }
   rememberLayout(); bridge.end(id, { label: f.label, topic: f.topic }).then(refreshClosed, () => {}); TERM[id]?.term.dispose(); delete TERM[id];
   tree = replaceNode(tree, id, () => null); order = order.filter(x => x !== id); layout = null; if (maximized === id) maximized = null;
   el[id]?.remove(); delete el[id]; delete panes[id]; clearTimeout(animations[id]);

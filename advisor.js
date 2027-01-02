@@ -3,6 +3,7 @@
    The text of the user goes over stdin, never over the command line. No shell, an empty folder of our own as working directory,
    a time limit of 60 s, at most one call at a time, ended together with the app. The answer follows a fixed schema and is checked strictly. */
 const fs = require('node:fs');
+const { PROGRAM_IDS, isProgram } = require('./ui/programs.js');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { spawn, execFile, execFileSync } = require('node:child_process');
@@ -113,8 +114,8 @@ class Advisor {
     this.timeoutMs = timeoutMs;
     this.folder = folder; this.cwd = path.join(folder, 'empty'); this.schemaFolder = path.join(folder, 'schemas'); this.overrides = overrides; this.execPath = execPath; this.searchPath = searchPath; this.job = null; this.probes = new Set();
   }
-  fileFor(provider) { if (provider in this.overrides) return this.overrides[provider] || null; return findProgram(['claude', 'opencode'].includes(provider) ? provider : 'codex', this.searchPath ?? process.env.PATH); }
-  available() { return { claude: !!this.fileFor('claude'), codex: !!this.fileFor('codex'), opencode: !!this.fileFor('opencode') }; } /* OpenCode only runs in windows, it writes no tips */
+  fileFor(provider) { if (provider in this.overrides) return this.overrides[provider] || null; return findProgram(isProgram(provider) ? provider : 'codex', this.searchPath ?? process.env.PATH); }
+  available() { return Object.fromEntries(PROGRAM_IDS.map(k => [k, !!this.fileFor(k)])); } /* only Claude Code and Codex write tips, the others run in windows */
   get running() { return !!this.job; }
   schemaFile(kind, schema) { fs.mkdirSync(this.schemaFolder, { recursive: true }); const f = path.join(this.schemaFolder, kind + '.json'); fs.writeFileSync(f, JSON.stringify(schema)); return f; }
   /* kind: 'advice' or 'draft'. Returns { ok: true, data } or { ok: false, error } with error one of notfound, busy, timeout, cancelled, limit, login, bad, error. */

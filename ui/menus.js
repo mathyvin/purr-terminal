@@ -81,20 +81,20 @@ $('#ask').addEventListener('close', () => { if (!$('#ask').open) answerDialog(fa
 const cyclePane = d => { const l = visibleIds(); if (l.length > 1) focusPane(l[(l.indexOf(active) + d + l.length) % l.length]); };
 /* Terminal font in steps of 1 px, same setting and same limits as in the menu */
 function stepFont(d) { const g = d === 0 ? 14 : clamp(settings.fontSize + d, 11, 24); if (g !== settings.fontSize) updateSettings({ fontSize: g }); toast(tx('font.toast', { n: g })); }
-let newAvailable = {}; /* which programs are installed (Codex and OpenCode can be missing here) */
-const missingKind = k => (k === 'codex' || k === 'opencode') && newAvailable[k] === false;
+let newAvailable = {}; /* which programs are installed */
+const missingKind = k => isProgram(k) && !PROGRAMS[k].always && newAvailable[k] === false;
 /* OpenCode can start through a script of the user, for example with a local model. The main process keeps the path. */
 let openScript = { name: '', path: '' };
 const openRowHtml = () => `<h3>${esc(tx('open.title'))}</h3><div class="item"><span${openScript.path ? ` data-tip="${esc(openScript.path)}"` : ''}>${esc(openScript.name || tx('open.plain'))}</span><div class="seg" role="group" aria-label="${esc(tx('open.title'))}"><button data-open="choose">${esc(tx('open.choose'))}</button>${openScript.name ? `<button data-open="reset">${esc(tx('open.reset'))}</button>` : ''}</div></div><p class="mode-hint" role="status">${esc(tx(openScript.name ? 'open.hint.script' : 'open.hint.plain'))}</p>`;
 let newKind = 'claude', newTarget = { id: null, dir: null, before: false };
-/* The approval mode of the window to be opened: always "normal" when the question opens and when the kind changes, never remembered. The list is the same as in resume.js (the main process decides). */
-let newMode = 'normal'; const NEW_MODES = { claude: ['normal', 'edits', 'auto', 'free'], codex: ['normal', 'auto'] };
-const modeRowHtml = () => { if (newKind === 'opencode') return openRowHtml(); const l = NEW_MODES[newKind]; if (!l) return ''; return `<h3>${esc(tx('mode.title'))}</h3><div class="seg modes" role="group" aria-label="${esc(tx('mode.title'))}">${l.map(m => `<button data-approval="${m}" aria-pressed="${newMode === m}">${esc(tx('mode.' + m))}</button>`).join('')}</div><p class="mode-hint" role="status">${esc(tx(`mode.hint.${newKind}.${newMode}`))}</p>`; };
+/* The approval mode of the window to be opened: always "normal" when the question opens and when the kind changes, never remembered.*/
+let newMode = 'normal';
+const modeRowHtml = () => { if (newKind === 'opencode') return openRowHtml(); const l = modesOf(newKind); if (!l.length) return ''; return `<h3>${esc(tx('mode.title'))}</h3><div class="seg modes" role="group" aria-label="${esc(tx('mode.title'))}">${l.map(m => `<button data-approval="${m}" aria-pressed="${newMode === m}">${esc(tx('mode.' + m))}</button>`).join('')}</div><p class="mode-hint" role="status">${esc(tx(`mode.hint.${newKind}.${newMode}`))}</p>`; };
 const normPath = p => { const t = String(p).replace(/[\\/]+$/, ''); return platform === 'win32' ? t.toLowerCase() : t; };
 /* One question for "new terminal", "split right" and "split down". Pane and direction are fixed on opening, even if choosing takes longer. */
 function openNewDialog(target = active, dir = null, before = false) {
   const d = $('#newDialog'); if (d.open) return; $$('.menu:popover-open').forEach(x => x.hidePopover());
-  newMode = 'normal'; newTarget = { id: panes[target] ? target : null, dir, before }; if (panes[newTarget.id]) newKind = panes[newTarget.id].kind; suggested = []; suggestToken++; if (missingKind(newKind)) newKind = 'claude'; renderNewDialog(); d.showModal(); bridge.openCodeScript().then(s => { if (s) { openScript = s; if (d.open && newKind === 'opencode') renderNewDialog(); } }).catch(() => {}); bridge.tipsAvailable().then(a => { const was = newAvailable; newAvailable = a || {}; if (missingKind(newKind)) newKind = 'claude'; if (d.open && (was.codex !== newAvailable.codex || was.opencode !== newAvailable.opencode)) { renderNewDialog(); $('#newDialog [data-same], #newDialog [data-folder], #newDialog [data-cmd="choose"]')?.focus(); } }).catch(() => {}); $('#newDialog [data-same], #newDialog [data-folder], #newDialog [data-cmd="choose"]')?.focus(); loadSuggestions();
+  newMode = 'normal'; newTarget = { id: panes[target] ? target : null, dir, before }; if (panes[newTarget.id]) newKind = panes[newTarget.id].kind; suggested = []; suggestToken++; if (missingKind(newKind)) newKind = 'claude'; renderNewDialog(); d.showModal(); bridge.openCodeScript().then(s => { if (s) { openScript = s; if (d.open && newKind === 'opencode') renderNewDialog(); } }).catch(() => {}); bridge.tipsAvailable().then(a => { const was = newAvailable; newAvailable = a || {}; if (missingKind(newKind)) newKind = 'claude'; if (d.open && PROGRAM_IDS.some(k => was[k] !== newAvailable[k])) { renderNewDialog(); $('#newDialog [data-same], #newDialog [data-folder], #newDialog [data-cmd="choose"]')?.focus(); } }).catch(() => {}); $('#newDialog [data-same], #newDialog [data-folder], #newDialog [data-cmd="choose"]')?.focus(); loadSuggestions();
 }
 /* Projects found next to the known ones, only looked up when the question opens. Nothing is opened by itself. */
 let suggested = [], suggestToken = 0;
@@ -109,7 +109,7 @@ async function loadSuggestions() {
 function renderNewDialog() {
   const d = $('#newDialog'), f = panes[newTarget.id], project = f ? f.project || f.folder : null, others = recent.filter(o => !project || normPath(o) !== normPath(project));
   d.innerHTML = `<header><h2>${esc(tx('new.title'))}</h2>${iconButton('close', 'x', tx('common.close'), 'small')}</header>
-    <div class="item"><span>${esc(tx('kind.type'))}</span><div class="seg" role="group">${[['claude', tx('kind.claude')], ['codex', tx('kind.codex')], ['opencode', tx('kind.opencode')], ['terminal', tx('kind.terminal')]].map(([k, t]) => { const off = missingKind(k); return `<button data-kind="${k}" aria-pressed="${newKind === k}"${off ? ` disabled data-tip="${esc(tx('new.kind.missing', { name: t }))}"` : ''}>${t}</button>`; }).join('')}</div></div>
+    <div class="item"><span>${esc(tx('kind.type'))}</span><div class="seg" role="group">${WINDOW_KINDS.map(k => [k, tx('kind.' + k)]).map(([k, t]) => { const off = missingKind(k); return `<button data-kind="${k}" aria-pressed="${newKind === k}"${off ? ` disabled data-tip="${esc(tx('new.kind.missing', { name: t }))}"` : ''}>${t}</button>`; }).join('')}</div></div>
     ${modeRowHtml()}
     ${f ? `<h3>${esc(tx('new.same'))}</h3><button class="item" data-same data-folder="${esc(f.folder)}" data-tip="${esc(f.folder)}">${pixelIcon(newTarget.id)}<span>${esc(f.name)}</span><kbd>${esc(f.folder.length > 38 ? '…' + f.folder.slice(-36) : f.folder)}</kbd></button>` : ''}
     ${closedChats.length ? `<h3>${esc(tx('closed.title'))}</h3>${closedChats.slice(0, 5).map(c => `<button class="item" data-closed="${c.key}" data-tip="${esc(c.folder)}">${ic('history')}<span>${esc(closedName(c))}</span><kbd>${esc(closedInfo(c))}</kbd></button>`).join('')}` : ''}
@@ -120,14 +120,14 @@ function renderNewDialog() {
 }
 async function openWith(folder, kind = newKind, z = newTarget, mode = newMode) { /* kind and target are fixed at the click, even if there is waiting before it */
   $('#newDialog').close(); if (!await bridge.folderExists(folder)) { recent = recent.filter(x => x !== folder); save(); return toast(tx('new.gone')); }
-  newMode = 'normal'; await openPane(folder, kind, z.id && panes[z.id] ? z.id : active, z.dir, undefined, z.before, NEW_MODES[kind]?.includes(mode) ? mode : 'normal');
+  newMode = 'normal'; await openPane(folder, kind, z.id && panes[z.id] ? z.id : active, z.dir, undefined, z.before, modesOf(kind).includes(mode) ? mode : 'normal');
 }
 $('#newDialog').addEventListener('click', async e => {
   const q = s => e.target.closest(s); let x;
   if (e.target === $('#newDialog') || q('[data-cmd="close"]')) return $('#newDialog').close();
   if (x = q('[data-kind]')) { newKind = x.dataset.kind; newMode = 'normal'; renderNewDialog(); return $(`#newDialog [data-kind="${newKind}"]`).focus(); }
   if (x = q('[data-open]')) { const how = x.dataset.open, s = await (how === 'choose' ? bridge.openCodeChoose() : bridge.openCodeReset()).catch(() => null); if (s) { openScript = s; if (s.refused) toast(tx('open.refused')); } if ($('#newDialog').open) { renderNewDialog(); $('#newDialog [data-open]')?.focus(); } return; }
-  if (x = q('[data-approval]')) { if (NEW_MODES[newKind]?.includes(x.dataset.approval)) newMode = x.dataset.approval; renderNewDialog(); return $(`#newDialog [data-approval="${newMode}"]`)?.focus(); }
+  if (x = q('[data-approval]')) { if (modesOf(newKind).includes(x.dataset.approval)) newMode = x.dataset.approval; renderNewDialog(); return $(`#newDialog [data-approval="${newMode}"]`)?.focus(); }
   if (x = q('[data-closed]')) { const z = newTarget; $('#newDialog').close(); return reopenClosed(+x.dataset.closed, z); }
   if (x = q('[data-folder]')) return openWith(x.dataset.folder);
   if (q('[data-cmd="choose"]')) { const kind = newKind, z = newTarget, md = newMode, o = await bridge.chooseFolder(); if (o) openWith(o, kind, z, md); }

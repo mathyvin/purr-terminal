@@ -5,9 +5,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { execFile, execFileSync } = require('node:child_process');
 const { branchOf } = require('./git');
-const { configArgs, PLAIN_COMMANDS } = require('./codex-hook');
 const { SAFE_ARG } = require('./resume');
-const { OPENCODE_COMMANDS } = require('./opencode');
+const { PROGRAM_IDS, isProgram } = require('./ui/programs.js');
+const { BEHAVIOR } = require('./programs');
 const { textIn } = require('./ui/texts.js');
 
 const WIN = process.platform === 'win32';
@@ -29,24 +29,10 @@ function findInPath(name) {
 function windowsShell() {
   return findInPath('pwsh.exe') || path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
 }
-/* The function claude calls the real executable with our settings file. That way a claude typed by hand reports too. `claude auth ...` (the sign-in of the setup) goes through as typed, without the settings file. */
 /* A program that is killed or crashes leaves its modes behind: win32 keys (every key then arrives as ESC[..._), mouse reports (no marking any more), focus reports, bracketed paste, application cursor keys, a hidden cursor and the second screen. So the shell switches them off at every prompt, in the right order with its own output.
    ?1049l also puts the cursor back where it was last saved, even if the second screen was not on. So ESC 7 saves it right before: each screen has its own saved place, a normal prompt stays where it is. */
 const LEFTOVER_MODES = ['[?9001l', '[?1000l', '[?1002l', '[?1003l', '[?1006l', '[?1004l', '[?2004l', '[?1l', '[?25h', '7', '[?1049l'];
 const PS_CWD = `function global:__tReset { try { [Console]::Out.Write("${LEFTOVER_MODES.map(m => '$([char]27)' + m).join('')}") } catch {} }; $global:__tk = $env:TERMINAL_OSC; Remove-Item Env:TERMINAL_OSC -ErrorAction SilentlyContinue; function global:__tReport { try { $p = $ExecutionContext.SessionState.Path.CurrentFileSystemLocation.ProviderPath; if ($p -and $global:__tk) { [Console]::Out.Write("$([char]27)]7777;$($global:__tk);$([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($p)))$([char]7)") } } catch {} }; $global:__tOrig = $function:prompt; function global:prompt { $r = & $global:__tOrig; __tReset; __tReport; $r }; `;
-const PS_FUNCTION = PS_CWD + `function claude { __tReport; $c = Get-Command claude -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1; if (-not $c) { Write-Host '@@NOT_FOUND_claude@@'; return }; if ($args.Count -gt 0 -and [string]$args[0] -eq 'auth') { & $c.Source @args; return }; $m = @(if ($env:TERMINAL_CONTROL_CLAUDE) { $env:TERMINAL_CONTROL_CLAUDE }); & $c.Source @m --settings $env:TERMINAL_SETTINGS @args }`;
-/* codex does the same with its hooks (-c, nothing is written to ~/.codex). Subcommands such as exec or login stay as typed. The folder with codex-hook is only on the PATH of this one call.
-   NoDefaultCurrentDirectoryInExePath is a security matter: without it cmd.exe looks in the current folder first, and a foreign project with a file codex-hook.cmd in it would get it executed. */
-const PS_CODEX = `function codex { __tReport; $c = Get-Command codex -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1; if (-not $c) { Write-Host '@@NOT_FOUND_codex@@'; return }; if ($args.Count -gt 0 -and @(${PLAIN_COMMANDS.map(x => `'${x}'`).join(',')}) -contains [string]$args[0]) { & $c.Source @args; return }; $h = @(${configArgs().map(a => `'-c', "${a}"`).join(', ')}); if ($env:TERMINAL_CONTROL_CODEX) { $h += $env:TERMINAL_CONTROL_CODEX }; $p = $env:PATH; $n = $env:NoDefaultCurrentDirectoryInExePath; $env:PATH = $env:TERMINAL_HOOK_BIN + ';' + $p; $env:NoDefaultCurrentDirectoryInExePath = '1'; try { & $c.Source @h @args } finally { $env:PATH = $p; $env:NoDefaultCurrentDirectoryInExePath = $n } }`;
-const SH_CODEX = `codex() { __t_report; case "$1" in ${PLAIN_COMMANDS.join('|')}) command codex "$@";; *) PATH="$TERMINAL_HOOK_BIN:$PATH" command codex ${configArgs().map(a => `-c "${a}"`).join(' ')} \${TERMINAL_CONTROL_CODEX:+"$TERMINAL_CONTROL_CODEX"} "$@";; esac; }`;
-
-/* opencode gets its settings (opencode.js) in the environment of this one call. They are not in the environment of the window: an opencode that Claude Code or a script starts there would report as if it were the program of the window. With --standalone it runs its own server: the shared one in the background would not know the window. A subcommand stays as typed, without our settings.
-   __tOpenScript runs the start script the user has chosen in the settings, in the folder of the window. */
-const PS_OPEN = run => `$o = $env:OPENCODE_CONFIG_CONTENT; if ($env:TERMINAL_OPENCODE_CONFIG) { $env:OPENCODE_CONFIG_CONTENT = $env:TERMINAL_OPENCODE_CONFIG }; try { ${run} } finally { $env:OPENCODE_CONFIG_CONTENT = $o }`;
-const PS_OPENCODE = `function opencode { __tReport; $c = Get-Command opencode -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1; if (-not $c) { Write-Host '@@NOT_FOUND_opencode@@'; return }; if ($args.Count -gt 0 -and @(${OPENCODE_COMMANDS.map(x => `'${x}'`).join(',')}) -contains [string]$args[0]) { & $c.Source @args; return }; $s = @(if (-not ($args -contains '--standalone' -or $args -match '^--server')) { '--standalone' }); ${PS_OPEN('& $c.Source @s @args')} }; function __tOpenScript { __tReport; $f = $env:TERMINAL_OPENCODE_SCRIPT; ${PS_OPEN("if ($f -match '\\.ps1$') { & powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File $f } else { & $f }")} }`;
-const SH_OPENCODE = `opencode() { __t_report; case "$1" in ${OPENCODE_COMMANDS.join('|')}) command opencode "$@";; *) case " $* " in *" --standalone "*|*" --server"*) ;; *) set -- --standalone "$@";; esac; if [ -n "$TERMINAL_OPENCODE_CONFIG" ]; then OPENCODE_CONFIG_CONTENT="$TERMINAL_OPENCODE_CONFIG" command opencode "$@"; else command opencode "$@"; fi;; esac; }
-__t_open_script() { __t_report; if [ -n "$TERMINAL_OPENCODE_CONFIG" ]; then OPENCODE_CONFIG_CONTENT="$TERMINAL_OPENCODE_CONFIG" sh "$TERMINAL_OPENCODE_SCRIPT"; else sh "$TERMINAL_OPENCODE_SCRIPT"; fi; }`;
-
 class Sessions {
   constructor(shellDir, send, onEnd) {
     this.shellDir = shellDir; this.hookBin = path.join(shellDir, 'bin'); this.send = send; this.onEnd = onEnd; this.list = new Map(); this.onAnswer = null; this.alive = new Set(); this.ending = new Set();
@@ -109,12 +95,12 @@ class Sessions {
     if (WIN) {
       /* the message "not found" is in the language of the window at its start (the text of the Codex hooks does not depend on it) */
       const notFound = name => textIn(language === 'de' ? 'de' : 'en', 'shell.notFound', { name }).replace(/'/g, "''");
-      const text = (PS_FUNCTION + PS_CODEX + '; ' + PS_OPENCODE).replace('@@NOT_FOUND_opencode@@', notFound('opencode')).replace('@@NOT_FOUND_claude@@', notFound('claude')).replace('@@NOT_FOUND_codex@@', notFound('codex')) + (kind === 'claude' ? '; claude' + tail : kind === 'codex' ? '; codex' + tail : kind === 'opencode' ? (script ? '; __tOpenScript' : '; opencode' + tail) : '');
+      const text = PS_CWD + PROGRAM_IDS.map(k => BEHAVIOR[k].ps.replace(`@@NOT_FOUND_${k}@@`, notFound(k))).join('; ') + (script ? '; __tOpenScript' : isProgram(kind) ? '; ' + kind + tail : '');
       return { file: windowsShell(), args: ['-NoLogo', '-NoExit', '-EncodedCommand', Buffer.from(text, 'utf16le').toString('base64')], env: {} };
     }
     const own = process.env.SHELL || '', sh = /\/(zsh|bash)$/.test(own) ? own : process.platform === 'darwin' ? '/bin/zsh' : '/bin/bash', cwdHook = '__t_key="$TERMINAL_OSC"; unset TERMINAL_OSC; __t_report() { printf \'\\033]7777;%s;%s\\007\' "$__t_key" "$(printf %s "$PWD" | base64 | tr -d \'\\n\')"; }; ' + (/zsh$/.test(sh) ? 'precmd_functions+=(__t_report); ' : 'PROMPT_COMMAND="__t_report${PROMPT_COMMAND:+;$PROMPT_COMMAND}"; '), /* macOS and Linux: untested */
       /* an alias with the same name (alias claude='claude ...') would break the definition of the function, so it goes first, on a line of its own */
-      fn = 'unalias claude codex opencode 2>/dev/null\n' + cwdHook + '\nclaude() { __t_report; case "$1" in auth) command claude "$@";; *) command claude ${TERMINAL_CONTROL_CLAUDE:+"$TERMINAL_CONTROL_CLAUDE"} --settings "$TERMINAL_SETTINGS" "$@";; esac; }\n' + SH_CODEX + '\n' + SH_OPENCODE, start = kind === 'claude' ? '\nclaude' + tail + '\n' : kind === 'codex' ? '\ncodex' + tail + '\n' : kind === 'opencode' ? (script ? '\n__t_open_script\n' : '\nopencode' + tail + '\n') : '\n';
+      fn = `unalias ${PROGRAM_IDS.join(' ')} 2>/dev/null\n` + cwdHook + '\n' + PROGRAM_IDS.map(k => BEHAVIOR[k].sh).join('\n'), start = script ? '\n__t_open_script\n' : isProgram(kind) ? '\n' + kind + tail + '\n' : '\n';
     /* One folder per window: the start file names what this window starts (session, approval mode). Shared, two quick starts would get each other's. Other shells (fish) do not know these files, then zsh or bash is taken. */
     const dir = path.join(this.shellDir, 'start', String(id).replace(/[^a-z0-9]/gi, '')); fs.mkdirSync(dir, { recursive: true });
     if (/zsh$/.test(sh)) {
@@ -191,4 +177,4 @@ class Sessions {
   pids() { return [...this.list.values()].map(e => e.pty.pid); }
 }
 
-module.exports = { Sessions, branchOf, PS_CWD, PS_CODEX, SH_CODEX, PS_OPENCODE, SH_OPENCODE };
+module.exports = { Sessions, branchOf, PS_CWD };
