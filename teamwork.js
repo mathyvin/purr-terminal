@@ -63,17 +63,21 @@ class Teamwork {
   /* OpenCode connects long before it has an input: a slow tool server can hold up its interface for most of a minute, and text that comes earlier is gone without a trace. So here the screen decides. */
   does(id) { return BEHAVIOR[this.hooks.runningIn(id)] || {}; }
   drawn(id) { return !!this.does(id).drawn; }
+  /* May the keys that take out a returned text be pressed? */
+  async leftOver(id) { const { filled } = this.does(id); if (!filled) return true; const { text } = await this.field(id); return filled.test(lastLines(text)) && !this.asks(id, text); }
   /* The task or hint as it goes into the input of that program */
   paste(id, text) { const e = this.does(id).lineEnd; return `\x1b[200~${e ? text.replace(/\n/g, e) : text}\x1b[201~`; }
+  /* Does the text from here still stand in the input, and no question over it? Only then the key is pressed once more. */
+  stands(id, text, before) { return marks(text) > before && !this.asks(id, text); }
   /* A question on the screen that its reports have not told yet, or never tell (trust in a folder). Enter would answer it. */
-  asks(id, text) { const p = this.does(id).asks; return !!p && p.test(String(text || '')); }
+  asks(id, text) { const p = this.does(id).asks; return !!p && (typeof text !== 'string' || p.test(text)); } /* a screen that cannot be read counts as a question */
   async field(id) { try { return await this.ui('field', { window: id }) || {}; } catch { return {}; } }
   /* A window that was just opened needs a moment, and the user may just have finished typing */
   async atRest(id) { const start = Date.now(), slow = this.drawn(id) && await this.sessions().isRunning(id) === true, end = start + (slow ? this.t.boot : this.t.ready); for (;;) { let o = this.obstacle(id); if (!o && this.drawn(id)) { const f = await this.field(id); if (!f.takes || !/\S/.test(f.text || '')) o = 'booting'; else if (this.asks(id, f.text)) o = 'approval'; } if (!o) return; if (!['noAgent', 'typing', 'booting'].includes(o) || Date.now() > end || o === 'typing' && Date.now() > start + this.t.ready || o === 'noAgent' && this.hooks.kindOf(id) === 'terminal') throw this.fail(o); await wait(250); } }
   /* Why nothing may be added to the work there or stopped now, or null. The same protections as for a task, only that it has to work. */
   async hurdle(id, typing = true) {
     const o = this.obstacle(id); if (o && !['busy', 'typing'].includes(o)) return o; const s = this.sessions(), t = this.t.typing; if (!typing && this.does(id).stopClears) typing = true;
-    if (s.guarded(id) || Date.now() - s.lastInputOf(id) < t || typing && s.draftOf(id)) return 'typing'; return await this.working(id) ? null : 'idle';
+    if (s.guarded(id) || Date.now() - s.lastInputOf(id) < t || typing && s.draftOf(id)) return 'typing'; if (this.does(id).asks && this.asks(id, (await this.field(id)).text)) return 'approval'; return await this.working(id) ? null : 'idle';
   }
   /* Claude Code takes up a waiting hint after it has reported its end, without a word. So after a hint the screen counts too. */
   async working(id, look = this.hinted.has(id)) { const s = this.hooks.stateOf(id); return !!s && (s.state === 'working' || s.agents.length > 0) || look && await this.busyScreen(id); }
@@ -87,13 +91,13 @@ class Teamwork {
     if (this.sending.has(to)) throw this.fail('busy'); this.sending.add(to);
     try {
       let o = await this.hurdle(to); if (o) throw this.fail(o); await this.allow(from, to, text); if (o = await this.hurdle(to)) throw this.fail(o); if (await this.sessions().isRunning(to) !== true) throw this.fail('noAgent');
-      const s = this.sessions(), drawn = this.drawn(to), typed = s.lastInputOf(to), before = marks((await this.field(to)).text), noted = () => this.hooks.turnOf(to) + this.hooks.inboxOf(to), count = noted(), ours = this.given.get(to) === this.hooks.turnOf(to);
-      if (o = await this.hurdle(to)) throw this.fail(o); if (!s.agentWrite(to, this.paste(to, taskText(name, text, 'Hint')))) throw this.fail('typing'); await wait(this.t.paste + Math.min(1500, text.length / 10));
+      const s = this.sessions(), drawn = this.drawn(to), typed = s.lastInputOf(to), seen = (await this.field(to)).text, before = marks(seen), noted = () => this.hooks.turnOf(to) + this.hooks.inboxOf(to), count = noted(), ours = this.given.get(to) === this.hooks.turnOf(to);
+      if (o = await this.hurdle(to)) throw this.fail(o); if (o = this.obstacle(to), o && o !== 'busy') throw this.fail(o); if (!s.agentWrite(to, this.paste(to, taskText(name, text, 'Hint')))) throw this.fail('typing'); await wait(this.t.paste + Math.min(1500, text.length / 10));
       /* It may have finished meanwhile. Then the text starts it again, which is what the sender wants. An approval or a key of the user stops it here. */
       const key = this.does(to).hintKey || '\r'; if (this.does(to).asks && this.asks(to, (await this.field(to)).text)) throw this.fail('leftover');
       const now = this.obstacle(to); if (now && now !== 'busy' || s.lastInputOf(to) !== typed || !s.agentWrite(to, key)) throw this.fail(this.open(to) ? 'leftover' : 'closed'); this.hinted.add(to);
       const end = Date.now() + this.t.again; while (this.open(to) && noted() === count && Date.now() < end) await wait(100);
-      if (drawn && noted() === count && [null, 'busy'].includes(this.obstacle(to)) && s.lastInputOf(to) === typed && marks((await this.field(to)).text) > before && noted() === count && [null, 'busy'].includes(this.obstacle(to)) && s.lastInputOf(to) === typed) { s.agentWrite(to, key); const later = Date.now() + this.t.again; while (this.open(to) && noted() === count && Date.now() < later) await wait(100); }
+      if (drawn && noted() === count && [null, 'busy'].includes(this.obstacle(to)) && s.lastInputOf(to) === typed && this.stands(to, (await this.field(to)).text, before) && noted() === count && [null, 'busy'].includes(this.obstacle(to)) && s.lastInputOf(to) === typed) { s.agentWrite(to, key); const later = Date.now() + this.t.again; while (this.open(to) && noted() === count && Date.now() < later) await wait(100); }
       if (!this.open(to)) throw this.fail('closed'); if (ours) this.given.set(to, this.hooks.turnOf(to)); const sure = noted() !== count;
       return { sent: true, confirmed: sure, window: to, note: (sure ? '' : this.does(to).lateHint ? 'Codex confirms a hint only when it takes it up. ' : 'The program has not confirmed it, look with read_window. ') + 'It reads the hint before its next step, not in the middle of an answer. If it must not go on at all, use stop_window.' };
     } finally { this.sending.delete(to); }
@@ -113,7 +117,7 @@ class Teamwork {
       }
       this.hinted.delete(to);
       /* Stopped before the first word, Claude Code puts the text back into its input, and the next task would be added to it. Ctrl+U takes out only what came from here. */
-      if (ours && this.does(to).restores && !this.obstacle(to) && s.lastInputOf(to) === typed && !(this.does(to).stopClears && typed > (this.gaveAt.get(to) || 0)) && (!this.does(to).filled || this.does(to).filled.test(lastLines((await this.field(to)).text)))) { s.agentWrite(to, this.does(to).restores); await wait(300); } /* Grok also puts back what the user has queued: then it stays */
+      if (ours && this.does(to).restores && !this.obstacle(to) && s.lastInputOf(to) === typed && !(this.does(to).stopClears && typed > (this.gaveAt.get(to) || 0)) && await this.leftOver(to) && !this.obstacle(to) && s.lastInputOf(to) === typed) { s.agentWrite(to, this.does(to).restores); await wait(300); } /* Grok also puts back what the user has queued: then it stays */
       const still = await busy(); return { stopped: true, window: to, ...(still ? { note: 'Its subagents may still be working in the background.' } : {}) };
     } finally { this.sending.delete(to); }
   }
@@ -124,12 +128,12 @@ class Teamwork {
       if (this.hinted.has(to) && await this.working(to)) throw this.fail('busy'); this.hinted.delete(to);
       await this.atRest(to); await this.allow(from, to, text); await this.atRest(to);
       if (await this.sessions().isRunning(to) !== true) throw this.fail('noAgent'); /* a second way to know: is there a program in that shell at all? */
-      const o = this.obstacle(to); if (o) throw this.fail(o); const drawn = this.drawn(to), before = drawn ? marks((await this.field(to)).text) : 0, s = this.sessions(), turn = this.hooks.turnOf(to), typed = s.lastInputOf(to), late = this.obstacle(to); if (late) throw this.fail(late); /* reading the screen took a moment */
+      const o = this.obstacle(to); if (o) throw this.fail(o); const drawn = this.drawn(to), seen = drawn ? (await this.field(to)).text : '', before = marks(seen), s = this.sessions(), turn = this.hooks.turnOf(to), typed = s.lastInputOf(to), late = this.obstacle(to) || (drawn && this.asks(to, seen) ? 'approval' : null); if (late) throw this.fail(late); /* reading the screen took a moment */
       if (!s.agentWrite(to, this.paste(to, taskText(name, text)))) throw this.fail('typing'); await wait(this.t.paste + Math.min(1500, text.length / 10));
       if (drawn) { const until = Date.now() + this.t.arrive; let there = false; while (!(there = marks((await this.field(to)).text) > before) && Date.now() < until && this.open(to)) await wait(150); if (!there && !turn) throw this.fail(this.open(to) ? 'lost' : 'closed'); } /* later the screen is full of other text, and by then the input is known to work */
       if (this.does(to).asks && this.asks(to, (await this.field(to)).text)) throw this.fail('leftover'); if (this.obstacle(to) || s.lastInputOf(to) !== typed || !s.agentWrite(to, '\r')) throw this.fail(this.open(to) ? 'leftover' : 'closed');
       const end = Date.now() + this.t.start; let again = Date.now() + this.t.again; const waits = () => Date.now() < end && this.open(to) && this.hooks.turnOf(to) === turn;
-      while (waits()) { await wait(100); if (drawn && Date.now() > again && waits()) { again = Infinity; if (marks((await this.field(to)).text) > before && waits() && !this.obstacle(to) && s.lastInputOf(to) === typed) s.agentWrite(to, '\r'); } } /* once more if the text still stands there: while its models load, OpenCode does not take Enter */
+      while (waits()) { await wait(100); if (drawn && Date.now() > again && waits()) { again = Infinity; if (this.stands(to, (await this.field(to)).text, before) && waits() && !this.obstacle(to) && s.lastInputOf(to) === typed) s.agentWrite(to, '\r'); } } /* once more if the text still stands there: while its models load, OpenCode does not take Enter */
       if (!this.open(to)) throw this.fail('closed'); if (this.hooks.turnOf(to) !== turn) { this.given.set(to, this.hooks.turnOf(to)); this.gaveAt.set(to, Date.now()); return { started: true, window: to }; }
       const note = 'Sent, but the program has not reported a start. Look with read_window.'; if (drawn) return { started: null, window: to, note }; this.silent.add(to); return { started: null, window: to, note: note + ' ' + TEAM_ERRORS.silent };
     } finally { this.sending.delete(to); }

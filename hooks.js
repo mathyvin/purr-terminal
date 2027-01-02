@@ -140,7 +140,7 @@ class HookServer {
   }
   /* What really runs there, by the name it gives when it connects: Codex can be started by hand in a Claude window. Empty: not known, then the kind of the window counts. */
   /* A window belongs to the program that reported there first, until the shell shows its prompt again or the session ends. What a program inside it starts (Claude Code runs opencode as a command) has the same token, but it must not change name, session or state of the window. */
-  claims(id, program) { if (!program) return true; const p = this.about(id); if (p.owner && p.owner !== program) return false; p.owner = program; return true; }
+  claims(id, program) { const p = this.about(id); if (!program) return !p.owner; /* all of ours say who they are */ if (p.owner && p.owner !== program) return false; p.owner = program; return true; }
   setRunning(id, name) { const k = programNamed(name), p = this.about(id); if ((p.running || '') === k) return; p.running = k; this.onProgram?.(id, k); }
   runningIn(id) { return this.program.get(id)?.running || this.kinds.get(id); }
   /* Does it tell its state (hooks, status line)? Codex does so only once the user has allowed the hooks, whatever kind of window it runs in. */
@@ -191,7 +191,7 @@ class HookServer {
     let total = 0; const parts = [];
     q.on('data', d => { total += d.length; if (total <= 65536) parts.push(d); });
     q.on('error', () => reply(400));
-    q.on('end', () => { if (this.tokens.get(id) !== token) return reply(403); try { if (total <= 65536 && this.claims(id, 'claude')) this.reportStatus(id, checkStatus(JSON.parse(Buffer.concat(parts).toString('utf8')))); } catch {} reply(200); });
+    q.on('end', () => { if (this.tokens.get(id) !== token) return reply(403); try { if (total <= 65536 && ['', 'claude', undefined].includes(this.about(id).owner)) this.reportStatus(id, checkStatus(JSON.parse(Buffer.concat(parts).toString('utf8')))); } catch {} reply(200); });
   }
   /* The session is over: later status reports with its session_id are ignored. If the event has none, the one reported last is meant. */
   markSessionEnded(id, data) {
@@ -246,9 +246,9 @@ class HookServer {
       if (this.tokens.get(m[1]) !== expected) return reply(403); /* the window was closed while the body arrived, and another one may have its number now */
       try {
         /* The event is already in the path, a body that is too large or broken does not change that */
-        let data = {}; if (total <= MAX_BODY) { try { data = JSON.parse(Buffer.concat(parts).toString('utf8')) || {}; } catch {} }
+        let data = {}, whole = false; if (total <= MAX_BODY) { try { data = JSON.parse(Buffer.concat(parts).toString('utf8')) || {}; whole = true; } catch {} }
         if (typeof data !== 'object' || Array.isArray(data)) data = {}; if (!this.claims(m[1], program)) return reply(200);
-        if (BEHAVIOR[program]?.adapt) { const r = BEHAVIOR[program].adapt(m[2], data); if (!r) return reply(200); m[2] = r.event; data = r.data; } if (program && !this.program.get(m[1])?.running && m[2] !== 'SessionEnd') this.setRunning(m[1], program); /* not every program connects to the window control */
+        if (BEHAVIOR[program]?.adapt) { const r = whole && BEHAVIOR[program].adapt(m[2], data); /* without its content nobody knows whether it is about a subagent */ if (!r) return reply(200); m[2] = r.event; data = r.data; } if (program && !this.program.get(m[1])?.running && m[2] !== 'SessionEnd') this.setRunning(m[1], program); /* not every program connects to the window control */
         /* Report the state first, then answer: this way the interface already knows when the answer gets back */
         const prev = this.states.get(m[1]), sid = isText(data.session_id) ? data.session_id : null;
         if (sid && (m[2] === 'SessionStart' || m[2] === 'UserPromptSubmit')) this.endedSessions.get(m[1])?.delete(sid); /* an ended session that was continued in the same window counts again */

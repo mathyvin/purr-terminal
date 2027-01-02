@@ -55,6 +55,13 @@ await test('Between two looks: an unreadable screen', async () => {
 await test('Between two looks: an approval while the screen is read', async () => {
   const x = mk(); x.kind = 'opencode'; x.s.state = 'working'; let looks = 0; x.field = async () => { const late = x.wrote.includes('\r'); if (late) x.s = { ...x.s, state: 'waiting', pending: [{}] }; return { takes: true, text: late || ++looks > 5 ? '[Hint from the window' : '' }; }; await x.team.hint('a', 'b', 'x', 'n').catch(() => {}); equal(x.wrote.filter(d => d === '\r').length, 1, 'a second Enter into an approval');
 });
+await test('Between two looks: a question of Grok that only its screen shows', async () => {
+  const q = 'Yes, proceed', head = '[Task from the window [Hint from the window', mkG = state => { const x = mk(); x.kind = 'grok'; x.s.state = state; return x; }, ok = p => p.then(r => r, e => e.message);
+  let x = mkG('working'); x.screen = q; equal([await ok(x.team.hint('a', 'b', 'x', 'n')), await ok(x.team.stop('a', 'b')), x.wrote], ['approval', 'approval', []], 'nothing is written'); x = mkG('done'); x.screen = q; equal([await ok(x.team.send('a', 'b', 'x', 'n')), x.wrote], ['approval', []], 'no task');
+  x = mkG('working'); x.field = async () => ({}); equal([await ok(x.team.hint('a', 'b', 'x', 'n')), x.wrote], ['approval', []], 'a screen that cannot be read');
+  for (const [k, state, key] of [['send', 'done', '\r'], ['hint', 'working', '\n']]) { x = mkG(state); x.team.t.start = 700; let pressed = false; x.field = async () => { pressed ||= x.wrote.includes(key); return { takes: true, text: x.wrote.length ? head + (pressed ? '\n' + q : '') : 'x' }; }; await ok(x.team[k]('a', 'b', 'x', 'n')); equal(x.wrote.filter(d => d === key).length, 1, k + ': pressed again into the question'); }
+  x = mkG('working'); x.team.given.set('b', 1); x.team.gaveAt.set('b', Date.now() + 9e6); x.team.leftOver = async () => { x.input = 5; return true; }; x.wrote.push = d => { x.s = { ...x.s, state: 'ready' }; return Array.prototype.push.call(x.wrote, d); }; x.field = async () => { return { takes: true, text: x.wrote.length ? 'Enter:send' : 'Ctrl+c:cancel' }; }; await ok(x.team.stop('a', 'b')); equal(x.wrote, ['\x03'], 'the user began to type while the screen was read: nothing is taken out');
+});
 await test('Between two looks: calls from before a hint', async () => {
   const w = new Watch(), call = (id, ph) => w.note('w1', 'Tool', { phase: ph, tool_name: 'x', key: id, call_id: id }, true); w.note('w1', 'UserPromptSubmit'); for (const i of ['1', '2', '3']) call(i, 'called'); w.note('w1', 'Inbox', {}, true); for (const i of ['1', '2', '3']) call(i, 'failed'); equal([w.status('w1').failures_in_a_row, w.status('w1').failed_calls], [0, 3], 'calls from before the hint');
 });
